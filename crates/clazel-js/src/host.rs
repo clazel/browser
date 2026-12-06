@@ -12,7 +12,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::code::{LoadPayload, Module, ModuleRequest, Realm, Referrer};
-use crate::error::{ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::native::Tracer;
 use crate::scope::Scope;
 use crate::value::{Handle, Local};
@@ -207,6 +207,22 @@ pub trait Host: Any + Send {
     /// `HostEnqueueGenericJob(job, realm)`. Default: as for promise jobs.
     fn enqueue_generic_job(&mut self, scope: &mut Scope<'_>, job: Job) -> Result<()> {
         scope.enqueue_job_internal(job)
+    }
+
+    /// The jobs the host queued while a native function ran, from code that
+    /// had the host but not a [`Scope`] to queue them with: HTML's "queue a
+    /// microtask" from inside an algorithm on the host's own data (DOM
+    /// §4.3.1† "queue a mutation observer microtask", run by "queue a
+    /// mutation record" in the middle of a tree change). After every native
+    /// function returns, the engine takes them and appends each, a function
+    /// to call with no arguments, to its job queue, behind the jobs already
+    /// there. That is the place [`Scope::queue_job`] would have put them at
+    /// the moment they were queued, unless the native function ran
+    /// JavaScript after queueing them (a nested native's return takes them
+    /// earlier, which is closer still). A handle of another runtime is
+    /// dropped. Default: none.
+    fn take_queued_jobs(&mut self) -> Vec<Handle> {
+        Vec::new()
     }
 
     /// `HostEnqueueTimeoutJob(job, realm, milliseconds)`: run `job` after at
@@ -459,16 +475,35 @@ impl Scope<'_> {
         self.push_job(job)
     }
 
+    /// Queues a call of `function` with `arguments` (and `this` undefined) on
+    /// the engine's own job queue, behind the promise jobs already there:
+    /// the embedder's HostEnqueueGenericJob. This is how HTML's "queue a
+    /// microtask" (`queueMicrotask`, mutation observers) joins the one
+    /// microtask queue that promise reactions use (HTML §8.1.7.1† "queue a
+    /// microtask": an event loop has one microtask queue).
+    pub fn queue_job(&mut self, function: Local<'_>, arguments: &[Local<'_>]) -> Result<()> {
+        self.check_deferred()?;
+        if !self.is_callable(function) {
+            return Err(Error::WrongType("a function"));
+        }
+        self.push_call(function, arguments)
+    }
+
     /// Runs queued jobs until the engine's own queue is empty, as
     /// [`Runtime::run_jobs`](crate::Runtime::run_jobs) does, and returns how
     /// many ran: a microtask checkpoint from inside a scope. HTML's "clean up
     /// after running script" performs one when the last script on the stack
     /// returns, which a host running scripts from one scope reaches here.
+    ///
+    /// The queue holds the promise reactions the engine queued
+    /// (HostEnqueuePromiseJob) and the jobs the embedder queued
+    /// ([`Scope::queue_job`], [`Scope::enqueue_job_internal`]), in the order
+    /// they were queued. A job that throws ends the run with its exception;
+    /// the jobs after it stay queued, and the next call goes on with them.
     pub fn run_jobs(&mut self) -> Result<u64> {
         self.check_deferred()?;
         let mut ran: u64 = 0;
-        while let Some(job) = self.pop_job() {
-            self.run_job(job)?;
+        while self.run_one_job()? {
             ran = ran.saturating_add(1);
         }
         Ok(ran)
@@ -477,8 +512,8 @@ impl Scope<'_> {
     /// Runs a job to completion. A job that throws returns the exception.
     pub fn run_job(&mut self, job: Job) -> Result<()> {
         // A job's root is the function to run: no arguments, `undefined` for
-        // `this`. Nothing in the engine makes jobs yet (no promises), so this
-        // serves hosts that queue their own through `Scope::function`.
+        // `this` (the engine's own promise jobs never reach a host as a
+        // `Job`: they stay on its queue).
         let function = self.local(job.as_handle())?;
         let this = self.undefined();
         self.call(function, this, &[])?;
