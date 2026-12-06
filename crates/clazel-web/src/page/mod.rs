@@ -20,7 +20,9 @@
 //!   side table by key (phase-7.md 7.12, "Wrappers").
 //! - **One document per page**, the arena's node 0: `ownerDocument` is it,
 //!   and there is no adoption between documents (`clazel-dom`'s arena is one
-//!   document), so `importNode` and `adoptNode` are not implemented.
+//!   document): `importNode` is a clone, and `adoptNode` removes the node
+//!   from its parent. `document.implementation` and `new Document()` do not
+//!   exist.
 //! - **The interface of an element** is its HTML element interface when the
 //!   bindings expose it (`html`, `head`, `title`, `body`, `div`, `span`, `p`,
 //!   `a`), `HTMLElement` for the other HTML elements (the standard's
@@ -35,12 +37,16 @@
 //!   yet), and `console` calls [`PageHooks::log`]. The page also records
 //!   every call ([`Page::hook_calls`]).
 
+pub mod attr;
 pub mod console;
 pub mod event;
 pub mod forms;
+pub mod fragment;
 pub mod handlers;
 pub mod input;
+pub mod mutation;
 pub mod node;
+pub mod range;
 pub mod ui_events;
 pub mod window;
 
@@ -198,6 +204,14 @@ pub enum HookCall {
     Log(LogLevel, String),
 }
 
+/// The namespace of `getElementsByTagNameNS`: "*", null, or a namespace.
+#[derive(Clone, Debug)]
+pub(crate) enum NsFilter {
+    Any,
+    Null,
+    Uri(Vec<u32>),
+}
+
 /// What a collection holds (DOM §4.2.10† `NodeList`, §4.2.10.2†
 /// `HTMLCollection`): live ones are computed each time they are read.
 #[derive(Clone, Debug)]
@@ -210,6 +224,9 @@ pub(crate) enum Collection {
     ByTagName(usize, Vec<u32>),
     /// "the list of elements with class names" under a root.
     ByClassName(usize, Vec<Vec<u32>>),
+    /// "the list of elements with namespace namespace and local name
+    /// localName" under a root.
+    ByTagNameNs(usize, NsFilter, Vec<u32>),
     /// A static list (`querySelectorAll`).
     Static(Vec<usize>),
 }
@@ -240,6 +257,12 @@ pub(crate) enum Object {
     Location,
     History,
     Navigator,
+    Attr(attr::AttrState),
+    NamedNodeMap(usize),
+    DataSet(usize),
+    MutationObserver(u64),
+    MutationRecord(Box<mutation::Record>),
+    Range(range::RangeState),
     UserActivation,
 }
 
@@ -264,6 +287,8 @@ pub struct Page {
     pub(crate) history: Option<ObjectKey>,
     pub(crate) navigator: Option<ObjectKey>,
     pub(crate) random: u64,
+    pub(crate) mo: mutation::Observers,
+    pub(crate) attr_index: HashMap<(usize, u8, Vec<u32>), ObjectKey>,
     /// What HTML's script processing keeps (item 7.15,
     /// [`crate::scripting`]), if the page runs scripts through it.
     pub(crate) script: Option<Box<crate::scripting::state::PageState>>,
@@ -321,6 +346,8 @@ impl Page {
             history: None,
             navigator: None,
             random: 0x9E37_79B9_7F4A_7C15,
+            mo: mutation::Observers::default(),
+            attr_index: HashMap::new(),
             script: None,
             ui: crate::ui::Ui::default(),
         }
@@ -479,6 +506,12 @@ impl Platform for Page {
             Object::Location => InterfaceId::Location,
             Object::History => InterfaceId::History,
             Object::Navigator => InterfaceId::Navigator,
+            Object::Attr(_) => InterfaceId::Attr,
+            Object::NamedNodeMap(_) => InterfaceId::NamedNodeMap,
+            Object::DataSet(_) => InterfaceId::DOMStringMap,
+            Object::MutationObserver(_) => InterfaceId::MutationObserver,
+            Object::MutationRecord(_) => InterfaceId::MutationRecord,
+            Object::Range(_) => InterfaceId::Range,
             Object::UserActivation => InterfaceId::UserActivation,
         })
     }
@@ -552,8 +585,8 @@ impl Platform for Page {
         let page = page(scope)?;
         let name: Vec<u32> = name.chars().map(u32::from).collect();
         match value {
-            Some(v) => node::set_attribute_value(&mut page.arena, e, &name, units_to_points(&v)),
-            None => node::remove_attribute_named(&mut page.arena, e, &name),
+            Some(v) => node::set_attribute_value(page, e, &name, units_to_points(&v)),
+            None => node::remove_attribute_named(page, e, &name),
         }
         Ok(())
     }
