@@ -23,10 +23,12 @@
 //!   three steps are applied in that order, to the indexes the standard
 //!   gives, except that a `node` that is a later sibling of `child` in the
 //!   same parent has its index lowered by one for the second step.
-//! - **No microtask:** "queue a mutation observer microtask" appends the
-//!   observer to [`Observers::notify`]; the host calls
-//!   [`notify_mutation_observers`] at its microtask checkpoint (the page's
-//!   event loop is not joined to the engine yet, item 7.15).
+//! - **The microtask** that "queue a mutation observer microtask" queues is
+//!   handed to the engine when the native function that changed the tree
+//!   returns (`clazel_js::Host::take_queued_jobs`), and joins the one
+//!   microtask queue there with the promise jobs and `queueMicrotask`
+//!   (item 7.15). [`notify_mutation_observers`] is the same algorithm, for
+//!   a host that runs it itself.
 //! - **One document:** "adopt" never changes the node document, so only its
 //!   removal from the old parent remains.
 
@@ -123,6 +125,14 @@ pub(crate) struct Observers {
     /// "pending mutation observers": the observers with records to deliver.
     pub(crate) notify: Vec<u64>,
     pub(crate) next: u64,
+    /// The surrounding agent's "mutation observer microtask queued".
+    pub(crate) microtask_queued: bool,
+    /// A microtask to notify mutation observers was queued and not yet
+    /// handed to the engine (`Host::take_queued_jobs`).
+    pub(crate) requested: bool,
+    /// The function the microtask calls (`notify_function`), made with the
+    /// first observer.
+    pub(crate) notify_fn: Option<Handle>,
 }
 
 fn index_of(arena: &Arena, parent: usize, child: usize) -> usize {
@@ -222,6 +232,26 @@ impl Page {
                 self.mo.notify.push(id);
             }
         }
+        // 5. "Queue a mutation observer microtask" (DOM §4.3†): "1. If the
+        //    surrounding agent's mutation observer microtask queued is true,
+        //    then return. 2. Set the surrounding agent's mutation observer
+        //    microtask queued to true. 3. Queue a microtask to notify mutation
+        //    observers." The engine queues it when the native function that
+        //    made this change returns (`Host::take_queued_jobs`).
+        if !self.mo.microtask_queued {
+            self.mo.microtask_queued = true;
+            self.mo.requested = true;
+        }
+    }
+
+    /// The microtask [`Page::queue_mutation_record`] asked for, for the
+    /// engine's queue (`Host::take_queued_jobs`).
+    pub(crate) fn take_mutation_observer_microtask(&mut self) -> Option<Handle> {
+        if !self.mo.requested {
+            return None;
+        }
+        self.mo.requested = false;
+        self.mo.notify_fn.clone()
     }
 
     // ---- live ranges (DOM §5.5†) ------------------------------------------
@@ -739,6 +769,10 @@ impl MutationObserverImpl for Page {
     /// observers" (the observer table).
     fn constructor<'s>(scope: &mut Scope<'s>, callback: clazel_js::Local<'s>) -> Result<ObjectKey> {
         let handle = scope.persist(callback);
+        if page(scope)?.mo.notify_fn.is_none() {
+            let f = notify_function(scope)?;
+            page(scope)?.mo.notify_fn = Some(f);
+        }
         let p = page(scope)?;
         let id = p.mo.next;
         p.mo.next = p.mo.next.saturating_add(1);
@@ -930,6 +964,21 @@ impl MutationRecordImpl for Page {
     }
 }
 
+/// The function the mutation observer microtask calls: DOM §4.3.1† "notify
+/// mutation observers" (`notify_in`).
+fn notify_function(scope: &mut Scope<'_>) -> Result<Handle> {
+    let f = scope.function(
+        "notify mutation observers",
+        0,
+        clazel_js::Callable::Function,
+        |scope, _args| {
+            notify_in(scope)?;
+            Ok(scope.undefined())
+        },
+    )?;
+    Ok(scope.persist(f))
+}
+
 /// DOM §4.3.1† "notify mutation observers": "1. Set the surrounding agent's
 /// mutation observer microtask queued to false. 2. Let notifySet be a clone
 /// of the surrounding agent's mutation observers. 3. Let signalSet be a
@@ -947,7 +996,16 @@ impl MutationRecordImpl for Page {
 /// What the engine returns other than an exception thrown by a callback,
 /// which is reported to the host's log.
 pub fn notify_mutation_observers(rt: &mut Runtime) -> Result<bool> {
-    rt.scope(|scope| {
+    rt.scope(notify_in)
+}
+
+/// [`notify_mutation_observers`] in a scope: what the mutation observer
+/// microtask runs.
+fn notify_in(scope: &mut Scope<'_>) -> Result<bool> {
+    // 1. "Set the surrounding agent's mutation observer microtask queued to
+    //    false."
+    page(scope)?.mo.microtask_queued = false;
+    {
         let mut any = false;
         loop {
             let ids = core::mem::take(&mut page(scope)?.mo.notify);
@@ -989,5 +1047,5 @@ pub fn notify_mutation_observers(rt: &mut Runtime) -> Result<bool> {
                 }
             }
         }
-    })
+    }
 }
