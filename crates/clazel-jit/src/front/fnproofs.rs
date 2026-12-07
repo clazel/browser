@@ -9,8 +9,6 @@
 //!   to it.
 
 #[allow(unused_imports)]
-use super::fnspec::*;
-#[allow(unused_imports)]
 use super::spec::*;
 #[allow(unused_imports)]
 use vstd::prelude::*;
@@ -20,7 +18,7 @@ verus! {
 /// `eval` of the erased instruction is `eval` of the instruction.
 pub proof fn lemma_erase_eval(lay: lir::Layout, i: lir::Instr, st: lir::St, fuel: nat)
     ensures
-        lir::eval(lay, erase(i), st, fuel) == lir::eval(lay, i, st, fuel),
+        lir::eval(lay, super::fnspec::erase(i), st, fuel) == lir::eval(lay, i, st, fuel),
     decreases fuel, i,
 {
     if fuel == 0 {
@@ -36,7 +34,7 @@ pub proof fn lemma_erase_eval(lay: lir::Layout, i: lir::Instr, st: lir::St, fuel
                 },
                 _ => {},
             }
-            assert(lir::eval(lay, erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
+            assert(lir::eval(lay, super::fnspec::erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
         },
         lir::Instr::Block(bt, body) => {
             let n = st.stack.len();
@@ -44,7 +42,7 @@ pub proof fn lemma_erase_eval(lay: lir::Layout, i: lir::Instr, st: lir::St, fuel
                 let st1 = st.with_stack(lir::top(st.stack, bt.params.len()));
                 lemma_erase_eval(lay, *body, st1, f);
             }
-            assert(lir::eval(lay, erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
+            assert(lir::eval(lay, super::fnspec::erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
         },
         lir::Instr::Loop(bt, body) => {
             let n = st.stack.len();
@@ -53,9 +51,9 @@ pub proof fn lemma_erase_eval(lay: lir::Layout, i: lir::Instr, st: lir::St, fuel
                 let st1 = st.with_stack(lir::top(st.stack, bt.params.len()));
                 lemma_erase_eval(lay, *body, st1, f);
                 let o = lir::eval(lay, *body, st1, f);
-                let ei = lir::Instr::Loop(bt, Box::new(erase(*body)));
-                assert(erase(i) == ei);
-                assert(lir::eval(lay, erase(*body), st1, f) == o);
+                let ei = lir::Instr::Loop(bt, Box::new(super::fnspec::erase(*body)));
+                assert(super::fnspec::erase(i) == ei);
+                assert(lir::eval(lay, super::fnspec::erase(*body), st1, f) == o);
                 assert(lir::eval(lay, ei, st, fuel) == lir::finish_label(
                     lay,
                     base,
@@ -78,7 +76,7 @@ pub proof fn lemma_erase_eval(lay: lir::Layout, i: lir::Instr, st: lir::St, fuel
                 assert(lir::finish_label(lay, base, bt.params.len(), Some(ei), o, f)
                     == lir::finish_label(lay, base, bt.params.len(), Some(i), o, f));
             }
-            assert(lir::eval(lay, erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
+            assert(lir::eval(lay, super::fnspec::erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
         },
         lir::Instr::If(bt, t, e) => {
             let n = st.stack.len();
@@ -96,7 +94,7 @@ pub proof fn lemma_erase_eval(lay: lir::Layout, i: lir::Instr, st: lir::St, fuel
                     _ => {},
                 }
             }
-            assert(lir::eval(lay, erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
+            assert(lir::eval(lay, super::fnspec::erase(i), st, fuel) == lir::eval(lay, i, st, fuel));
         },
         lir::Instr::Exit(code, tys) => {
             assert(Seq::new(tys.len(), |j: int| lir::Ty::I64).len() == tys.len());
