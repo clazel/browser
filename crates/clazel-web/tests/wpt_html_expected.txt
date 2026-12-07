@@ -20,7 +20,7 @@
 1 0 0 0 OK html/semantics/scripting-1/the-script-element/execution-timing/003.html
 1 0 0 0 OK html/semantics/scripting-1/the-script-element/execution-timing/004.html
 0 1 0 0 OK html/semantics/scripting-1/the-script-element/execution-timing/005.html
-0 0 0 0 ERROR html/semantics/scripting-1/the-script-element/execution-timing/006.html
+0 1 0 0 OK html/semantics/scripting-1/the-script-element/execution-timing/006.html
 0 1 0 0 OK html/semantics/scripting-1/the-script-element/execution-timing/007.html
 0 1 0 0 OK html/semantics/scripting-1/the-script-element/execution-timing/008.html
 0 1 0 0 OK html/semantics/scripting-1/the-script-element/execution-timing/009.html

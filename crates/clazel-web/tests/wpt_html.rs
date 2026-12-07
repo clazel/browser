@@ -893,7 +893,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html",
-        "the runner's clock moves in 10 ms steps, so a 0 ms timer cannot be seen to run within 4 ms",
+        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
     ),
 ];
 
