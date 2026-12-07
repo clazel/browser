@@ -24,6 +24,8 @@
 //!   thing `wf` does not say (no cycle through a template's host).
 //! - [`host_acyclic_mutation_lemmas`]: the kill certificates of the
 //!   mutations of the host-including ancestor check.
+//! - [`check_wf_contract`]: what `Arena::check_wf`, the run-time test of
+//!   `wf`, is proven to satisfy (Phase 7 item 7.15).
 //! - [`deep_clone_size_mutation_lemmas`]: the kill certificates of the
 //!   mutations of the size and refusal specs.
 //! - [`ops_mutation_lemmas`]: the kill certificates of the mutations of those.
@@ -54,3 +56,5 @@ pub mod validity_mutation_lemmas;
 pub mod host_acyclic_contract;
 pub mod host_acyclic_lemmas;
 pub mod host_acyclic_mutation_lemmas;
+// Item 7.15's, declared last for the same reason.
+pub mod check_wf_contract;
