@@ -527,6 +527,7 @@ dependencies = [
 name = "clazel-json"
 version = "0.0.0"
 dependencies = [
+ "clazel-js-lexer",
  "serde_json",
  "vstd",
 ]
