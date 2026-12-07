@@ -300,7 +300,10 @@ impl Vm {
             self.host.jobs.push_front(job);
             return Some(Err(Abrupt::Terminated));
         }
-        Some(self.call(job.callee, Value::UNDEFINED, &job.args).map(|_| ()))
+        Some(
+            self.call(job.callee, Value::UNDEFINED, &job.args)
+                .map(|_| ()),
+        )
     }
 
     /// The exceptions that escaped jobs since the last call, oldest first.
