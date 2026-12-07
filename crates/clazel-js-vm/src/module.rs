@@ -470,9 +470,19 @@ pub(crate) fn entries(ast: &Ast, src: &[u32]) -> Result<Entries, CompileError> {
                 match imported {
                     None => locals.push(ee),
                     Some(ie) => match &ie.import_name {
-                        // Re-exporting a namespace import is a local export of
-                        // its (immutable) binding.
-                        ImportName::Namespace => locals.push(ee),
+                        // Step 10.a.ii.2: "If ie.[[ImportName]] is
+                        // namespace-object, then a. NOTE: This is a re-export
+                        // of an imported module namespace object. b. Append
+                        // the ExportEntry Record { [[ModuleRequest]]:
+                        // ie.[[ModuleRequest]], [[ImportName]]: all,
+                        // [[LocalName]]: null, [[ExportName]]:
+                        // ee.[[ExportName]] } to indirectExportEntries."
+                        ImportName::Namespace => indirects.push(ExportEntry {
+                            export_name: ee.export_name,
+                            module_request: Some(ie.module_request),
+                            import_name: Some(ExportImportName::All),
+                            local_name: None,
+                        }),
                         ImportName::Name(n) => indirects.push(ExportEntry {
                             export_name: ee.export_name,
                             module_request: Some(ie.module_request),

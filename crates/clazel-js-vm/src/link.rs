@@ -1817,15 +1817,17 @@ impl Vm {
         r.async_order = None;
         let parents = r.async_parent_modules.clone();
         let cap = r.top_level_capability;
-        // 8. For each Cyclic Module Record m of module.[[AsyncParentModules]],
+        // 9. If module.[[TopLevelCapability]] is not empty, then ... Call(
+        //    module.[[TopLevelCapability]].[[Reject]], undefined, « error »).
+        //    (Before the parents: leaf-to-root order, as the pinned Test262's
+        //    top-level-await/rejection-order.js quotes the steps.)
+        if let Some(cap) = cap {
+            self.call(cap.reject, Value::UNDEFINED, &[error])?;
+        }
+        // 10. For each Cyclic Module Record m of module.[[AsyncParentModules]],
         //    perform AsyncModuleExecutionRejected(m, error).
         for p in parents {
             self.async_module_execution_rejected(p, error)?;
-        }
-        // 9. If module.[[TopLevelCapability]] is not empty, then ... Call(
-        //    module.[[TopLevelCapability]].[[Reject]], undefined, « error »).
-        if let Some(cap) = cap {
-            self.call(cap.reject, Value::UNDEFINED, &[error])?;
         }
         Ok(())
     }

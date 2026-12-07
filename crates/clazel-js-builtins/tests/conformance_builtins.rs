@@ -27,8 +27,14 @@
 //! `sta.js` runs before every test, and so do the harness files of
 //! `RUN_INCLUDES` that a test includes (`propertyHelper.js`,
 //! `compareArray.js`, `asyncHelpers.js`, `isConstructor.js`,
-//! `proxyTrapsHelper.js`); a test that
+//! `proxyTrapsHelper.js`, `fnGlobalObject.js`); a test that
 //! includes any other harness file is an expected failure.
+//!
+//! A test whose flags say `module` runs as a module (ParseModule, then
+//! LoadRequestedModules, Link and Evaluate, with the job queue run between)
+//! after the harness scripts. Its imports, and every `import()`, are read
+//! from the vendored files, relative to the importing file, one module per
+//! file (the `files` host below).
 //!
 //! An `async` test (its `flags` say so) runs with the real
 //! `doneprintHandle.js`: after the script the job queue runs to empty, as a
@@ -207,7 +213,7 @@ fn ignore(_vm: &mut Vm, _this: Value, _args: &[Value]) -> Result<Value, Abrupt> 
 /// includes them: `sta.js` (always), `doneprintHandle.js` (for an `async`
 /// test) and the includes the tests of generators and async functions use.
 /// Each is compiled once.
-const RUN_INCLUDES: [&str; 7] = [
+const RUN_INCLUDES: [&str; 8] = [
     "sta.js",
     "doneprintHandle.js",
     "asyncHelpers.js",
@@ -215,6 +221,7 @@ const RUN_INCLUDES: [&str; 7] = [
     "propertyHelper.js",
     "isConstructor.js",
     "proxyTrapsHelper.js",
+    "fnGlobalObject.js",
 ];
 
 /// The harness file `name` of [`RUN_INCLUDES`], compiled once.
@@ -413,7 +420,7 @@ fn run_one(case: &Case, src: &[u32], goal: SourceGoal) -> Outcome {
             other => Outcome::Fail(format!("harness: {other:?}")),
         };
     }
-    let path = root().join(case.path);
+    let path = files::normal(&root().join(case.path));
     files::start(&mut vm, &path);
     vm.set_budget(BUDGET);
     let mut result = match program {
@@ -476,6 +483,16 @@ fn run_one(case: &Case, src: &[u32], goal: SourceGoal) -> Outcome {
     }
 }
 
+/// Prints an expected failure under the path prefix that the environment
+/// variable `CLAZEL_TEST262_LIST` names, with its reason.
+fn listed(path: &str, reason: &str) {
+    if let Ok(prefix) = std::env::var("CLAZEL_TEST262_LIST")
+        && path.starts_with(&prefix)
+    {
+        println!("  xfail {path}: {reason}");
+    }
+}
+
 /// What a test compiles to.
 enum Compiled {
     Script(Program),
@@ -529,9 +546,13 @@ mod files {
 
     /// `base`'s directory joined with `specifier`, `.` and `..` resolved.
     fn resolve(base: &Path, specifier: &str) -> PathBuf {
+        normal(&base.parent().unwrap_or(base).join(specifier))
+    }
+
+    /// `path` with `.` and `..` resolved, so one file has one name.
+    pub(super) fn normal(path: &Path) -> PathBuf {
         let mut out = PathBuf::new();
-        let dir = base.parent().unwrap_or(base);
-        for c in dir.join(specifier).components() {
+        for c in path.components() {
             match c {
                 Component::ParentDir => {
                     out.pop();
@@ -990,6 +1011,7 @@ fn test262_through_the_interpreter() -> Result<(), String> {
         if let Some(reason) = not_run(case) {
             xfail = xfail.saturating_add(1);
             tally(case.path, 1);
+            listed(case.path, &reason);
             bump(&mut categories, reason);
             continue;
         }
@@ -1004,7 +1026,11 @@ fn test262_through_the_interpreter() -> Result<(), String> {
             }
             src.extend(body.iter().copied());
             let out = run_one(case, &src, goal);
-            let mode = if strict { "strict" } else { "sloppy" };
+            let mode = match (goal, strict) {
+                (SourceGoal::Module, _) => "module",
+                (_, true) => "strict",
+                (_, false) => "sloppy",
+            };
             worst = match (worst, out) {
                 (Outcome::Fail(m), _) => Outcome::Fail(m),
                 (_, Outcome::Fail(m)) => Outcome::Fail(format!("{mode}: {m}")),
@@ -1021,6 +1047,7 @@ fn test262_through_the_interpreter() -> Result<(), String> {
             Outcome::Xfail(reason) => {
                 xfail = xfail.saturating_add(1);
                 tally(case.path, 1);
+                listed(case.path, &reason);
                 bump(&mut categories, reason);
             }
             Outcome::Fail(m) => {
