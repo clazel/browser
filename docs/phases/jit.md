@@ -599,6 +599,31 @@ runner.
   head through the shared frame. Code that runs once stays in the
   interpreter loop.
 
+*Status (2026-12-07, third slice): compiled functions run.* Per-op lowerings
+are proven for the ops `clazel-jit`'s `front` header lists (int32 arithmetic,
+comparisons, bitwise ops, truthiness, moves, constants, forward jumps). New:
+- `front::fnspec` lays out a whole function: one block per start (op 0, jump
+  targets, the op after one that may exit or branch), a `br_table` dispatch on
+  a resume index, forward jumps as `br`. Backward jumps, `Loop`, handler ops
+  and unlowered ops are *stops*: the code writes its `pc` to a local and
+  exits, and the interpreter runs that op. So compiled code never loops, and
+  the termination check stays the interpreter's.
+- `front::fnemit` compiles to it; `jitrt::Jit` validates, maps and enters
+  through `clazel-js-vm`'s `Tier` hook (one call in the interpreter loop),
+  with the tiering thresholds or forced on.
+- Test262 (8560 tests, `clazel-js-builtins`' runner): the same outcome for
+  every test with the JIT off, on and forced on (3984 pass), measured on
+  macOS arm64 (A64 back end): 440,493 functions compiled, validated and
+  mapped, compiled code entered 34.5 million times, no run discarded and no
+  blob refused. CI's x86-64 runners run the same test with the x86-64
+  back end.
+- **Not proven:** that `fnemit` meets its contract, and that a whole body
+  refines a sequence of `step`s. **Not done:** `f64` arithmetic (needs a
+  stated relation between LIR's and the bytecode's rounding), property
+  access through inline caches (no byte layout of the heap yet), calls and
+  returns inside compiled code, loops inside compiled code, and entry
+  without copying the frame (the value type's layout is not fixed).
+
 ### J.11 Code cache, memory bounds, measurement, hostile pages (M)
 
 - Bound the code bytes per renderer. When the cache is full, evict and fall
@@ -618,6 +643,16 @@ reasons, and the measurement counters (compile time is passed in, no clock is
 read). Nothing is mapped or entered yet (that needs `clazel-sys`'s code
 regions), the thresholds and budgets are starting values and not
 measurements, and the IPC and break-even measurements are not done.
+
+*Status (2026-12-07, second slice):* `jitrt` maps and enters code in this
+process (`MAP_JIT` on macOS; on Linux and Windows a code region created and
+mapped in-process, which suits an unsandboxed runner but not the renderer,
+whose writer is J.0(b)'s code process or launcher thread, not built). Its
+region is a fixed bump allocator: when full, functions stay in the
+interpreter; the proven `cache` and `governor` are not wired in, so nothing
+is evicted. Hostile tests (`clazel-jit/tests/jit_run.rs`): a function past
+the compiler's limit, a flood of compilations into a 16 KiB region, deep
+recursion, each with the same result as the interpreter.
 
 ### J.12 Status, README, VERIFICATION.md (S)
 
