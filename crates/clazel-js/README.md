@@ -78,8 +78,11 @@ return an error, so they record it and the next fallible call returns it.
   microtask") and the jobs a host hands back from `Host::take_queued_jobs`
   after a native call all join it, and `run_jobs` drains it in order
   (`Scope::pending_jobs` gives its length).
-- **Exotic hooks of `HostObject`** are not called: a host object is an
-  ordinary object with its data beside it.
+- **Exotic hooks of `HostObject`** are called through the VM's exotic
+  dispatch (`clazel_js_vm::exotic`) for data whose `exotic()` is true when
+  the object is made; other host objects are ordinary objects with their
+  data beside them. `[[Get]]` and `[[Set]]` are the ordinary ones over the
+  hooks' `[[GetOwnProperty]]` and `[[DefineOwnProperty]]`.
 - **Limits.** All but `code_bytes` (no JIT) and `regexp_backtrack_entries`
   (no RegExp built-in; the VM stores it for one) are applied; see "Limits
   and the `Terminator`". The heap limit's `RangeError` comes without a

@@ -18,6 +18,8 @@
 //!   `[SameObject]`.
 //! - [`install`]: interface objects, prototypes, attributes, operations and
 //!   constants (§3.7†), `[Replaceable]` and `[PutForwards]`.
+//! - [`legacy`]: legacy platform objects, indexed and named properties
+//!   (§3.9†).
 //! - [`exception`]: `DOMException` (§2.8.1†, §4.3†).
 //!
 //! Section numbers carry the mark † of phase-7.md: WebIDL is not vendored
@@ -27,6 +29,7 @@
 pub mod convert;
 pub mod exception;
 pub mod install;
+pub mod legacy;
 pub mod model;
 pub mod overload;
 pub mod platform;

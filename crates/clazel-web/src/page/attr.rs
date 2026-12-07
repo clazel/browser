@@ -19,12 +19,10 @@
 //! - **Namespaces:** only the six of Infra §8 exist in the arena, so
 //!   `setAttributeNS`, `createAttributeNS` and their kin throw
 //!   `NotSupportedError` for another namespace.
-//! - **`DOMStringMap`** is complete as Rust functions ([`Page::dataset_names`]
-//!   and its siblings, HTML §3.2.6.6† "dataset"), and `dataset` returns the
-//!   platform object. `dataset.foo` itself needs the named-property hooks of
-//!   a legacy platform object, which `clazel-js`'s VM does not call yet, so a
-//!   script cannot reach the properties; the item moves with the engine's
-//!   exotic dispatch (`clazel-webidl`'s README).
+//! - **`DOMStringMap`** is Rust functions ([`Page::dataset_names`] and its
+//!   siblings, HTML §3.2.6.6† "dataset") behind the named property hooks of
+//!   a legacy platform object (`clazel_webidl::legacy`), so `dataset.foo`
+//!   reads, writes and deletes `data-foo`.
 
 use clazel_dom::exec::{Arena, ExecAttr};
 use clazel_dom::spec::Namespace;
@@ -581,6 +579,38 @@ impl NamedNodeMapImpl for Page {
         remove_found(scope, e, found)
     }
 
+    /// DOM §4.9.1† "supported property names": "1. Let names be the
+    /// qualified names of the attributes in this NamedNodeMap object's
+    /// attribute list, with duplicates omitted, in order. 2. If this
+    /// NamedNodeMap object's element is in the HTML namespace and its node
+    /// document is an HTML document, then for each name of names: if name
+    /// contains an ASCII upper alpha, then remove name from names. 3. Return
+    /// names." (The node document is taken to be an HTML one, as `by_name`
+    /// does.)
+    fn supported_property_names<'s>(
+        scope: &mut Scope<'s>,
+        this: ObjectKey,
+    ) -> Result<Vec<DomString>> {
+        let e = map_element(scope, this)?;
+        let arena = &page(scope)?.arena;
+        let html = is_html_element_node(arena, e);
+        let mut names: Vec<Vec<u32>> = Vec::new();
+        for a in attributes_of_element(arena, e) {
+            let mut q = a.prefix.clone().map_or_else(Vec::new, |mut p| {
+                p.push(u32::from(':'));
+                p
+            });
+            q.extend_from_slice(&a.local_name);
+            if html && q.iter().any(|&c| (0x41..=0x5A).contains(&c)) {
+                continue;
+            }
+            if !names.contains(&q) {
+                names.push(q);
+            }
+        }
+        Ok(names.iter().map(|n| points_to_units(n)).collect())
+    }
+
     fn remove_named_item_ns<'s>(
         scope: &mut Scope<'s>,
         this: ObjectKey,
@@ -614,7 +644,55 @@ fn remove_found(scope: &mut Scope<'_>, e: usize, found: Option<usize>) -> Result
     Ok(key)
 }
 
-impl DOMStringMapImpl for Page {}
+fn dataset_of(scope: &mut Scope<'_>, this: ObjectKey) -> Result<usize> {
+    match page(scope)?.dataset_element(this) {
+        Some(e) => Ok(e),
+        None => Err(type_error(scope, "not a DOMStringMap")),
+    }
+}
+
+impl DOMStringMapImpl for Page {
+    /// HTML §3.2.6.6† "determine the value of a named property": the value
+    /// of the attribute whose name gives `name`.
+    fn named_getter<'s>(
+        scope: &mut Scope<'s>,
+        this: ObjectKey,
+        name: DomString,
+    ) -> Result<DomString> {
+        let e = dataset_of(scope, this)?;
+        let value = page(scope)?.dataset_get(e, &units_to_points(&name));
+        Ok(points_to_units(&value.unwrap_or_default()))
+    }
+
+    /// HTML §3.2.6.6† "set the value of a new or existing named property".
+    fn named_setter<'s>(
+        scope: &mut Scope<'s>,
+        this: ObjectKey,
+        name: DomString,
+        value: DomString,
+    ) -> Result<()> {
+        let e = dataset_of(scope, this)?;
+        let done = page(scope)?.dataset_set(e, &units_to_points(&name), units_to_points(&value));
+        done.map_err(|n| dom_error(scope, n, "not a valid dataset property name"))
+    }
+
+    /// HTML §3.2.6.6† "delete an existing named property".
+    fn named_deleter<'s>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString) -> Result<()> {
+        let e = dataset_of(scope, this)?;
+        page(scope)?.dataset_delete(e, &units_to_points(&name));
+        Ok(())
+    }
+
+    /// HTML §3.2.6.6† "the supported property names".
+    fn supported_property_names<'s>(
+        scope: &mut Scope<'s>,
+        this: ObjectKey,
+    ) -> Result<Vec<DomString>> {
+        let e = dataset_of(scope, this)?;
+        let names = page(scope)?.dataset_names(e);
+        Ok(names.iter().map(|n| points_to_units(n)).collect())
+    }
+}
 
 // ---------------------------------------------------------------------------
 // The Element and Document members that make and use Attr objects

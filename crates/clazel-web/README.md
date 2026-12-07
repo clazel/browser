@@ -150,8 +150,7 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
     `new Document()`, `createHTMLDocument`: the arena is one document, which
     is most of what the WPT `dom/nodes` tests that fail need), `createElementNS`
     and `setAttributeNS` outside Infra §8's six namespaces,
-    `dataset.name`, `list[0]` and `map.name` (named and indexed properties
-    need the engine's exotic dispatch, which the VM does not call yet), the
+    the Document's named properties (`document.someName`), the
     HTML element interfaces beyond the eight the bindings expose,
     `TreeWalker`/`NodeIterator`, `Selection`, shadow trees and custom
     elements.

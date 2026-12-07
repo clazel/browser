@@ -30,9 +30,19 @@
 //! member whose types the bindings cannot convert yet (`Promise`, `record`,
 //! buffer types, `bigint`, `symbol`, interfaces not exposed),
 //! `[SecureContext]` members (the browser has no secure
-//! contexts yet), special operations without a name (indexed and named
-//! properties need exotic objects), and `iterable`, `maplike` and `setlike`
+//! contexts yet), the named properties of `Window` and `Document`
+//! ([`NAMED_PROPERTIES_LEFT_OUT`]), and `iterable`, `maplike` and `setlike`
 //! (Symbol.iterator).
+//!
+//! An interface that supports indexed or named properties (WebIDL §3.9†,
+//! "legacy platform objects": a `getter`, `setter` or `deleter` special
+//! operation, its own or an ancestor's) gets glue functions for each special
+//! operation and an arm in `legacy_hooks`, which `crate::legacy` uses to
+//! make its wrappers exotic. A special operation with no name has a trait
+//! method of its own (`indexed_getter`, `named_getter`, `named_setter`,
+//! `named_deleter`, ...); one with a name is called through that operation's
+//! method. An interface with a named property getter has a trait method
+//! `supported_property_names` too, whose default is no names.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -92,6 +102,19 @@ pub const EXPOSED: &[&str] = &[
     "FocusEvent",
     "InputEvent",
     "UserActivation",
+];
+
+/// The interfaces whose named properties are not made, and why: their special
+/// operations are left out (each is listed in the generated file's header).
+const NAMED_PROPERTIES_LEFT_OUT: &[(&str, &str)] = &[
+    (
+        "Window",
+        "[Global]: the named properties object (WebIDL §3.7.4†) is not made",
+    ),
+    (
+        "Document",
+        "the Document's named properties (HTML §3.1.6†) are not implemented",
+    ),
 ];
 
 /// The typedefs that are event handlers (HTML §8.1.8.1†), whose attributes
@@ -949,6 +972,10 @@ struct Members {
     html_constructor: bool,
     /// An anonymous `stringifier;`.
     stringifier: bool,
+    /// The special operations (`getter`, `setter`, `deleter`): the
+    /// operation, its trait method, and whether it has no name (and so a
+    /// trait method of its own rather than a regular operation's).
+    specials: Vec<(Operation, String, bool)>,
 }
 
 fn literal_js(v: &Value) -> String {
@@ -972,6 +999,7 @@ fn members(g: &mut Gen<'_>, i: &Interface) -> Members {
         ctors: Vec::new(),
         html_constructor: false,
         stringifier: false,
+        specials: Vec::new(),
     };
     let mut used: BTreeSet<String> = BTreeSet::new();
     let skip = |g: &mut Gen<'_>, what: String, why: String| g.skipped.push(Skip { what, why });
@@ -1034,11 +1062,22 @@ fn members(g: &mut Gen<'_>, i: &Interface) -> Members {
                     continue;
                 }
                 let Some(name) = o.name.clone() else {
-                    skip(
-                        g,
-                        format!("{} (anonymous {:?})", i.name, o.kind),
-                        "indexed and named properties need exotic objects".into(),
-                    );
+                    let why = NAMED_PROPERTIES_LEFT_OUT
+                        .iter()
+                        .find(|(n, _)| *n == i.name)
+                        .map(|(_, why)| (*why).to_owned())
+                        .or_else(|| {
+                            std::iter::once(&o.ret)
+                                .chain(o.args.iter().map(|a| &a.ty))
+                                .find_map(|t| g.unsupported(t))
+                        });
+                    if let Some(why) = why {
+                        skip(g, format!("{} (anonymous {:?})", i.name, o.kind), why);
+                        continue;
+                    }
+                    let method = special_method(g, o);
+                    used.insert(method.clone());
+                    out.specials.push((o.clone(), method, true));
                     continue;
                 };
                 let bad = std::iter::once(&o.ret)
@@ -1116,7 +1155,244 @@ fn members(g: &mut Gen<'_>, i: &Interface) -> Members {
             used.insert(ov.2.clone());
         }
     }
+    if !NAMED_PROPERTIES_LEFT_OUT.iter().any(|(n, _)| *n == i.name) {
+        for op in &out.ops {
+            for (o, _, method) in &op.overloads {
+                if matches!(o.kind, OpKind::Getter | OpKind::Setter | OpKind::Deleter) {
+                    out.specials.push((o.clone(), method.clone(), false));
+                }
+            }
+        }
+    }
     out
+}
+
+/// Whether a special operation's first argument is an index (`unsigned
+/// long`: WebIDL §3.9† "indexed property getter" and so on) rather than a
+/// name (`DOMString`).
+fn is_indexed(g: &Gen<'_>, o: &Operation) -> bool {
+    o.args
+        .first()
+        .is_some_and(|a| g.resolve(&a.ty).kind == TyKind::Simple(Simple::UnsignedLong))
+}
+
+/// The trait method of a special operation with no name.
+fn special_method(g: &Gen<'_>, o: &Operation) -> String {
+    let what = if is_indexed(g, o) { "indexed" } else { "named" };
+    let kind = match o.kind {
+        OpKind::Setter => "setter",
+        OpKind::Deleter => "deleter",
+        _ => "getter",
+    };
+    format!("{what}_{kind}")
+}
+
+/// The special operation of `kind` (indexed or not) of `name` or its nearest
+/// ancestor that has one: the interface it is on, the operation and its
+/// trait method.
+fn find_special<'a>(
+    g: &Gen<'_>,
+    all: &'a [(&Interface, Members)],
+    name: &str,
+    kind: OpKind,
+    indexed: bool,
+) -> Option<(&'a str, &'a Operation, &'a str)> {
+    let mut cur = Some(name.to_owned());
+    for _ in 0..all.len() {
+        let n = cur.take()?;
+        let (i, ms) = all.iter().find(|(i, _)| i.name == n)?;
+        if let Some((o, m, _)) = ms
+            .specials
+            .iter()
+            .find(|(o, _, _)| o.kind == kind && is_indexed(g, o) == indexed)
+        {
+            return Some((i.name.as_str(), o, m.as_str()));
+        }
+        cur.clone_from(&i.parent);
+    }
+    None
+}
+
+/// The `length` attribute of `name` or its nearest ancestor: the interface
+/// it is on and its getter.
+fn find_length<'a>(all: &'a [(&Interface, Members)], name: &str) -> Option<(&'a str, &'a str)> {
+    let mut cur = Some(name.to_owned());
+    for _ in 0..all.len() {
+        let n = cur.take()?;
+        let (i, ms) = all.iter().find(|(i, _)| i.name == n)?;
+        if let Some(a) = ms.attrs.iter().find(|a| a.name == "length" && !a.is_static) {
+            return Some((i.name.as_str(), a.getter.as_str()));
+        }
+        cur.clone_from(&i.parent);
+    }
+    None
+}
+
+/// Whether `name` or an ancestor has the extended attribute `attr`.
+fn chain_has(all: &[(&Interface, Members)], name: &str, attr: &str) -> bool {
+    let mut cur = Some(name.to_owned());
+    for _ in 0..all.len() {
+        let Some(n) = cur.take() else {
+            return false;
+        };
+        let Some((i, _)) = all.iter().find(|(i, _)| i.name == n) else {
+            return false;
+        };
+        if has(&i.ext, attr) {
+            return true;
+        }
+        cur.clone_from(&i.parent);
+    }
+    false
+}
+
+/// The glue of the legacy platform objects (WebIDL §3.9†): for each
+/// interface that supports indexed or named properties, a function per
+/// special operation, and `legacy_hooks`, which gives them to
+/// `crate::legacy`.
+fn emit_legacy(g: &mut Gen<'_>, all: &[(&Interface, Members)]) -> String {
+    let mut glue = String::new();
+    let mut arms = String::new();
+    for (i, _) in all {
+        let name = i.name.as_str();
+        let sn = snake(name);
+        let ig = find_special(g, all, name, OpKind::Getter, true);
+        let is = find_special(g, all, name, OpKind::Setter, true);
+        let ng = find_special(g, all, name, OpKind::Getter, false);
+        let ns = find_special(g, all, name, OpKind::Setter, false);
+        let nd = find_special(g, all, name, OpKind::Deleter, false);
+        if ig.is_none() && ng.is_none() {
+            continue;
+        }
+        let mut indexed_getter = "None".to_owned();
+        let mut indexed_setter = "None".to_owned();
+        if let Some((owner, o, method)) = ig {
+            let Some((lowner, lgetter)) = find_length(all, name) else {
+                g.skipped.push(Skip {
+                    what: format!("{name} indexed properties"),
+                    why: "no `length` attribute".into(),
+                });
+                continue;
+            };
+            let f = format!("legacy_{sn}_indexed_getter");
+            let x = g.js_value(&o.ret, "x");
+            let _ = writeln!(
+                glue,
+                r#"/// `{name}`'s indexed property getter (WebIDL §3.9†): `None` for an
+/// index that is not a supported property index, which are `0` to
+/// `length - 1` (§3.2.? "Interfaces that support indexed properties must
+/// define an integer-typed attribute named length").
+fn {f}<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, index: u32) -> Result<Option<Local<'s>>> {{
+    if index >= <P as {lowner}Impl>::{lgetter}(scope, this)? {{
+        return Ok(None);
+    }}
+    let x = <P as {owner}Impl>::{method}(scope, this, index)?;
+    Ok(Some({x}))
+}}
+"#
+            );
+            indexed_getter = format!("Some({f}::<P>)");
+            if let Some((owner, o, method)) = is {
+                let f = format!("legacy_{sn}_indexed_setter");
+                let c = o
+                    .args
+                    .get(1)
+                    .map_or_else(|| "()".to_owned(), |a| g.conv(&a.ty, "v"));
+                let _ = writeln!(
+                    glue,
+                    r#"/// `{name}`'s indexed property setter (WebIDL §3.9.? "invoke an indexed
+/// property setter", step 4: the value converted to the IDL type).
+fn {f}<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, index: u32, v: Local<'s>) -> Result<()> {{
+    let a1 = {c};
+    <P as {owner}Impl>::{method}(scope, this, index, a1)?;
+    Ok(())
+}}
+"#
+                );
+                indexed_setter = format!("Some({f}::<P>)");
+            }
+        }
+        let mut named = "None".to_owned();
+        if let Some((owner, o, method)) = ng {
+            let getter = format!("legacy_{sn}_named_getter");
+            let x = g.js_value(&o.ret, "x");
+            let _ = writeln!(
+                glue,
+                r#"/// `{name}`'s named property getter (WebIDL §3.9†).
+fn {getter}<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString) -> Result<Local<'s>> {{
+    let x = <P as {owner}Impl>::{method}(scope, this, name)?;
+    Ok({x})
+}}
+"#
+            );
+            let names = format!("legacy_{sn}_supported_names");
+            let _ = writeln!(
+                glue,
+                r#"/// `{name}`'s supported property names (WebIDL §3.9†).
+fn {names}<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<Vec<DomString>> {{
+    <P as {owner}Impl>::supported_property_names(scope, this)
+}}
+"#
+            );
+            let mut setter = "None".to_owned();
+            if let Some((owner, o, method)) = ns {
+                let f = format!("legacy_{sn}_named_setter");
+                let c = o
+                    .args
+                    .get(1)
+                    .map_or_else(|| "()".to_owned(), |a| g.conv(&a.ty, "v"));
+                let _ = writeln!(
+                    glue,
+                    r#"/// `{name}`'s named property setter (WebIDL §3.9.? "invoke a named
+/// property setter", step 4: the value converted to the IDL type).
+fn {f}<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString, v: Local<'s>) -> Result<()> {{
+    let a1 = {c};
+    <P as {owner}Impl>::{method}(scope, this, name, a1)?;
+    Ok(())
+}}
+"#
+                );
+                setter = format!("Some({f}::<P>)");
+            }
+            let mut deleter = "None".to_owned();
+            if let Some((owner, _, method)) = nd {
+                let f = format!("legacy_{sn}_named_deleter");
+                let _ = writeln!(
+                    glue,
+                    r#"/// `{name}`'s named property deleter (WebIDL §3.9.3† step 2.2).
+fn {f}<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString) -> Result<()> {{
+    <P as {owner}Impl>::{method}(scope, this, name)?;
+    Ok(())
+}}
+"#
+                );
+                deleter = format!("Some({f}::<P>)");
+            }
+            named = format!(
+                "Some(legacy::NamedHooks {{ getter: {getter}::<P>, supported: {names}::<P>, setter: {setter}, deleter: {deleter}, unenumerable: {}, override_builtins: {} }})",
+                chain_has(all, name, "LegacyUnenumerableNamedProperties"),
+                chain_has(all, name, "LegacyOverrideBuiltIns"),
+            );
+        }
+        let _ = writeln!(
+            arms,
+            "        InterfaceId::{name} => Some(legacy::LegacyHooks {{ indexed_getter: {indexed_getter}, indexed_setter: {indexed_setter}, named: {named} }}),"
+        );
+    }
+    let _ = writeln!(
+        glue,
+        r#"/// The special operations of `interface` (WebIDL §3.9†), for a wrapper
+/// that is a legacy platform object: `None` for an interface that supports
+/// neither indexed nor named properties.
+#[must_use]
+pub fn legacy_hooks<P: AllInterfaces>(interface: InterfaceId) -> Option<legacy::LegacyHooks> {{
+    match interface {{
+{arms}        _ => None,
+    }}
+}}
+"#
+    );
+    glue
 }
 
 fn unforgeable_attr(i: &Interface, a: &Attr) -> bool {
@@ -1285,6 +1561,7 @@ pub fn emit(m: &Model, header: &str) -> String {
     for (i, ms) in &all {
         emit_interface(&mut g, i, ms, &mut o);
     }
+    let legacy_glue = emit_legacy(&mut g, &all);
     let Out {
         traits,
         glue,
@@ -1331,7 +1608,7 @@ pub fn emit(m: &Model, header: &str) -> String {
             let _ = writeln!(out, "// - {}: {}", s.what, s.why);
         }
     }
-    out.push_str("\nuse clazel_js::{Args, Key, Local, Result, Scope, ValueKind};\n\nuse crate::convert::{self, DomString, IntegerFlags};\nuse crate::install;\nuse crate::overload::{self, Arg, Overload, TypeSet};\nuse crate::platform::{self, ObjectKey, Platform};\n\n");
+    out.push_str("\nuse clazel_js::{Args, Key, Local, Result, Scope, ValueKind};\n\nuse crate::convert::{self, DomString, IntegerFlags};\nuse crate::install;\nuse crate::legacy;\nuse crate::overload::{self, Arg, Overload, TypeSet};\nuse crate::platform::{self, ObjectKey, Platform};\n\n");
     out.push_str("/// A [`TypeSet`] with nothing in it.\nconst EMPTY_SET: TypeSet = TypeSet { interfaces: &[], nullable: false, dictionary: false, callback_function: false, callback_interface: false, sequence: false, object: false, boolean: false, numeric: false, string: false, any: false, undefined: false };\n\n");
     // InterfaceId.
     out.push_str("/// The interfaces the bindings expose, in the order they are installed\n/// (parents first).\n#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]\npub enum InterfaceId {\n");
@@ -1372,6 +1649,7 @@ pub fn emit(m: &Model, header: &str) -> String {
     }
     out.push_str("> AllInterfaces for T {}\n\n");
     out.push_str(&glue);
+    out.push_str(&legacy_glue);
     out.push_str("/// Defines the `[LegacyUnforgeable]` attributes and operations of\n/// `interface` and its ancestors on a new wrapper (WebIDL §3.7.? \"define the\n/// unforgeable regular operations\" and \"... attributes\", called when the\n/// platform object's wrapper is made).\n///\n/// # Errors\n/// What `clazel-js` returns.\npub fn define_unforgeables<P: AllInterfaces>(scope: &mut Scope<'_>, interface: InterfaceId, object: Local<'_>) -> Result<()> {\n    let mut cur = Some(interface);\n    while let Some(i) = cur {\n        match i {\n");
     out.push_str(&unforgeables);
     out.push_str(
@@ -1480,6 +1758,31 @@ fn emit_interface(g: &mut Gen<'_>, i: &Interface, ms: &Members, o: &mut Out) {
             "    /// `constructor({})`: the new platform object.\n    fn {method}<'s>(scope: &mut Scope<'s>{ps}) -> Result<ObjectKey> {{\n        {}\n    }}",
             idl_args(args),
             unimpl(&format!("new {name}"))
+        );
+    }
+    for (o, method, anonymous) in &ms.specials {
+        if !anonymous {
+            continue;
+        }
+        let rt = g.rty(&o.ret);
+        let ps = params(g, &o.args);
+        let _ = writeln!(
+            traits,
+            "    /// `{} {}({})`, a special operation with no name (WebIDL §3.9†).\n    fn {method}<'s>(scope: &mut Scope<'s>, _this: ObjectKey{ps}) -> Result<{rt}> {{\n        {}\n    }}",
+            format!("{:?}", o.kind).to_lowercase(),
+            idl(&o.ret),
+            idl_args(&o.args),
+            unimpl(&format!("{name}'s {}", method.replace('_', " ")))
+        );
+    }
+    if ms
+        .specials
+        .iter()
+        .any(|(o, _, _)| o.kind == OpKind::Getter && !is_indexed(g, o))
+    {
+        let _ = writeln!(
+            traits,
+            "    /// The supported property names (WebIDL §3.9†), in order. The default\n    /// is none, so that an interface whose named properties the platform\n    /// does not implement behaves as an ordinary object.\n    fn supported_property_names<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Vec<DomString>> {{\n        let _ = scope;\n        Ok(Vec::new())\n    }}"
         );
     }
     if ms.stringifier {
