@@ -805,7 +805,6 @@ const ET_SCRIPTS: &[(&str, &str)] = &[
 
 /// Pages expected to fail, with the reason.
 const ET_KNOWN: &[(&str, &str)] = &[
-    ("006.html", "calls eval, which the engine does not have yet"),
     (
         "028.html",
         "sets window.location (item 7.12's Location) and calls testharness.js's assert_any (not in the stand-in)",
