@@ -9,11 +9,18 @@ description = "ECMA-404 JSON text to values (ECMA-262 JSON.parse), and QuoteJSON
 [dependencies]
 vstd = "=0.0.0-2026-10-04-0306"
 
+# The reference engine of the differential test (tests/conformance_differential.rs),
+# never compiled into the browser.
+[dev-dependencies]
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+
 # Verification tier (docs/VERIFICATION.md). `tier` is what is proven about
 # the shipped code today; `target-tier` is what the policy requires. Tier 2
 # needs the parser and the quoter proven to meet their contracts, an
 # independent transcription (RFC 8259), certified mutations and conformance
-# tests; none is complete yet, so the crate stays at tier 0.
+# tests. All are in place but the official suites: the differential against
+# serde_json (tests/conformance_differential.rs) is there, JSONTestSuite and
+# Test262's built-ins/JSON are not vendored yet, so the crate stays at tier 0.
 [package.metadata.clazel]
 tier = 0
 target-tier = 2

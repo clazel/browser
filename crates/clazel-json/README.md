@@ -28,11 +28,16 @@ overflow. A second transcription, `src/independent.rs`, was written from
 RFC 8259's ABNF and is proven equal to the spec in `src/equivalence.rs`
 (`theorem_json_text_equivalent`: `json_parse(text)` is `json_text(text)`
 read through `to_prim`, for every text; the only change `to_prim` makes is
-code points to UTF-16 code units in strings). Still to do before the tier
-is raised: conformance tests against official suites (JSONTestSuite,
-Test262's `built-ins/JSON`; neither is vendored yet) and a full
-`cargo xtask verify` in CI. `tests/behaviour.rs` is a hand-written check
-of the spec's reading, not a conformance suite.
+code points to UTF-16 code units in strings). `tests/conformance_differential.rs`
+diffs the parser against another engine, `serde_json` (a dev-dependency):
+every text of up to four characters over a 21-character alphabet (204,205
+texts) and 20,000 random and damaged texts agree on acceptance and on the
+value, but for two listed kinds of text `serde_json` cannot represent (a lone
+surrogate, a number beyond the `f64` range). Still to do before the tier is
+raised: conformance against official suites (JSONTestSuite, Test262's
+`built-ins/JSON`; neither is vendored yet) and a full `cargo xtask verify`
+in CI. `tests/behaviour.rs` is a hand-written check of the spec's reading,
+not a conformance suite.
 
 Nothing here is verified against the standard's text yet: the spec was
 written without access to ECMA-404 or ECMA-262, and its header says so (the
