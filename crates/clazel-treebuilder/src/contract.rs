@@ -189,4 +189,30 @@ pub open spec fn incremental_pump_ensures(env: EncFns, before: Parser, after: Pa
     &&& paused <= 2
 }
 
+/// Contract for `exec::incremental::Incremental::lend`, which hands the
+/// parser's document out (to a page's scripts, Phase 7 item 7.15) and keeps
+/// the rest (`exec::incremental::Lent`): the document handed out is the
+/// parser's, and the parser kept is the parser before, its document as it
+/// was lent.
+pub open spec fn incremental_lend_ensures(before: Parser, kept: Parser, doc: Document) -> bool {
+    kept == before && doc == before.doc
+}
+
+/// Contract for `exec::incremental::Lent::give_back(doc)`, which takes a
+/// document back after the scripts that had it ran: taken back (`taken`),
+/// the parser is the one lent with `doc` as its document, whatever the
+/// scripts did to it, and that parser satisfies the invariants the step's
+/// contracts need ([`parser_inv`] and [`reachable_inv`]), so the proven
+/// step may go on from it. Refused, the caller gets the lent parser and the
+/// document back unchanged (`Lent::give_back` returns them). Only soundness
+/// is promised: a refusal of a document that would have done is not ruled
+/// out here (the tests check that the documents scripts leave are taken).
+pub open spec fn incremental_give_back_ensures(lent: Parser, doc: Document, taken: bool, after: Parser) -> bool {
+    taken ==> {
+        &&& after == Parser { doc, ..lent }
+        &&& parser_inv(after)
+        &&& reachable_inv(after)
+    }
+}
+
 } // verus!
