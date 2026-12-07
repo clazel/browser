@@ -552,6 +552,30 @@ runner.
     itself" and "a code process cannot reach another renderer".
 - **macOS:** the `allow-jit` entitlement, and Seatbelt unchanged otherwise.
 
+*Status (Linux and macOS slice):*
+- **Linux, done.** The renderer's seccomp program (`clazel-sandbox`'s
+  `seccomp::renderer_program`) allows `mmap` and `mprotect` only when
+  `PROT_EXEC` is clear in their `prot` argument (the low word of
+  `seccomp_data.args[2]`), and kills the process otherwise, on x86-64 and
+  aarch64. `pkey_mprotect` and `remap_file_pages` are not on its list at all.
+  Kani proves, with the crate's interpreter as the kernel's model, that the
+  real program allows exactly the list for every syscall number and every
+  `args[2]`; `tests/vendored.rs` re-derives `PROT_EXEC`, the offset and the
+  argument position from the vendored v6.12 sources. The GPU process's
+  programs share the generator but pass no no-exec list, so they are
+  unchanged, and a test pins their layout. Not done: no escape test yet runs a
+  sandboxed renderer that tries `mmap(PROT_EXEC)`.
+- **macOS, not done.** The repository has no entitlements file and signs
+  nothing for release (the release workflow builds Linux only; the one
+  `codesign` call is the escape test's ad-hoc signing of its adversary), so
+  the renderer does not run under the hardened runtime, and outside it
+  `MAP_JIT` needs no entitlement (as `clazel-sys`'s `macos/code.rs` says).
+  `com.apple.security.cs.allow-jit` belongs in the
+  renderer's entitlements when a signed macOS build exists. Whether Seatbelt's
+  `(deny default)` refuses `MAP_JIT` in the renderer is not measured.
+- **Windows, not done:** the code process `clazel-codeproc`, its own
+  AppContainer, the handle to exactly one renderer, and the escape tests.
+
 ### J.9 Back ends: LIR → x86-64 and LIR → A64, with proofs (L each)
 
 - No register allocation: every LIR local is a frame slot, and each LIR
