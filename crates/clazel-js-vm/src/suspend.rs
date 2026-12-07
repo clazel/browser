@@ -217,7 +217,7 @@ impl Vm {
         self.host.suspend.promise_ops = Some(ops);
     }
 
-    fn promise_ops(&self) -> Result<PromiseOps, Abrupt> {
+    pub(crate) fn promise_ops(&self) -> Result<PromiseOps, Abrupt> {
         self.host
             .suspend
             .promise_ops

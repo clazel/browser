@@ -450,6 +450,8 @@ pub struct Vm {
     /// The embedder's internal methods of its exotic objects, see
     /// [`Vm::set_exotic_hook`].
     pub(crate) exotic_hook: Option<crate::exotic::ExoticHook>,
+    /// The module records, see [`crate::link`].
+    pub(crate) modules: crate::link::Modules,
     /// The embedder's answers about the clock and the time zone, see
     /// [`Vm::set_world_hook`].
     pub(crate) world_hook: Option<WorldHook>,
@@ -547,6 +549,7 @@ impl Vm {
             embedder: None,
             lazy_accessor_maker: None,
             exotic_hook: None,
+            modules: crate::link::Modules::default(),
             world_hook: None,
             host: crate::host::HostState::default(),
         })
@@ -2044,6 +2047,11 @@ impl Vm {
             // Generators, async functions and the iteration ops of `yield*`
             // and `for await` (`crate::suspend`).
             other => {
+                // The module ops (`crate::link`), out of line so that this
+                // function's frame does not grow.
+                if let Some(flow) = self.step_module(&other)? {
+                    return Ok(flow);
+                }
                 return match self.step_suspend(&other)? {
                     Some(flow) => Ok(flow),
                     None => Err(Abrupt::NotYet(op_name(&other))),

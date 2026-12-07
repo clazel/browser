@@ -65,6 +65,7 @@ pub mod host;
 pub mod interp;
 pub mod iter;
 pub mod lemmas;
+pub mod link;
 pub mod literal;
 pub mod module;
 pub mod numeric;

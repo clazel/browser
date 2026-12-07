@@ -15,9 +15,7 @@ use clazel_js_vm::compile::{CompileError, compile_script};
 use clazel_js_vm::heap::{HeapError, MAX_PROTO_DEPTH, ObjKind};
 use clazel_js_vm::interp::{Abrupt, Intrinsic, Vm};
 
-use crate::code::{
-    LoadPayload, Module, ModuleStatus, Realm, RealmOptions, Referrer, Script, Source,
-};
+use crate::code::{Realm, RealmOptions, Script, Source};
 use crate::error::{Error, ErrorKind, ErrorReport, Exception, Result, not_implemented};
 use crate::host::Host;
 use crate::native::{Args, Callable, Exotic, HostObject};
@@ -27,6 +25,8 @@ use crate::value::{
 };
 use clazel_js_vm::exotic::{ExoticAnswer, ExoticOp};
 use clazel_js_vm::props::PropDesc;
+
+pub(crate) mod modules;
 
 /// The resolving functions of a promise made by [`Scope::new_promise`].
 ///
@@ -1322,6 +1322,9 @@ impl<'s> Scope<'s> {
     /// host is another type, and [`Error::Busy`] while a hook of the host is
     /// running (the hook already has the host as `&mut self`).
     pub fn host_mut<H: Host>(&mut self) -> Result<&mut H> {
+        if self.state()?.host_lent {
+            return Err(Error::Busy);
+        }
         let host: &mut dyn Any = &mut *self.state_mut()?.host;
         host.downcast_mut::<H>()
             .ok_or(Error::WrongType("the host's type"))
@@ -1648,7 +1651,9 @@ impl<'s> Scope<'s> {
                 | CompileError::Internal(feature),
             ) => return Err(Error::NotImplemented(feature)),
         };
-        let loaded = self.vm.load(&program);
+        // `load_script` records the script for GetActiveScriptOrModule (a
+        // dynamic `import()` in it names it as the referrer).
+        let loaded = self.vm.load_script(&program);
         let loaded = self.run(loaded)?;
         if let Some(data) = source.into_host_defined() {
             self.state_mut()?
@@ -1681,98 +1686,6 @@ impl<'s> Scope<'s> {
     pub fn eval_script(&mut self, realm: &Realm, source: Source<'_>) -> Result<Local<'s>> {
         let script = self.compile_script(realm, source)?;
         self.run_script(&script)
-    }
-
-    /// `ParseModule`: compiles `source` as a module. The module is
-    /// [`ModuleStatus::New`]; its imports are not resolved yet.
-    pub fn parse_module(&mut self, realm: &Realm, source: Source<'_>) -> Result<Module> {
-        not_implemented!("Scope::parse_module", realm, source)
-    }
-
-    /// A synthetic module: one whose exports are set by the embedder, so a host
-    /// can offer JSON modules, or wrap CommonJS, without engine changes.
-    /// `evaluate` runs when the module is evaluated and sets the exports with
-    /// [`Scope::set_synthetic_export`]. Whether Phase 7 builds this is an open
-    /// question in the README; the contract reserves it.
-    pub fn new_synthetic_module(
-        &mut self,
-        realm: &Realm,
-        export_names: &[&str],
-        evaluate: impl for<'a> Fn(&mut Scope<'a>, &Module) -> Result<()> + Send + 'static,
-    ) -> Result<Module> {
-        not_implemented!("Scope::new_synthetic_module", realm, export_names, evaluate)
-    }
-
-    /// `SetSyntheticModuleExport`.
-    pub fn set_synthetic_export(
-        &mut self,
-        module: &Module,
-        name: &str,
-        value: Local<'_>,
-    ) -> Result<()> {
-        not_implemented!("Scope::set_synthetic_export", module, name, value)
-    }
-
-    /// `LoadRequestedModules()`: asks the host, through
-    /// [`Host::load_imported_module`], for every module `module` imports,
-    /// then theirs. Returns a promise that settles when all are loaded or one
-    /// failed.
-    pub fn load_requested_modules(&mut self, module: &Module) -> Result<Local<'s>> {
-        not_implemented!("Scope::load_requested_modules", module)
-    }
-
-    /// `FinishLoadingImportedModule`: the host's answer to one
-    /// [`Host::load_imported_module`] request: the module, or the error to
-    /// reject with. It consumes the payload.
-    pub fn finish_loading_imported_module(
-        &mut self,
-        payload: LoadPayload,
-        result: core::result::Result<Module, Exception>,
-    ) -> Result<()> {
-        not_implemented!("Scope::finish_loading_imported_module", payload, result)
-    }
-
-    /// `Link()`: resolves exports and creates bindings. Needs every import
-    /// loaded, so call it after the promise from
-    /// [`Scope::load_requested_modules`] has fulfilled. A link error is a
-    /// thrown `SyntaxError`.
-    pub fn link(&mut self, module: &Module) -> Result<()> {
-        not_implemented!("Scope::link", module)
-    }
-
-    /// `Evaluate()`: runs the module and its imports, returning a promise that
-    /// settles when evaluation (including top-level `await`) has finished.
-    pub fn evaluate_module(&mut self, module: &Module) -> Result<Local<'s>> {
-        not_implemented!("Scope::evaluate_module", module)
-    }
-
-    /// `GetModuleNamespace`: the module's namespace object. The module must be
-    /// linked.
-    pub fn module_namespace(&mut self, module: &Module) -> Result<Local<'s>> {
-        not_implemented!("Scope::module_namespace", module)
-    }
-
-    /// The module's status.
-    pub fn module_status(&self, module: &Module) -> Result<ModuleStatus> {
-        not_implemented!("Scope::module_status", module)
-    }
-
-    /// The data attached to a script, module or realm by whoever made it.
-    pub fn host_defined(&self, referrer: Referrer<'_>) -> Result<Option<&(dyn Any + Send)>> {
-        match referrer {
-            Referrer::Script(script) => {
-                self.owns(script.as_handle().token())?;
-                Ok(self
-                    .state()?
-                    .script_host_defined
-                    .get(&script.main())
-                    .map(|data| &**data))
-            }
-            Referrer::Realm(realm) => self.realm_host_defined(realm),
-            Referrer::Module(_) => {
-                not_implemented!("Scope::host_defined of a module: there are no modules yet")
-            }
-        }
     }
 
     // ---- The collector and the language's own host calls ----------------------------

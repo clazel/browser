@@ -70,6 +70,17 @@ pub(crate) struct State {
     pub(crate) realm_host_defined: Option<Box<dyn Any + Send>>,
     /// `Source::host_defined` of each compiled script, by its code index.
     pub(crate) script_host_defined: HashMap<u32, Box<dyn Any + Send>>,
+    /// `Source::host_defined` of each module, by its id.
+    pub(crate) module_host_defined: HashMap<u32, Box<dyn Any + Send>>,
+    /// The evaluation steps of each synthetic module, by its id; `None`
+    /// while they run.
+    pub(crate) synthetic: HashMap<u32, Option<Box<SyntheticSteps>>>,
+    /// Whether the host is lent to one of its hooks now (`Scope::host_mut`
+    /// is then [`Error::Busy`]).
+    pub(crate) host_lent: bool,
+    /// Module loads asked for while the host was lent, run when its hook
+    /// returns (see `scope::modules`).
+    pub(crate) queued_loads: Vec<QueuedLoad>,
     /// Whether `create_realm` has handed out the VM's one realm.
     pub(crate) realm_made: bool,
     /// How many closures are running now.
@@ -79,6 +90,17 @@ pub(crate) struct State {
     pub(crate) deferred: Option<Error>,
     /// An error parked while it crosses the VM as `Abrupt::Internal`.
     pub(crate) pending: Option<Error>,
+}
+
+/// A synthetic module's evaluation steps (`Scope::new_synthetic_module`).
+pub(crate) type SyntheticSteps =
+    dyn for<'a> Fn(&mut Scope<'a>, &crate::code::Module) -> crate::error::Result<()> + Send;
+
+/// A HostLoadImportedModule call that waits for the host.
+pub(crate) struct QueuedLoad {
+    pub(crate) referrer: clazel_js_vm::link::Referrer,
+    pub(crate) request: clazel_js_vm::module::ModuleRequest,
+    pub(crate) token: clazel_js_vm::link::LoadToken,
 }
 
 /// The closures of an accessor property whose function objects are made
@@ -150,6 +172,10 @@ impl State {
             lent: HashSet::new(),
             realm_host_defined: None,
             script_host_defined: HashMap::new(),
+            module_host_defined: HashMap::new(),
+            synthetic: HashMap::new(),
+            host_lent: false,
+            queued_loads: Vec::new(),
             realm_made: false,
             native_depth: 0,
             deferred: None,
@@ -182,7 +208,7 @@ pub(crate) fn abrupt_to_error(vm: &mut Vm, abrupt: Abrupt) -> Error {
 }
 
 /// The API's error as the VM's reason to stop, for a closure's result.
-fn error_to_abrupt(vm: &mut Vm, error: Error) -> Abrupt {
+pub(crate) fn error_to_abrupt(vm: &mut Vm, error: Error) -> Abrupt {
     let Some(state) = vm.embedder_mut::<State>() else {
         return Abrupt::Internal("no runtime state");
     };

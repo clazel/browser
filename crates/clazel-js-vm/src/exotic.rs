@@ -106,6 +106,10 @@ impl Vm {
 
     /// Asks the embedder; "ordinary" without a hook.
     fn ask_embedder(&mut self, o: Value, op: ExoticOp) -> Result<ExoticAnswer, Abrupt> {
+        // A module namespace object's methods are the engine's (§10.4.6).
+        if let Some(answer) = self.namespace_op(o, &op)? {
+            return Ok(answer);
+        }
         match self.exotic_hook {
             Some(hook) => hook(self, o, op),
             None => Ok(ExoticAnswer::Ordinary),
@@ -261,6 +265,11 @@ impl Vm {
                     if let Some(ObjKind::Proxy { .. }) = self.kind_of(x) {
                         return self.proxy_has(x, key);
                     }
+                    // §10.4.6.7 a module namespace's [[HasProperty]]: whether
+                    // exports contains P (its value is not read).
+                    if let Some(has) = self.namespace_has(x, key) {
+                        return Ok(has);
+                    }
                     if self.own_property_descriptor(x, key)?.is_some() {
                         return Ok(true);
                     }
@@ -359,6 +368,10 @@ impl Vm {
         for _ in 0..MAX_PROTO_DEPTH {
             if let Some(ObjKind::Proxy { .. }) = self.kind_of(cur) {
                 return self.proxy_set(cur, key, v, receiver);
+            }
+            // §10.4.6.9 a module namespace's [[Set]]: "Return false."
+            if self.is_namespace(cur) {
+                return Ok(false);
             }
             if let Some(own) = self.own_property_descriptor(cur, key)? {
                 return self.set_with_own_descriptor(key, v, receiver, own);

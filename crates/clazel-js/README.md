@@ -49,9 +49,19 @@ The embedder's promises (`new_promise`, `resolve_promise`, `reject_promise`,
 `promise_resolve`, `promise_then`, `promise_state`) are the built-ins'
 %Promise% (`clazel_js_builtins::promise`).
 
+Modules (`parse_module`, `load_requested_modules`,
+`finish_loading_imported_module`, `link`, `evaluate_module`,
+`module_namespace`, `module_status`, `host_defined` of a module) and
+synthetic modules (`new_synthetic_module`, `set_synthetic_export`) run on
+the VM's module records (`clazel_js_vm::link`), with top-level `await`,
+`import()` and `import.meta`. The `Host`'s module hooks
+(`load_imported_module`, `supported_import_attributes`,
+`get_import_meta_properties`, `finalize_import_meta`) are called. While one
+of them runs the host is lent to it (`Scope::host_mut` is `Busy`), and a load
+the VM asks for meanwhile is handed to the host when the hook returns.
+
 Still `NotImplemented`, each because the VM lacks the feature: `iterate` and symbols (`new_symbol`,
-`well_known_symbol`), BigInt, ArrayBuffer, modules and synthetic modules (the compiler's module goal and the runtime's
-module records), a second realm and `RealmOptions::global`, `construct` with a
+`well_known_symbol`), BigInt, ArrayBuffer, a second realm and `RealmOptions::global`, `construct` with a
 `new_target` other than the constructor, `instance_of` of a bound function,
 `ErrorKind::EvalError` and `UriError`. The infallible constructors for the
 missing values (`new_symbol`, `well_known_symbol`, `bigint_from_*`) cannot
@@ -73,7 +83,8 @@ return an error, so they record it and the next fallible call returns it.
   nothing. The API is written so that a collector can start rooting without a
   signature change: every value passes through `Scope`, `Handle` is the only
   long-lived root, and `Member` is reported by its owner.
-- **The `Host` hooks.** None is called: they are what promises, modules,
+- **The `Host` hooks.** Besides the module hooks, `now_ms`, `local_tza`
+  and `random_u64`, none is called: they are what promises,
   `Date`, `eval` of strings and `FinalizationRegistry` call, and the VM has
   none of them (`eval` and the `Function` constructors run, and their
   HostEnsureCanCompileStrings allows every string). There is one job queue,
@@ -405,8 +416,10 @@ look at each.
    ECMA-262 lets a host set it separately from the global object. Needed by
    7.15, and the contract does not yet say how.
 6. **Synthetic modules** (`new_synthetic_module`, `set_synthetic_export`) are
-   reserved in the contract, since "a host can add CommonJS" needs them and
-   JSON modules do. The plan does not list them as a Phase 7 deliverable.
+   built (a module of fixed export names, all `undefined` until its
+   evaluation steps set them), since "a host can add CommonJS" needs them and
+   JSON modules do, though the plan does not list them as a Phase 7
+   deliverable.
 7. **`$262.agent`.** The plan lists `agent` among the host hooks, and 7.0(b)
    leaves out `SharedArrayBuffer` and `Atomics`, which `agent` exists to test.
    This API has no agent hook, and the shell skips those tests. If another

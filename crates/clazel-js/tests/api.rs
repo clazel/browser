@@ -1017,11 +1017,11 @@ fn what_the_vm_lacks_says_so() -> Test {
         assert!(scope.promise_resolve(object).is_ok());
         assert!(not_implemented(scope.new_array_buffer(vec![1]).map(|_| ())));
         assert!(not_implemented(scope.iterate(object, |_, _| Ok(true))));
-        assert!(not_implemented(
+        assert!(
             scope
                 .parse_module(&realm, Source::new("m.js", "export {}"))
-                .map(|_| ())
-        ));
+                .is_ok()
+        );
         // Constructors that cannot fail record the failure for the next
         // fallible call.
         let big = scope.bigint_from_i64(1);
