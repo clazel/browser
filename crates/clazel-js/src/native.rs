@@ -146,17 +146,20 @@ pub enum Exotic<T> {
 ///   reports nothing.
 /// - **Exotic behaviour.** The four hooks let a host object be what WebIDL
 ///   calls a legacy platform object: `NodeList[0]`, `HTMLCollection.byName`,
-///   `localStorage.key`. Each defaults to [`Exotic::Ordinary`], and the
-///   engine checks the result against ECMA-262's invariants for the internal
-///   method (a non-configurable property cannot be reported missing, and so
-///   on), throwing `TypeError` if the hook breaks them. While a hook runs the
-///   object's data is lent to it and taken out of the object, so another
-///   access to the same data gets [`Error::Busy`](crate::Error::Busy).
+///   `localStorage.key`. They are called only for data whose
+///   [`exotic`](HostObject::exotic) is true when the object is made; each
+///   defaults to [`Exotic::Ordinary`]. The engine checks the shape of an
+///   answer (a descriptor with both a value and accessors is a `TypeError`,
+///   and an incomplete one is completed as CompletePropertyDescriptor does);
+///   the invariants ECMA-262 §6.1.7.3 states for the internal methods are the
+///   hook's to keep. While a hook runs the object's data is lent to it and
+///   taken out of the object: [`Scope::host_data`] on the same object gets
+///   [`Error::Busy`](crate::Error::Busy), and a property access on the same
+///   object from inside the hook sees the object as ordinary (its own
+///   properties and its prototype), which is how a hook reaches the
+///   object's ordinary properties.
 /// - **Which hooks exist** is an open question in the README: these four are
 ///   what WebIDL §3.9 and §3.10 appear to need and the list may grow.
-///
-/// The hooks are not called yet (the VM has no exotic dispatch), so this
-/// example only compiles and runs its type checks:
 ///
 /// ```
 /// use clazel_js::{Exotic, HostObject, Key, Local, PropertyDescriptor, Result, Runtime, Scope};
@@ -167,6 +170,10 @@ pub enum Exotic<T> {
 /// }
 ///
 /// impl HostObject for NodeList {
+///     fn exotic(&self) -> bool {
+///         true
+///     }
+///
 ///     fn get_own_property<'s>(
 ///         &mut self,
 ///         scope: &mut Scope<'s>,
@@ -193,14 +200,30 @@ pub enum Exotic<T> {
 ///         let list = scope.new_host_object(None, NodeList { nodes: vec![1, 2] })?;
 ///         let n = scope.host_data::<NodeList>(list)?.nodes.len();
 ///         assert_eq!(n, 2);
+///         let second = scope.get(list, Key::Index(1))?;
+///         assert_eq!(scope.as_number(second), Some(2.0));
+///         let third = scope.get(list, Key::Index(2))?;
+///         assert!(scope.kind(third) == clazel_js::ValueKind::Undefined);
 ///         Ok(())
 ///     })
 /// }
+/// # let mut rt = Runtime::new(clazel_js::Config::new(clazel_js::Limits::unlimited()), clazel_js::DefaultHost::new())?;
+/// # make(&mut rt)?;
+/// # Ok::<(), clazel_js::Error>(())
 /// ```
 pub trait HostObject: Any + Send {
     /// Reports every [`Member`] this data holds. See [`Tracer`].
     fn trace(&self, tracer: &mut Tracer<'_>) {
         let _ = tracer;
+    }
+
+    /// Whether the engine calls the four hooks below for this object. Read
+    /// once, when the object is made ([`Scope::new_host_object`]); an object
+    /// whose data answers `false` is an ordinary object, and the hooks are
+    /// never called for it (property access on it stays on the engine's fast
+    /// paths).
+    fn exotic(&self) -> bool {
+        false
     }
 
     /// `[[GetOwnProperty]]` for `key`.

@@ -20,11 +20,13 @@ use crate::code::{
 };
 use crate::error::{Error, ErrorKind, ErrorReport, Exception, Result, not_implemented};
 use crate::host::Host;
-use crate::native::{Args, Callable, HostObject};
+use crate::native::{Args, Callable, Exotic, HostObject};
 use crate::state::{LazyAccessor, State, abrupt_to_error, accessor_function_name, trampoline};
 use crate::value::{
     Handle, Key, Local, Member, PromiseState, PropertyDescriptor, ValueKind, Weak, WellKnownSymbol,
 };
+use clazel_js_vm::exotic::{ExoticAnswer, ExoticOp};
+use clazel_js_vm::props::PropDesc;
 
 /// The resolving functions of a promise made by [`Scope::new_promise`].
 ///
@@ -1136,6 +1138,10 @@ impl<'s> Scope<'s> {
         };
         let made = self.vm.heap_mut().new_object(proto, ObjKind::Plain);
         let object = self.heap(made)?;
+        if data.exotic() {
+            let marked = self.vm.make_exotic(object);
+            self.run(marked)?;
+        }
         self.state_mut()?
             .host_objects
             .insert(object.bits(), Box::new(data));
@@ -1147,6 +1153,9 @@ impl<'s> Scope<'s> {
     /// [`Error::Busy`] if one of its own hooks is running.
     pub fn host_data<T: HostObject>(&self, object: Local<'_>) -> Result<&T> {
         let o = self.val(object)?;
+        if self.state()?.lent.contains(&o.bits()) {
+            return Err(Error::Busy);
+        }
         let data = self
             .state()?
             .host_objects
@@ -1160,6 +1169,9 @@ impl<'s> Scope<'s> {
     /// As [`Scope::host_data`], mutably.
     pub fn host_data_mut<T: HostObject>(&mut self, object: Local<'_>) -> Result<&mut T> {
         let o = self.val(object)?;
+        if self.state()?.lent.contains(&o.bits()) {
+            return Err(Error::Busy);
+        }
         let data = self
             .state_mut()?
             .host_objects
@@ -1168,6 +1180,119 @@ impl<'s> Scope<'s> {
         let data: &mut dyn Any = &mut **data;
         data.downcast_mut::<T>()
             .ok_or(Error::WrongType("a host object of the requested type"))
+    }
+
+    /// Runs one exotic hook of a host object's data (lent out of the object by
+    /// `crate::state::exotic_trampoline`) and gives the answer in the VM's
+    /// terms.
+    pub(crate) fn run_exotic_hook(
+        &mut self,
+        data: &mut dyn HostObject,
+        object: Value,
+        op: ExoticOp,
+    ) -> Result<ExoticAnswer> {
+        let this = self.lv(object);
+        match op {
+            ExoticOp::GetOwnProperty(k) => {
+                let key = self.api_key(k)?;
+                match data.get_own_property(self, this, key)? {
+                    Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                    Exotic::Handled(None) => Ok(ExoticAnswer::Descriptor(None)),
+                    Exotic::Handled(Some(d)) => {
+                        let d = self.vm_descriptor(&d)?;
+                        Ok(ExoticAnswer::Descriptor(Some(
+                            Vm::complete_property_descriptor(d),
+                        )))
+                    }
+                }
+            }
+            ExoticOp::DefineOwnProperty(k, d) => {
+                let key = self.api_key(k)?;
+                let pd = PropertyDescriptor {
+                    value: d.value.map(|v| self.lv(v)),
+                    writable: d.writable,
+                    get: d.get.map(|v| self.lv(v)),
+                    set: d.set.map(|v| self.lv(v)),
+                    enumerable: d.enumerable,
+                    configurable: d.configurable,
+                };
+                match data.define_own_property(self, this, key, pd)? {
+                    Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                    Exotic::Handled(done) => Ok(ExoticAnswer::Done(done)),
+                }
+            }
+            ExoticOp::Delete(k) => {
+                let key = self.api_key(k)?;
+                match data.delete_property(self, this, key)? {
+                    Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                    Exotic::Handled(done) => Ok(ExoticAnswer::Done(done)),
+                }
+            }
+            ExoticOp::OwnPropertyKeys => match data.own_property_keys(self, this)? {
+                Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                Exotic::Handled(locals) => {
+                    let mut keys = Vec::with_capacity(locals.len());
+                    for l in locals {
+                        let v = self.val(l)?;
+                        let heap = self.vm.heap();
+                        let allowed = heap.is_string(v)
+                            || heap.is_symbol(v)
+                            || util::as_number(v).is_some_and(|d| {
+                                (0.0..4_294_967_295.0).contains(&d) && d.fract() == 0.0
+                            });
+                        if !allowed {
+                            return Err(self.throw_error(
+                                ErrorKind::TypeError,
+                                "an exotic object's own keys must be strings, symbols or array indices",
+                            ));
+                        }
+                        keys.push(self.heap_key(Key::Value(l))?);
+                    }
+                    Ok(ExoticAnswer::Keys(keys))
+                }
+            },
+        }
+    }
+
+    /// The API's key for a VM key: an index, or the string or symbol value.
+    fn api_key(&mut self, k: HeapKey) -> Result<Key<'static, 's>> {
+        if let Some(i) = self.vm.heap().key_index(k) {
+            return Ok(Key::Index(i));
+        }
+        let v = self.vm.key_value(k);
+        let v = self.run(v)?;
+        Ok(Key::Value(self.lv(v)))
+    }
+
+    /// The VM's descriptor for a hook's: `WrongType` for an accessor that is
+    /// not a function, a `TypeError` for a descriptor that is both a data and
+    /// an accessor descriptor.
+    fn vm_descriptor(&mut self, d: &PropertyDescriptor<'_>) -> Result<PropDesc> {
+        let mut out = PropDesc {
+            writable: d.writable,
+            enumerable: d.enumerable,
+            configurable: d.configurable,
+            ..PropDesc::default()
+        };
+        if let Some(v) = d.value {
+            out.value = Some(self.val(v)?);
+        }
+        for (slot, given) in [(&mut out.get, d.get), (&mut out.set, d.set)] {
+            if let Some(f) = given {
+                let f = self.val(f)?;
+                if f != Value::UNDEFINED && !self.vm.heap().is_callable(f) {
+                    return Err(Error::WrongType("a function or undefined"));
+                }
+                *slot = Some(f);
+            }
+        }
+        if out.is_accessor() && out.is_data() {
+            return Err(self.throw_error(
+                ErrorKind::TypeError,
+                "an exotic object's property descriptor has both a value and accessors",
+            ));
+        }
+        Ok(out)
     }
 
     /// `GetPrototypeFromConstructor(newTarget, ...)`: the `prototype` of
