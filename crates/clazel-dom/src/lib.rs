@@ -58,3 +58,5 @@ pub mod host_acyclic_lemmas;
 pub mod host_acyclic_mutation_lemmas;
 // Item 7.15's, declared last for the same reason.
 pub mod check_wf_contract;
+// Item 7.15: `Arena::check_wf`.
+pub mod check_wf;

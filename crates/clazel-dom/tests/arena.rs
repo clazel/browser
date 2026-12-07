@@ -488,3 +488,38 @@ fn moving_an_element_keeps_its_fields() {
     check(&a, p2, &want);
     assert_eq!(element_fields(&a, form).form_owner, None);
 }
+
+/// `check_wf` accepts the arenas the operations make, a template's
+/// contents included, and refuses one that a caller outside the proofs
+/// broke (operations called against their `requires`).
+#[test]
+fn check_wf_accepts_built_arenas_and_refuses_broken_ones() {
+    let mut a = Arena::new(s("https://example.test/"));
+    assert!(a.check_wf());
+    let html = create(&mut a, element("html"));
+    a.append(0, html);
+    let body = create(&mut a, element("body"));
+    a.append(html, body);
+    let template = create(&mut a, element("template"));
+    a.append(body, template);
+    let contents = a.create_template_contents(template);
+    assert!(contents.is_some());
+    let t = create(&mut a, text("x"));
+    a.append(body, t);
+    let detached = create(&mut a, element("p"));
+    let inner = create(&mut a, element("b"));
+    a.append(detached, inner);
+    assert!(a.check_wf());
+
+    // A cycle of parents: `detached` below its own child.
+    let mut cycle = a;
+    cycle.append(inner, detached);
+    assert!(!cycle.check_wf());
+
+    // A child of a text node.
+    let mut b = Arena::new(s("https://example.test/"));
+    let t = create(&mut b, text("x"));
+    let p = create(&mut b, element("p"));
+    b.append(t, p);
+    assert!(!b.check_wf());
+}
