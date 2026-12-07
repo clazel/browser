@@ -19,7 +19,10 @@ There is no single standard here; each policy follows the OS it targets.
   memory management, futex; nothing that opens, connects, forks, executes or
   passes descriptors), with numbers for x86-64 and aarch64, and a generator
   for the classic BPF program: check the architecture field first, then one
-  comparison per allowed number, otherwise kill the process.
+  comparison per allowed number, otherwise kill the process. The renderer's
+  program also refuses `PROT_EXEC` on `mmap` and `mprotect` (the low word of
+  their `prot` argument), so it cannot make memory executable once the filter
+  is on (jit.md item J.8); the GPU process's programs select by number only.
 - **Linux Landlock** (`landlock`): a ruleset that handles every filesystem,
   TCP and scope right and allows none, with `for_abi` to drop rights newer
   than the running kernel's Landlock ABI.
@@ -32,8 +35,8 @@ There is no single standard here; each policy follows the OS it targets.
   kernel's `filter.rst` and `seccomp_filter.rst`, used to run generated
   programs.
 
-Out of scope: applying any of it, argument filters (selection is by syscall
-number only), other architectures, and sandboxing on other platforms.
+Out of scope: applying any of it, argument filters other than the renderer's
+`PROT_EXEC` check, other architectures, and sandboxing on other platforms.
 
 ## Verification
 
@@ -44,18 +47,23 @@ not a Verus-proven functional-correctness tier. Current numbers are in the
 
 - **Harnesses** (`src/proofs.rs`, run by `cargo kani`): the generator never
   panics and produces a valid program, and the program allows exactly the
-  list, for symbolic allowlists of 0 to 3 numbers. For the real allowlist, on
-  each architecture, the program allows exactly the list for **every** 32-bit
-  syscall number, and kills every other architecture value. The validator and
+  list, for symbolic allowlists of 0 to 3 numbers and no-exec lists of 0 to 2
+  (a no-exec number is allowed only with `PROT_EXEC` clear in `args[2]`). For
+  the real renderer program, on each architecture, the program allows exactly
+  the list for **every** 32-bit syscall number and **every** 64-bit `args[2]`,
+  killing `mmap` and `mprotect` with `PROT_EXEC`, and kills every other
+  architecture value. The validator and
   interpreter never panic on any program of up to two instructions.
 - **Tests:** `tests/policies.rs` repeats the sweep over syscall numbers below
-  1024 (and wrong architectures and x32 numbers) as plain tests.
+  1024 (and wrong architectures, x32 numbers, and `prot` values with and
+  without `PROT_EXEC` in either word) as plain tests, and pins the GPU
+  programs to the number-only layout.
   `tests/vendored.rs` re-derives every syscall number and constant from the
   vendored Linux v6.12 headers and documents in `vendor/linux/`, so none is
   from memory.
-- **Known gaps:** Kani proves the pointwise generator (`insn_at`), not the
-  `Vec` collection in `generate` (CBMC ran out of memory modelling it); a test
-  checks the collected program equals the one the harnesses use. The
+- **Known gaps:** Kani proves the pointwise generator (`insn_at_no_exec`), not
+  the `Vec` collection in `generate_no_exec` (CBMC ran out of memory modelling
+  it); a test checks the collected programs equal the pointwise ones. The
   interpreter's rejection rules are the conservative reading of `filter.rst`,
   because the kernel's `seccomp.c` is not vendored. The SBPL profile is
   unchecked: only the integration tests of Phase 2 item 2.16, running a real
