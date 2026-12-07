@@ -86,6 +86,19 @@ pub open spec fn path_eq(d: Document, paths: Map<int, Seq<NodeId>>, c: int) -> b
     }
 }
 
+/// `v[i]`.
+fn flag(v: &[bool], i: usize) -> (r: bool)
+    requires
+        i < v@.len(),
+    ensures
+        r == v@[i as int],
+{
+    match v.get(i) {
+        Some(b) => *b,
+        None => true,
+    }
+}
+
 /// Step 1 for node `i`.
 fn check_local(a: &Arena, i: usize) -> (r: bool)
     requires
@@ -96,18 +109,13 @@ fn check_local(a: &Arena, i: usize) -> (r: bool)
     let n = a.len();
     let k = a.kind(i);
     let par = a.parent(i);
-    let kids = a.children(i);
-    if i > 0 {
-        if let ExecKind::Document { .. } = k {
-            return false;
-        }
+    if i > 0 && matches!(k, ExecKind::Document { .. }) {
+        return false;
     }
-    if let Some(p) = par {
-        if p >= n {
-            return false;
-        }
+    if matches!(par, Some(p) if p >= n) {
+        return false;
     }
-    if kids.len() > 0 {
+    if a.has_child(i) {
         match k {
             ExecKind::Document { .. } | ExecKind::Element { .. } | ExecKind::DocumentFragment { .. } => {},
             _ => return false,
@@ -148,10 +156,8 @@ fn check_local(a: &Arena, i: usize) -> (r: bool)
                     _ => return false,
                 }
             }
-            if let Some(f) = form_owner {
-                if *f >= n {
-                    return false;
-                }
+            if matches!(form_owner, Some(f) if *f >= n) {
+                return false;
             }
         },
         _ => {},
@@ -279,7 +285,7 @@ impl Arena {
             decreases n - z,
         {
             seen.push(false);
-            z = z + 1;
+            z = z.saturating_add(1);
         }
         let ghost mut pos: Map<int, int> = Map::empty();
         let mut i: usize = 0;
@@ -319,14 +325,17 @@ impl Arena {
                     forall|q1: int, q2: int| 0 <= q1 < j && 0 <= q2 < j && q1 != q2 ==> kids@[q1] != kids@[q2],
                 decreases kids@.len() - j,
             {
-                let c = kids[j];
+                let c = match kids.get(j) {
+                    Some(c) => *c,
+                    None => return false,
+                };
                 if c >= n {
                     return false;
                 }
                 if self.parent(c) != Some(i) {
                     return false;
                 }
-                if seen[c] {
+                if flag(seen.as_slice(), c) {
                     return false;
                 }
                 proof {
@@ -339,13 +348,13 @@ impl Arena {
                     pos = pos.insert(c as int, j as int);
                     assert(listed_at(d, c as int, j as int));
                 }
-                j = j + 1;
+                j = j.saturating_add(1);
             }
             proof {
                 assert(d.nodes[i as int].children.no_duplicates());
                 assert(kids_ok(d, i as int));
             }
-            i = i + 1;
+            i = i.saturating_add(1);
         }
         // Step 3.
         let mut i: usize = 0;
@@ -366,7 +375,7 @@ impl Arena {
             decreases n - i,
         {
             if self.parent(i).is_some() {
-                if !seen[i] {
+                if !flag(seen.as_slice(), i) {
                     return false;
                 }
                 proof {
@@ -375,7 +384,7 @@ impl Arena {
                     assert(d.nodes[p as int].children[pos[i as int]] == i as NodeId);
                 }
             }
-            i = i + 1;
+            i = i.saturating_add(1);
         }
         assert(steps_done(d));
         // Step 4: the walk, from the nodes with no parent.
@@ -430,7 +439,7 @@ impl Arena {
                     }
                 }
             }
-            i = i + 1;
+            i = i.saturating_add(1);
         }
         let mut k: usize = 0;
         while k < queue.len()
@@ -446,7 +455,10 @@ impl Arena {
                 forall|c: int| #[trigger] paths.dom().contains(c) ==> 0 <= c < n && visited@[c],
             decreases n - k,
         {
-            let x = queue[k];
+            let x = match queue.get(k) {
+                Some(x) => *x,
+                None => return false,
+            };
             let kids = self.children(x);
             let mut j: usize = 0;
             while j < kids.len()
@@ -466,8 +478,11 @@ impl Arena {
                     forall|c: int| #[trigger] paths.dom().contains(c) ==> 0 <= c < n && visited@[c],
                 decreases kids@.len() - j,
             {
-                let c = kids[j];
-                if c >= n || visited[c] || queue.len() >= n {
+                let c = match kids.get(j) {
+                    Some(c) => *c,
+                    None => return false,
+                };
+                if c >= n || flag(visited.as_slice(), c) || queue.len() >= n {
                     return false;
                 }
                 if self.parent(c) != Some(x) {
@@ -500,9 +515,9 @@ impl Arena {
                         }
                     }
                 }
-                j = j + 1;
+                j = j.saturating_add(1);
             }
-            k = k + 1;
+            k = k.saturating_add(1);
         }
         let mut i: usize = 0;
         while i < n
@@ -512,10 +527,10 @@ impl Arena {
                 forall|c: int| 0 <= c < i ==> #[trigger] visited@[c],
             decreases n - i,
         {
-            if !visited[i] {
+            if !flag(visited.as_slice(), i) {
                 return false;
             }
-            i = i + 1;
+            i = i.saturating_add(1);
         }
         proof {
             assert forall|c: int| 0 <= c < n implies #[trigger] path_eq(d, paths, c) by {
