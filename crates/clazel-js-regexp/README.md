@@ -274,7 +274,11 @@ in a loop (`class_ranges`, `class_set_expr`, `alternative`, `term`, `group`),
 did not finish under CBMC: `class_ranges` ran 5 to 14 CPU-minutes at one, two
 and three units, and the whole parse over 5 minutes at one unit and over 8 at
 two. A `Vec`'s growth and the recursive drop glue of the tree are what cost.
-So no harness covers the steps' composition: that each loop consumes a code
+Tried again on 2026-12-07 with `#[kani::solver(kissat)]`, the result
+passed to `core::mem::forget`, `parse_with` over a symbolic pattern of at
+most one unit without `u` or `v`, unwind 4: after 13 CPU-minutes CBMC was
+still unwinding the tree's drop glue on the error paths, before reaching the
+solver, and was stopped. So no harness covers the steps' composition: that each loop consumes a code
 unit or fails, and that recursion is bounded by `MAX_DEPTH`. Those are tested
 (every pattern of up to three units over 33 grammar-significant units in all
 three modes, deep and wide patterns, 200 000-deep nesting), not proven. The
