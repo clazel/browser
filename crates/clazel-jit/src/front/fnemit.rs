@@ -238,11 +238,7 @@ fn guard1_ins() -> Vec<Node> {
 
 /// `lower::sext_local`.
 fn sext_local(x: usize) -> Vec<Node> {
-    vec![
-        local_get(x),
-        un(UnOp::I32WrapI64),
-        un(UnOp::I64ExtendI32S),
-    ]
+    vec![local_get(x), un(UnOp::I32WrapI64), un(UnOp::I64ExtendI32S)]
 }
 
 /// `arith::ibin_of`.
@@ -279,11 +275,7 @@ fn mul_tail_ins() -> Vec<Node> {
     v.extend(sext_local(1));
     v.extend(sext_local(2));
     v.extend([bin64(IBin::Or), i64c(0), cmp64(ICmp::LtS)]);
-    v.extend([
-        bin32(IBin::And),
-        un(UnOp::I32Eqz),
-        bin32(IBin::And),
-    ]);
+    v.extend([bin32(IBin::And), un(UnOp::I32Eqz), bin32(IBin::And)]);
     v
 }
 
@@ -460,13 +452,7 @@ fn un_flag(k: u32) -> Vec<Node> {
 
 /// `unops::un_val`.
 fn un_val(k: u32) -> Vec<Node> {
-    let sx = || {
-        vec![
-            local_get(1),
-            un(UnOp::I32WrapI64),
-            un(UnOp::I64ExtendI32S),
-        ]
-    };
+    let sx = || vec![local_get(1), un(UnOp::I32WrapI64), un(UnOp::I64ExtendI32S)];
     let mut v = match k {
         0 => {
             let mut v = sx();
@@ -655,29 +641,23 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
     let set = |dst, v| set_const(dst, v).map(chain);
     match *i {
         Instr::Nop => Some(op(Op::Nop)),
-        Instr::Move { dst, src } => Some(chain(store_ins(
-            reg_off(dst)?,
-            load_ins(reg_off(src)?),
-        ))),
+        Instr::Move { dst, src } => Some(chain(store_ins(reg_off(dst)?, load_ins(reg_off(src)?)))),
         Instr::LoadConst { dst, k } => set(dst, konst(k)?),
         Instr::LoadInt { dst, imm } => set(dst, enc_int32(imm)),
         Instr::LoadUndefined { dst } => set(dst, UNDEFINED),
         Instr::LoadNull { dst } => set(dst, NULL),
         Instr::LoadBool { dst, flag } => set(dst, if flag { TRUE } else { FALSE }),
         Instr::LoadHole { dst } => set(dst, HOLE),
-        Instr::GetThis { dst } => Some(chain(store_ins(
-            reg_off(dst)?,
-            load_ins(hdr_off(HDR_THIS)),
-        ))),
+        Instr::GetThis { dst } => {
+            Some(chain(store_ins(reg_off(dst)?, load_ins(hdr_off(HDR_THIS)))))
+        }
         Instr::GetCallee { dst } => Some(chain(store_ins(
             reg_off(dst)?,
             load_ins(hdr_off(HDR_CALLEE)),
         ))),
         Instr::Jump { .. } => Some(Node::Br(lbl)),
         Instr::JumpIfUndefined { src, .. } => jump_if_is(src, UNDEFINED, true, lbl).map(chain),
-        Instr::JumpIfNotUndefined { src, .. } => {
-            jump_if_is(src, UNDEFINED, false, lbl).map(chain)
-        }
+        Instr::JumpIfNotUndefined { src, .. } => jump_if_is(src, UNDEFINED, false, lbl).map(chain),
         Instr::JumpIfNullish { src, .. } => {
             let mut v = load_ins(reg_off(src)?);
             v.extend(nullish_rest(false, lbl));

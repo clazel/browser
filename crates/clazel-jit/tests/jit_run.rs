@@ -105,7 +105,9 @@ fn off_on_and_always_agree() -> Result<(), String> {
         let (on, _) = run(src, Some(Mode::On))?;
         let (always, st) = run(src, Some(Mode::Always))?;
         if off != on || off != always {
-            failures.push(format!("{src}\n  off:    {off}\n  on:     {on}\n  always: {always}"));
+            failures.push(format!(
+                "{src}\n  off:    {off}\n  on:     {on}\n  always: {always}"
+            ));
         }
         if st.faults != 0 || st.invalid != 0 {
             failures.push(format!("{src}: {st:?}"));

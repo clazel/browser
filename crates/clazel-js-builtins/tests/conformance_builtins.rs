@@ -50,17 +50,17 @@
 //! every test three ways, off, on and forced on, and fails if any test's
 //! outcome differs, naming it.
 
+use clazel_jit::jitrt::{Jit, Mode};
 use clazel_js_heap::value::{Decoded, Value};
 use clazel_js_syntax::exec::parse;
 use clazel_js_syntax::spec::SourceGoal;
 use clazel_js_vm::bytecode::Program;
 use clazel_js_vm::compile::{CompileError, compile_script};
-use clazel_jit::jitrt::{Jit, Mode};
 use clazel_js_vm::interp::{Abrupt, Config, Tier, TierFrame, Vm};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A test's row in the generated table.
 struct Case {
@@ -906,11 +906,17 @@ fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
         JIT_COMPILED.load(Ordering::Relaxed),
         JIT_FAULTS.load(Ordering::Relaxed),
     );
-    println!("  the JIT compiled {compiled} functions and entered compiled code {entries} times; faults {faults}");
+    println!(
+        "  the JIT compiled {compiled} functions and entered compiled code {entries} times; faults {faults}"
+    );
     for d in &differ {
         println!("  DIFFER {d}");
     }
-    assert!(differ.is_empty(), "{} tests differ with the JIT", differ.len());
+    assert!(
+        differ.is_empty(),
+        "{} tests differ with the JIT",
+        differ.len()
+    );
     assert!(entries > 0, "compiled code never ran");
     assert_eq!(faults, 0, "a compiled run was discarded or a blob refused");
     Ok(())

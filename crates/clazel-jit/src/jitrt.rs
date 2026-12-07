@@ -217,7 +217,10 @@ impl Jit {
 
 impl Tier for Jit {
     fn run(&mut self, at: TierFrame<'_>) -> Option<u32> {
-        let cold = !matches!(self.fns.get(&at.code), Some(FnState::Ready { .. } | FnState::Never));
+        let cold = !matches!(
+            self.fns.get(&at.code),
+            Some(FnState::Ready { .. } | FnState::Never)
+        );
         if cold {
             if !self.wants(&at) {
                 return None;
@@ -265,9 +268,7 @@ impl Tier for Jit {
             Ok(e) => e.0,
             Err(_) => return fault(fns, stats, at.code),
         };
-        let pc = *ctx
-            .words()
-            .get(FRAME_WORD.checked_add(fnemit::PC_LOCAL)?)?;
+        let pc = *ctx.words().get(FRAME_WORD.checked_add(fnemit::PC_LOCAL)?)?;
         let known = code == u64::from(fnemit::STOP_CODE) || code < 105;
         let pc_ok = usize::try_from(pc).is_ok_and(|q| q <= n);
         if !known || !pc_ok {
