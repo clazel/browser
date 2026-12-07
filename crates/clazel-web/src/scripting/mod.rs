@@ -47,6 +47,7 @@ pub mod globals;
 pub mod input;
 pub mod javascript_url;
 mod module;
+pub(crate) use module::import_meta_properties;
 mod parser;
 pub mod state;
 pub mod time;

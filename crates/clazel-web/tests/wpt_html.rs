@@ -461,11 +461,11 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-external-module-import.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-external-module-noimport.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-external-noimport.html",
@@ -477,11 +477,11 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-module-import.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-module-noimport.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-noimport.html",
@@ -661,7 +661,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror-module.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "Window.postMessage is not implemented in clazel-web",
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror.html",
@@ -677,19 +677,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-1.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-2.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-3.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-4.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "harness OK: Classic script queueing a microtask then throwing an exception: a classic script's exception is reported after the microtask checkpoint, not before it (the module cases pass): assert_array_equals: expected property 1 to be \"global-error\" but got \"microtask\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/moving-between-documents-during-evaluation.html",
@@ -701,19 +689,11 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/nomodule-set-on-async-classic-script.html",
-        "module scripts: link/evaluate is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/nomodule-set-on-external-module-script.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "harness OK: An asynchronously loaded classic script with noModule set to false must run: assert_true: expected true got false (the noModule IDL attribute is not bound)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-classic-scripts.html",
-        "module scripts: link/evaluate is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-module-script.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "harness OK: An inline classic script element dynamically inserted after noModule was set to false must run.: assert_true: expected true got false (the noModule IDL attribute is not bound)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/remove-src-attr-prepare-a-script.html",
@@ -813,7 +793,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "harness OK: a timer scheduled during a microtask checkpoint inherits the nesting level of the task that just ran: assert_less_than: Timer should not be clamped to 4ms expected a number less than 4 but got 10",
     ),
 ];
 
