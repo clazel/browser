@@ -37,7 +37,8 @@
 //!
 //! - The code cache's budget and eviction ([`crate::cache`],
 //!   [`crate::governor`]) are not wired in: the region is a bump allocator of
-//!   [`REGION_BYTES`], and when it is full nothing more is compiled.
+//!   [`REGION_BYTES`] (or [`Jit::with_region_bytes`]), and when it is full
+//!   nothing more is compiled; nothing is evicted.
 //! - The Windows code process and the Linux code writer of J.0(b): on Linux
 //!   and Windows the region is created and mapped in this process (fine for a
 //!   process with no sandbox, such as the Test262 runner; the renderer needs
@@ -91,6 +92,9 @@ pub struct JitStats {
     /// Blobs the validator refused (never expected: the back ends are
     /// proven to emit only accepted blobs).
     pub invalid: u64,
+    /// Functions left to the interpreter because the code region was full
+    /// (or could not be mapped).
+    pub full: u64,
     /// Entries into compiled code.
     pub entries: u64,
     /// Ops compiled code completed before it exited (the `pc` it reached
@@ -115,6 +119,7 @@ struct Region {
 /// The baseline JIT, as a [`Tier`] of `clazel-js-vm`.
 pub struct Jit {
     mode: Mode,
+    region_bytes: usize,
     region: Option<Region>,
     region_failed: bool,
     fns: HashMap<u32, FnState>,
@@ -136,8 +141,16 @@ impl Jit {
     /// compilation.
     #[must_use]
     pub fn new(mode: Mode) -> Jit {
+        Jit::with_region_bytes(mode, REGION_BYTES)
+    }
+
+    /// As [`Jit::new`], with a code region of `bytes` instead of
+    /// [`REGION_BYTES`]: when it is full, functions stay in the interpreter.
+    #[must_use]
+    pub fn with_region_bytes(mode: Mode, bytes: usize) -> Jit {
         Jit {
             mode,
+            region_bytes: bytes,
             region: None,
             region_failed: false,
             fns: HashMap::new(),
@@ -154,7 +167,7 @@ impl Jit {
 
     fn region(&mut self) -> Option<&mut Region> {
         if self.region.is_none() && !self.region_failed {
-            match new_region(REGION_BYTES) {
+            match new_region(self.region_bytes) {
                 Ok(r) => self.region = Some(r),
                 Err(_) => self.region_failed = true,
             }
@@ -177,10 +190,9 @@ impl Jit {
             self.stats.invalid = self.stats.invalid.saturating_add(1);
             return FnState::Never;
         }
-        let Some(region) = self.region() else {
-            return FnState::Never;
-        };
-        let Some(offset) = region.place(&blob) else {
+        let placed = self.region().and_then(|r| r.place(&blob));
+        let Some(offset) = placed else {
+            self.stats.full = self.stats.full.saturating_add(1);
             return FnState::Never;
         };
         self.stats.compiled = self.stats.compiled.saturating_add(1);

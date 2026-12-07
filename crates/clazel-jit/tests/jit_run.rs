@@ -30,11 +30,16 @@ impl Tier for Shared {
 /// Runs `src`; the outcome as text (the global `r`, or the abrupt
 /// completion) and the JIT's counters.
 fn run(src: &str, mode: Option<Mode>) -> Result<(String, JitStats), String> {
+    run_with(src, mode, clazel_jit::jitrt::REGION_BYTES)
+}
+
+/// As [`run`], with a code region of `bytes`.
+fn run_with(src: &str, mode: Option<Mode>, bytes: usize) -> Result<(String, JitStats), String> {
     let c: Vec<u32> = src.chars().map(u32::from).collect();
     let ast = parse(&c, SourceGoal::Script).map_err(|_| format!("does not parse: {src}"))?;
     let p = compile_script(&ast, &c).map_err(|e| format!("{src}: {e}"))?;
     let mut vm = Vm::new(Config::default()).map_err(|e| format!("{e:?}"))?;
-    let jit = mode.map(|m| Arc::new(Mutex::new(Jit::new(m))));
+    let jit = mode.map(|m| Arc::new(Mutex::new(Jit::with_region_bytes(m, bytes))));
     if let Some(j) = &jit {
         vm.set_tier(Some(Box::new(Shared(Arc::clone(j)))));
     }
@@ -128,6 +133,66 @@ fn compiled_code_runs_ops() -> Result<(), String> {
     }
     if st.compiled == 0 || st.entries < 1000 || st.ops_run < 4000 {
         return Err(format!("compiled code did not run the loop: {st:?}"));
+    }
+    Ok(())
+}
+
+/// Hostile pages (jit.md J.11): a function past the compiler's size limit
+/// stays in the interpreter, and gives the same result.
+#[test]
+fn a_huge_function_stays_in_the_interpreter() -> Result<(), String> {
+    let mut body = String::from("function f(a) { var s = a; ");
+    for i in 0..1500 {
+        body.push_str(&format!("s = (s + {i}) | 0; "));
+    }
+    body.push_str("return s; } var r = f(1);");
+    let (off, _) = run(&body, None)?;
+    let (always, st) = run(&body, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if st.refused == 0 {
+        return Err(format!("the huge function was compiled: {st:?}"));
+    }
+    Ok(())
+}
+
+/// Hostile pages: a flood of compilations into a small region. The region
+/// fills, later functions stay in the interpreter, and nothing changes but
+/// speed.
+#[test]
+fn a_flood_of_compilations_fills_the_region_and_falls_back() -> Result<(), String> {
+    let mut src = String::new();
+    for i in 0..300 {
+        src.push_str(&format!(
+            "function g{i}(x) {{ var y = x + {i}; if (y > 10) {{ y = y - 1; }} return y; }} "
+        ));
+    }
+    src.push_str("var r = 0; ");
+    for i in 0..300 {
+        src.push_str(&format!("r = r + g{i}({i}); "));
+    }
+    let (off, _) = run(&src, None)?;
+    let (always, st) = run_with(&src, Some(Mode::Always), 16 << 10)?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if st.full == 0 || st.compiled == 0 {
+        return Err(format!("the region did not fill: {st:?}"));
+    }
+    Ok(())
+}
+
+/// Hostile pages: deep recursion through compiled functions ends as the
+/// interpreter's does (the frame region's limit is a `RangeError`).
+#[test]
+fn deep_recursion_ends_as_in_the_interpreter() -> Result<(), String> {
+    let src = "function f(n) { return n === 0 ? 0 : 1 + f(n - 1); } \
+               var r; try { r = f(1000000); } catch (e) { r = 'caught'; }";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always || st.faults != 0 {
+        return Err(format!("off {off}, always {always}, {st:?}"));
     }
     Ok(())
 }

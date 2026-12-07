@@ -130,10 +130,27 @@
 //! The A64 back end's control flow, memory and emitter are the same slice
 //! over `clazel-a64`, proven likewise: see [`a64`].
 //!
+//! # Running compiled functions (J.10 and J.11, third slice)
+//!
+//! - [`front::fnspec`] and [`front::fncontract`]: the whole-function layout
+//!   (starts, a dispatch on a resume index, forward jumps as `br`, backward
+//!   jumps and unlowered ops as stops that hand the op to the interpreter)
+//!   and the compiler's contract, a statement only.
+//! - [`front::fnemit`]: the executable compiler, bytecode → [`cfspec::Node`];
+//!   **not proven** to meet its contract (its header says why that does not
+//!   touch safety).
+//! - [`jitrt`]: [`jitrt::Jit`], a `clazel-js-vm` `Tier`: compile, translate
+//!   with this machine's back end, validate, map into a `clazel-sys` code
+//!   region, enter. Plain Rust. `tests/jit_run.rs` runs scripts with the JIT
+//!   off, on and forced on, and the hostile cases of J.11 (a huge function, a
+//!   flood of compilations into a small region, deep recursion);
+//!   `clazel-js-builtins`' Test262 runner compares every test's outcome in the
+//!   three modes.
+//!
 //! # The code cache and the page's bounds (J.11, first slice)
 //!
-//! Pure safe Rust, with nothing mapped and nothing entered (that waits for
-//! `clazel-sys`'s code regions, open PR #272).
+//! Pure safe Rust. Not yet used by [`jitrt`], which has a bump-allocated
+//! region of its own.
 //!
 //! - [`cache`]: the code cache, a byte-budgeted store of compiled blobs keyed
 //!   by bytecode function id and version, generic over [`cache::Region`].
