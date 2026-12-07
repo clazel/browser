@@ -50,9 +50,11 @@ const VALUES: &str = include_str!("v8/values.txt");
 /// The texts as V8 judged them, and how many of each family.
 const EXPECTED_LINES: usize = 105_904;
 
-/// Every this many lines under Miri: the full file is 105,904 texts, each a
-/// few lexer calls; one in 200 keeps Miri to about a minute.
-const STRIDE: usize = if cfg!(miri) { 200 } else { 1 };
+/// Under Miri, how many lines are checked: lines at evenly spaced byte
+/// offsets of the fixture. Even walking the 2.4 MB file line by line takes
+/// Miri minutes, so it reads only around those offsets; the full file runs
+/// in the normal test job.
+const MIRI_SAMPLES: usize = 1500;
 
 fn parse_hex(field: &str) -> Result<Vec<u32>, String> {
     if field == "." {
@@ -151,16 +153,40 @@ struct Tally {
 /// One line of the fixture: the family, the source text, V8's verdict.
 type Line = (&'static str, Vec<u32>, &'static str);
 
-/// Reads the fixture, checks its shape (and that the verdicts' values parse),
-/// and returns `(family, source, verdict)` for every line.
-fn cases() -> Result<Vec<Line>, String> {
-    let mut lines = VALUES.lines();
-    let header = lines.next().ok_or("empty fixture")?;
+/// The fixture's lines after the header: all of them, or under Miri the
+/// line that starts after each of [`MIRI_SAMPLES`] evenly spaced offsets.
+fn lines() -> Result<Vec<&'static str>, String> {
+    let header = VALUES.lines().next().ok_or("empty fixture")?;
     if !header.starts_with("# node ") {
         return Err(format!("first line is not the version header: {header:?}"));
     }
+    if !cfg!(miri) {
+        return Ok(VALUES.lines().skip(1).collect());
+    }
+    let bytes = VALUES.as_bytes();
     let mut out = Vec::new();
-    for line in lines {
+    for k in 0..MIRI_SAMPLES {
+        let at = (bytes.len() / MIRI_SAMPLES).saturating_mul(k);
+        let Some(nl) = bytes
+            .get(at..)
+            .and_then(|b| b.iter().position(|&c| c == b'\n'))
+        else {
+            continue;
+        };
+        let start = at.saturating_add(nl).saturating_add(1);
+        let rest = VALUES.get(start..).unwrap_or("");
+        if let Some(line) = rest.split('\n').next().filter(|l| !l.is_empty()) {
+            out.push(line);
+        }
+    }
+    Ok(out)
+}
+
+/// Checks the shape of each line (and that the verdicts' values parse), and
+/// returns `(family, source, verdict)` for each.
+fn cases(lines: &[&'static str]) -> Result<Vec<Line>, String> {
+    let mut out = Vec::new();
+    for &line in lines {
         let mut parts = line.splitn(3, ' ');
         let (Some(family), Some(src), Some(verdict)) = (parts.next(), parts.next(), parts.next())
         else {
@@ -192,8 +218,11 @@ fn cases() -> Result<Vec<Line>, String> {
 
 #[test]
 fn lexer_agrees_with_v8() -> Result<(), String> {
-    let all = cases()?;
-    assert_eq!(all.len(), EXPECTED_LINES, "the fixture's size changed");
+    let lines = lines()?;
+    if !cfg!(miri) {
+        assert_eq!(lines.len(), EXPECTED_LINES, "the fixture's size changed");
+    }
+    let all = cases(&lines)?;
     let families = [
         ("str", "V8 string literals"),
         ("id", "V8 identifier names"),
@@ -201,7 +230,7 @@ fn lexer_agrees_with_v8() -> Result<(), String> {
         ("tpl", "V8 templates"),
     ];
     let mut tallies: Vec<Tally> = families.iter().map(|_| Tally::default()).collect();
-    for (family, src, verdict) in all.iter().step_by(STRIDE) {
+    for (family, src, verdict) in &all {
         let Some(i) = families.iter().position(|(f, _)| f == family) else {
             return Err(format!("unknown family {family}"));
         };

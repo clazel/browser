@@ -41,11 +41,12 @@ use clazel_json::parse::parse;
 use clazel_json::tree::Json;
 use serde_json::{Map, Number, Value};
 
-/// Every this many texts under Miri, which interprets every step: one in
-/// 400 of the four-character texts, one in 100 of the random ones (about a
-/// minute in all). The full corpora run in the normal test job.
+/// Under Miri, which interprets every step: one in 400 of the
+/// four-character texts, and the first 40 of the 10,000 random values (with
+/// the whole run, generation included, about a minute). The full corpora run
+/// in the normal test job.
 const STRIDE_SHORT: usize = if cfg!(miri) { 400 } else { 1 };
-const STRIDE_RANDOM: usize = if cfg!(miri) { 100 } else { 1 };
+const RANDOM_VALUES: usize = if cfg!(miri) { 40 } else { 10_000 };
 
 /// Our tree as a `serde_json::Value`; `None` if it holds something a
 /// `serde_json::Value` cannot (a lone surrogate, an infinite number).
@@ -383,14 +384,12 @@ fn damage(r: &mut Rng, text: &str) -> String {
 fn random_values() {
     let mut r = Rng(0x9E37_79B9_7F4A_7C15);
     let mut t = Tally::default();
-    for i in 0..10_000usize {
+    for _ in 0..RANDOM_VALUES {
         let mut text = String::new();
         value(&mut r, &mut text, 0);
         let damaged = damage(&mut r, &text);
-        if i.is_multiple_of(STRIDE_RANDOM) {
-            t.run(&text);
-            t.run(&damaged);
-        }
+        t.run(&text);
+        t.run(&damaged);
     }
     t.report("serde_json differential: random values");
 }
