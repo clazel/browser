@@ -222,8 +222,17 @@ const ERRONEOUS_FIXTURES: &[&str] = &[
     "language/module-code/instn-resolve-order-src-syntax_FIXTURE.js",
 ];
 
+/// The fixtures written in syntax newer than the pinned edition: `import
+/// source` (the source phase imports proposal, feature `source-phase-imports`,
+/// whose tests the table marks newer than the edition).
+const NEWER_FIXTURES: &[&str] = &[
+    "language/module-code/source-phase-import/import-source-binding-name-2_FIXTURE.js",
+    "language/module-code/source-phase-import/import-source-newlines_FIXTURE.js",
+];
+
 /// The `_FIXTURE.js` files that tests import parse as a `Module` or a
-/// `Script`, except those that are meant to be syntax errors.
+/// `Script`, except those that are meant to be syntax errors and those in
+/// newer syntax.
 #[test]
 #[cfg_attr(miri, ignore = "reads files")]
 fn test262_fixtures_parse() -> Result<(), String> {
@@ -244,7 +253,11 @@ fn test262_fixtures_parse() -> Result<(), String> {
         }
     }
     assert!(n > 100);
-    let expected: BTreeSet<String> = ERRONEOUS_FIXTURES.iter().map(|s| s.to_string()).collect();
+    let expected: BTreeSet<String> = ERRONEOUS_FIXTURES
+        .iter()
+        .chain(NEWER_FIXTURES)
+        .map(|s| s.to_string())
+        .collect();
     assert_eq!(rejected, expected);
     Ok(())
 }
