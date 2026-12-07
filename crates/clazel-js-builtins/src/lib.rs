@@ -41,13 +41,13 @@
 //! - [`date`]: `Date` (§21.4†) over the host's clock and time zone
 //!   (`Vm::world`), with the fixed offset and `en-US` fallbacks of 7.0(b);
 //! - [`reflect`]: `Reflect` (§28.1†);
+//! - [`proxy`]: `Proxy` and `Proxy.revocable` (§28.2†), over the VM's Proxy
+//!   exotic object (`clazel_js_vm::proxy`);
 //! - [`global`]: `globalThis`, `eval` (`%eval%`, the VM's PerformEval),
 //!   `isNaN`, `isFinite`, `parseInt`, `parseFloat` (§19†).
 //!
 //! # What this slice does not have, all listed
 //!
-//! - **No `Proxy`** (§28.2†): every internal method is the ordinary one
-//!   (§10.1†) or the Array exotic one (§10.4.2†).
 //! - **Weak collections do not collect** (see [`collections`]) and `WeakRef` and
 //!   `FinalizationRegistry` are absent until the collector (item 7.6).
 //! - **No `Iterator` constructor or iterator helpers** (§27.1.3†), no
@@ -59,11 +59,6 @@
 //!   `typeof Function.prototype` of `"object"`), without the `caller` and
 //!   `arguments` accessors of AddRestrictedFunctionProperties (§10.2.4†) and
 //!   without `toString` (§20.2.3.5).
-//! - **A `String` wrapper object has no index properties**, only `length`
-//!   (a String exotic object's `[[GetOwnProperty]]`, §10.4.3.1†, is a later
-//!   slice): `Object('ab')[0]` is `undefined`, and the generic `Array`
-//!   methods see a String object's elements as holes. A primitive string's
-//!   indices, and its iterator, are right.
 //! - **`Number.prototype.toString` with a radix other than 10** gives the
 //!   exact digits of the integer part and up to 52 binary places of the
 //!   fraction; §21.1.3.6† leaves other radixes implementation-approximated.
@@ -90,6 +85,7 @@ pub mod math;
 pub mod number;
 pub mod object;
 pub mod promise;
+pub mod proxy;
 pub mod reflect;
 pub mod regexp;
 pub mod string;
@@ -121,5 +117,6 @@ pub fn install(vm: &mut Vm) -> Result<(), Abrupt> {
     collections::install(vm)?;
     date::install(vm)?;
     reflect::install(vm)?;
+    proxy::install(vm)?;
     global::install(vm)
 }

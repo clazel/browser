@@ -151,7 +151,12 @@ fn to_string(vm: &mut Vm, this: Value, _args: &[Value]) -> Result<Value, Abrupt>
         return string(vm, "[object Null]");
     }
     let o = vm.to_object(this)?;
-    let tag = if vm.heap().is_callable(o) {
+    // 4. "Let isArray be ? IsArray(O)." 5. "If isArray is true, let builtinTag
+    // be "Array"." (A Proxy of an array is an array, §7.2.2†.)
+    let is_array = vm.is_array_checked(o)?;
+    let tag = if is_array {
+        "Array"
+    } else if vm.heap().is_callable(o) {
         "Function"
     } else {
         match vm.heap().obj(o).map(|o| o.kind) {
@@ -227,14 +232,20 @@ fn keys(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     new_array_like(vm, &items)
 }
 
-fn enumerable_own_keys(vm: &Vm, obj: Value) -> Result<Vec<clazel_js_heap::string::Key>, Abrupt> {
-    Ok(vm
-        .heap()
-        .own_properties(obj)
-        .into_iter()
-        .filter(|(_, a, _)| a.0 & Attrs::ENUMERABLE != 0)
-        .map(|(k, _, _)| k)
-        .collect())
+fn enumerable_own_keys(
+    vm: &mut Vm,
+    obj: Value,
+) -> Result<Vec<clazel_js_heap::string::Key>, Abrupt> {
+    let mut out = Vec::new();
+    for k in own_property_keys(vm, obj)? {
+        if clazel_js_vm::heap::Heap::key_symbol(k).is_some() {
+            continue;
+        }
+        if is_enumerable_own(vm, obj, k)? {
+            out.push(k);
+        }
+    }
+    Ok(out)
 }
 
 /// `Object.getPrototypeOf ( O )`, §20.1.2.12†:
@@ -242,9 +253,7 @@ fn enumerable_own_keys(vm: &Vm, obj: Value) -> Result<Vec<clazel_js_heap::string
 /// 2. Return ? obj.[[GetPrototypeOf]]().
 fn get_prototype_of(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     let obj = vm.to_object(arg(args, 0))?;
-    vm.heap()
-        .proto_of(obj)
-        .ok_or(Abrupt::Internal("prototype of a non-object"))
+    vm.get_prototype_of(obj)
 }
 
 /// `Object.create ( O, Properties )`, §20.1.2.2†:
@@ -445,12 +454,10 @@ fn get_own_property(vm: &mut Vm, obj: Value, k: Key) -> Result<Option<PropDesc>,
 }
 
 /// Whether an own property exists and is enumerable.
-fn is_enumerable_own(vm: &Vm, obj: Value, k: Key) -> Result<bool, Abrupt> {
+fn is_enumerable_own(vm: &mut Vm, obj: Value, k: Key) -> Result<bool, Abrupt> {
     // The attribute alone: an accessor's functions are not needed (and a
     // lazy pair's are not made) to answer this.
-    Ok(vm
-        .get_own_property(obj, k)?
-        .is_some_and(|(attrs, _)| attrs.0 & Attrs::ENUMERABLE != 0))
+    Ok(vm.is_enumerable_own_property(obj, k)? == Some(true))
 }
 
 /// `Object.getOwnPropertyDescriptor ( O, P )`, §20.1.2.8†:
@@ -482,7 +489,7 @@ fn get_own_property_descriptors(
 ) -> Result<Value, Abrupt> {
     let obj = vm.to_object(arg(args, 0))?;
     let out = vm.new_object()?;
-    for k in own_property_keys(vm, obj) {
+    for k in own_property_keys(vm, obj)? {
         let desc = get_own_property(vm, obj, k)?;
         let d = from_property_descriptor(vm, desc)?;
         if d != Value::UNDEFINED {
@@ -502,7 +509,7 @@ fn get_own_property_descriptors(
 fn own_keys_of_type(vm: &mut Vm, o: Value, symbols: bool) -> Result<Value, Abrupt> {
     let obj = vm.to_object(o)?;
     let mut items = Vec::new();
-    for k in own_property_keys(vm, obj) {
+    for k in own_property_keys(vm, obj)? {
         if clazel_js_vm::heap::Heap::key_symbol(k).is_some() == symbols {
             items.push(vm.key_value(k)?);
         }
@@ -559,7 +566,7 @@ enum Kind {
 /// 4. Return results.
 fn enumerable_own_properties(vm: &mut Vm, obj: Value, kind: Kind) -> Result<Vec<Value>, Abrupt> {
     let mut results = Vec::new();
-    for k in own_property_keys(vm, obj) {
+    for k in own_property_keys(vm, obj)? {
         if clazel_js_vm::heap::Heap::key_symbol(k).is_some() {
             continue;
         }
@@ -623,7 +630,7 @@ fn assign(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
             continue;
         }
         let from = vm.to_object(*next)?;
-        for k in own_property_keys(vm, from) {
+        for k in own_property_keys(vm, from)? {
             vm.charge_step()?;
             if is_enumerable_own(vm, from, k)? {
                 let v = vm.get_value(from, k)?;
@@ -791,7 +798,7 @@ fn set_integrity_level(vm: &mut Vm, o: Value, frozen: bool) -> Result<bool, Abru
     if !vm.prevent_extensions(o)? {
         return Ok(false);
     }
-    for k in own_property_keys(vm, o) {
+    for k in own_property_keys(vm, o)? {
         vm.charge_step()?;
         let mut desc = PropDesc {
             configurable: Some(false),
@@ -823,10 +830,10 @@ fn set_integrity_level(vm: &mut Vm, o: Value, frozen: bool) -> Result<bool, Abru
 ///    1. If currentDesc.[[Writable]] is true, return false.
 /// 6. Return true.
 fn test_integrity_level(vm: &mut Vm, o: Value, frozen: bool) -> Result<bool, Abrupt> {
-    if vm.heap().is_extensible(o) {
+    if vm.is_extensible_object(o)? {
         return Ok(false);
     }
-    for k in own_property_keys(vm, o) {
+    for k in own_property_keys(vm, o)? {
         if let Some(d) = get_own_property(vm, o, k)? {
             if d.configurable == Some(true) {
                 return Ok(false);
@@ -909,7 +916,7 @@ fn prevent_extensions(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value
 fn is_extensible(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     let o = arg(args, 0);
     Ok(Value::boolean(
-        vm.heap().is_object(o) && vm.heap().is_extensible(o),
+        vm.heap().is_object(o) && vm.is_extensible_object(o)?,
     ))
 }
 
@@ -955,7 +962,7 @@ fn is_prototype_of(vm: &mut Vm, this: Value, args: &[Value]) -> Result<Value, Ab
     let o = vm.to_object(this)?;
     loop {
         vm.charge_step()?;
-        v = vm.heap().proto_of(v).unwrap_or(Value::NULL);
+        v = vm.get_prototype_of(v)?;
         if !vm.heap().is_object(v) {
             return Ok(Value::FALSE);
         }
@@ -982,7 +989,7 @@ fn property_is_enumerable(vm: &mut Vm, this: Value, args: &[Value]) -> Result<Va
 /// 2. Return ? O.[[GetPrototypeOf]]().
 fn proto_getter(vm: &mut Vm, this: Value, _args: &[Value]) -> Result<Value, Abrupt> {
     let o = vm.to_object(this)?;
-    Ok(vm.heap().proto_of(o).unwrap_or(Value::NULL))
+    vm.get_prototype_of(o)
 }
 
 /// `set Object.prototype.__proto__`, §B.2.2.1.2†:

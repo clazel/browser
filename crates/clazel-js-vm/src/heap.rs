@@ -97,6 +97,28 @@ pub enum ObjKind {
     /// An arguments exotic object (§10.4.4†, here always without a parameter
     /// map: see `crate::host`).
     Arguments,
+    /// A Proxy exotic object (§10.5†): `[[ProxyTarget]]` and
+    /// `[[ProxyHandler]]`, both `null` once the proxy is revoked, and whether
+    /// ProxyCreate (§10.5.14† steps 6 and 7) gave it `[[Call]]` and
+    /// `[[Construct]]` (they stay after revocation: calling a revoked proxy
+    /// throws a `TypeError`, it does not stop being callable).
+    Proxy {
+        /// `[[ProxyTarget]]`.
+        target: Value,
+        /// `[[ProxyHandler]]`.
+        handler: Value,
+        /// Whether the proxy has `[[Call]]`.
+        call: bool,
+        /// Whether the proxy has `[[Construct]]`.
+        construct: bool,
+    },
+    /// An object whose `[[GetOwnProperty]]`, `[[DefineOwnProperty]]`,
+    /// `[[Delete]]` and `[[OwnPropertyKeys]]` the embedder answers
+    /// (`crate::exotic`): WebIDL's legacy platform objects (`NodeList`,
+    /// `HTMLCollection`, ...). The embedder's answer may be "ordinary", and
+    /// the object's own properties in its shape are then used as for an
+    /// ordinary object.
+    Exotic,
 }
 
 /// `[[ArrayLikeIterationKind]]` of an Array Iterator (§23.1.5.1†).
@@ -257,6 +279,17 @@ pub struct Found {
     pub attrs: Attrs,
     /// Whether the holder is the object the search started at.
     pub own: bool,
+}
+
+/// What [`Heap::find_ordinary`] found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lookup {
+    /// An ordinary property, own or inherited.
+    Found(Found),
+    /// No object of the chain has it (the chain is all ordinary).
+    Missing,
+    /// The walk reached this exotic object before finding the key.
+    Exotic(Value),
 }
 
 /// What one cell stands for in the heap's byte count (phase-7.md 7.19's heap
@@ -696,7 +729,10 @@ impl Heap {
         self.obj(v).is_some_and(|o| {
             matches!(
                 o.kind,
-                ObjKind::Closure { .. } | ObjKind::Native(_) | ObjKind::Bound(_)
+                ObjKind::Closure { .. }
+                    | ObjKind::Native(_)
+                    | ObjKind::Bound(_)
+                    | ObjKind::Proxy { call: true, .. }
             )
         })
     }
@@ -767,6 +803,53 @@ impl Heap {
             cur = o.proto;
         }
         Err(HeapError::Corrupt)
+    }
+
+    /// [`Heap::find`] that stops at the first object of the chain whose
+    /// essential internal methods are not all the ordinary ones for `key`
+    /// (`crate::exotic`): a Proxy, an embedder's exotic object, or a String
+    /// exotic object when `key` is an array index (§10.4.3.1†: its indices are
+    /// not in its shape). The caller goes on with that object's own
+    /// internal methods.
+    ///
+    /// # Errors
+    /// [`HeapError::Corrupt`] if the chain runs past [`MAX_PROTO_DEPTH`].
+    pub fn find_ordinary(&self, start: Value, key: Key) -> Result<Lookup, HeapError> {
+        let mut cur = start;
+        for depth in 0..MAX_PROTO_DEPTH {
+            let Some(o) = self.obj(cur) else {
+                return Ok(Lookup::Missing);
+            };
+            match o.kind {
+                ObjKind::Proxy { .. } | ObjKind::Exotic => return Ok(Lookup::Exotic(cur)),
+                ObjKind::Primitive(p) if self.is_string(p) && self.key_index(key).is_some() => {
+                    return Ok(Lookup::Exotic(cur));
+                }
+                _ => {}
+            }
+            if let Some((slot, attrs)) = self.shapes.lookup(o.shape, key) {
+                return Ok(Lookup::Found(Found {
+                    holder: cur,
+                    shape: o.shape,
+                    slot,
+                    attrs,
+                    own: depth == 0,
+                }));
+            }
+            cur = o.proto;
+        }
+        Err(HeapError::Corrupt)
+    }
+
+    /// Whether `v` is an object whose internal methods are not all ordinary
+    /// (`find_ordinary`'s stopping points, for every key).
+    #[must_use]
+    pub fn is_exotic(&self, v: Value) -> bool {
+        self.obj(v).is_some_and(|o| match o.kind {
+            ObjKind::Proxy { .. } | ObjKind::Exotic => true,
+            ObjKind::Primitive(p) => self.is_string(p),
+            _ => false,
+        })
     }
 
     /// The value in a slot of an object.

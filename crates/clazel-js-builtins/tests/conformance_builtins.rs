@@ -26,7 +26,8 @@
 //! few lines of JS after `assert.js`'s contract (`ASSERT_EXTRAS`). The real
 //! `sta.js` runs before every test, and so do the harness files of
 //! `RUN_INCLUDES` that a test includes (`propertyHelper.js`,
-//! `compareArray.js`, `asyncHelpers.js`, `isConstructor.js`); a test that
+//! `compareArray.js`, `asyncHelpers.js`, `isConstructor.js`,
+//! `proxyTrapsHelper.js`); a test that
 //! includes any other harness file is an expected failure.
 //!
 //! An `async` test (its `flags` say so) runs with the real
@@ -205,13 +206,14 @@ fn ignore(_vm: &mut Vm, _this: Value, _args: &[Value]) -> Result<Value, Abrupt> 
 /// includes them: `sta.js` (always), `doneprintHandle.js` (for an `async`
 /// test) and the includes the tests of generators and async functions use.
 /// Each is compiled once.
-const RUN_INCLUDES: [&str; 6] = [
+const RUN_INCLUDES: [&str; 7] = [
     "sta.js",
     "doneprintHandle.js",
     "asyncHelpers.js",
     "compareArray.js",
     "propertyHelper.js",
     "isConstructor.js",
+    "proxyTrapsHelper.js",
 ];
 
 /// The harness file `name` of [`RUN_INCLUDES`], compiled once.
@@ -761,6 +763,10 @@ const FUNCTION_PROTOTYPE_GAPS: &[(&str, &str)] = &[
     ),
     (
         "built-ins/Function/prototype/toString/S15.3.4.2_A16.js",
+        "`Function.prototype.toString` (§20.2.3.5) is not installed yet, so `Object.prototype.toString` answers for it and throws no TypeError for a `this` that is not callable",
+    ),
+    (
+        "built-ins/Function/prototype/toString/proxy-non-callable-throws.js",
         "`Function.prototype.toString` (§20.2.3.5) is not installed yet, so `Object.prototype.toString` answers for it and throws no TypeError for a `this` that is not callable",
     ),
     (

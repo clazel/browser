@@ -63,8 +63,8 @@ impl Vm {
 
     /// HasProperty ( O, P ), §7.3.11, over an object's own properties and
     /// its prototype chain.
-    fn has_property_key(&self, obj: Value, key: Key) -> Result<bool, Abrupt> {
-        Ok(self.heap.find(obj, key)?.is_some())
+    fn has_property_key(&mut self, obj: Value, key: Key) -> Result<bool, Abrupt> {
+        self.has_property(obj, key)
     }
 
     /// HasBinding ( N ) of an Object Environment Record with

@@ -203,7 +203,7 @@ impl Vm {
         }
         let mut cur = o;
         for _ in 0..crate::heap::MAX_PROTO_DEPTH {
-            cur = self.heap.proto_of(cur).unwrap_or(Value::NULL);
+            cur = self.get_prototype_of(cur)?;
             if cur == Value::NULL {
                 return Ok(false);
             }
@@ -493,15 +493,19 @@ impl Vm {
             if !self.heap.is_object(cur) {
                 break;
             }
-            if let Some(ObjKind::Primitive(p)) = self.heap.obj(cur).map(|x| x.kind)
-                && let Some(len) = self.heap.string(p).map(JsString::len)
-            {
-                for i in 0..len {
-                    let k = self.heap.intern_str(&i.to_string())?;
-                    if seen.insert(k) {
+            if self.heap.is_exotic(cur) {
+                // An exotic object's keys and attributes come from its own
+                // internal methods (`crate::exotic`).
+                for k in self.own_property_keys(cur)? {
+                    if crate::heap::Heap::key_symbol(k).is_some() || !seen.insert(k) {
+                        continue;
+                    }
+                    if self.is_enumerable_own_property(cur, k)? == Some(true) {
                         out.push(k);
                     }
                 }
+                cur = self.get_prototype_of(cur)?;
+                continue;
             }
             for (k, attrs, _) in self.heap.own_properties(cur) {
                 if seen.insert(k) && attrs.0 & clazel_js_heap::shape::Attrs::ENUMERABLE != 0 {
@@ -528,16 +532,7 @@ impl Vm {
                 }
                 _ => return Err(Abrupt::Internal("for-in step on another record")),
             };
-            let present = self.heap.find(object, key)?.is_some()
-                || self.heap.key_index(key).is_some_and(|i| {
-                    self.heap
-                        .obj(object)
-                        .and_then(|o| match o.kind {
-                            ObjKind::Primitive(p) => self.heap.string(p),
-                            _ => None,
-                        })
-                        .is_some_and(|s| usize::try_from(i).is_ok_and(|i| i < s.len()))
-                });
+            let present = self.has_property(object, key)?;
             if present {
                 return Ok(Some(self.key_value(key)?));
             }
