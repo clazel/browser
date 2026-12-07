@@ -33,11 +33,9 @@
 //! - **"Test262 harness files lex"**: every `harness/**/*.js` file (valid
 //!   programs, all written by Test262) lexes to the end.
 //!
-//! Not done: a diff against another engine's tokenization. No JavaScript
-//! engine or tokenizer is vendored as a fixture, and none is an allowlisted
-//! dev-dependency (docs/DEPENDENCIES.md): `unicode-ident` is on the list,
-//! with class `shipped` for another purpose, and implements XID_Start and
-//! XID_Continue, not the ID properties this lexer uses.
+//! The diff against another engine is `conformance_v8.rs`: V8's verdicts on
+//! every short string literal, identifier name, numeric literal and template,
+//! recorded as a fixture (no JavaScript engine is a dependency).
 
 use clazel_js_lexer::api::{Element, Next, Step, Value};
 use clazel_js_lexer::exec::{next_input_element, next_token};
