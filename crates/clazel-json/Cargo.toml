@@ -28,7 +28,7 @@ serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
 # (tests/conformance_differential.rs). The tier stands only once CI's full
 # verification is green on the pull request that raises it.
 [package.metadata.clazel]
-tier = 0
+tier = 2
 target-tier = 2
 
 [package.metadata.verus]
