@@ -193,9 +193,8 @@ const REAL: usize = 22;
 const NO_EXEC: usize = 2;
 
 /// The real renderer program for `arch` (the allowlist, with `mmap` and
-/// `mprotect` refused `PROT_EXEC`): every syscall number and every `prot`,
-/// right architecture.
-fn check_real_allowlist(arch: Arch) {
+/// `mprotect` refused `PROT_EXEC`), as the harnesses below check it.
+fn real_program(arch: Arch) -> [SockFilter; 32] {
     assert!(ALLOWLIST.len() == REAL);
     assert!(syscalls::NO_EXEC.len() == NO_EXEC);
     let nums: [u32; REAL] =
@@ -208,6 +207,13 @@ fn check_real_allowlist(arch: Arch) {
     });
     let prog: [SockFilter; 32] = build_no_exec(arch.audit_arch(), &nums, &no_exec);
     assert!(validate(&prog).is_ok());
+    prog
+}
+
+/// The real renderer program for `arch`, right architecture: every syscall
+/// number and every `prot`.
+fn check_real_allowlist(arch: Arch) {
+    let prog = real_program(arch);
     let nr: u32 = kani::any();
     let prot: u64 = kani::any();
     let mut data = SeccompData::new(nr, arch.audit_arch());
@@ -231,10 +237,18 @@ fn check_real_allowlist(arch: Arch) {
     if exec && (Some(nr) == mmap || Some(nr) == mprotect) {
         assert!(got == Ok(SECCOMP_RET_KILL_PROCESS));
     }
-    // Any other architecture value, whatever the syscall number and `prot`.
+}
+
+/// The real renderer program for `arch`, any other architecture value:
+/// killed, whatever the syscall number and `prot`. A harness of its own, so
+/// each of the two is a smaller problem for CBMC: with both in one harness,
+/// CI's runner was stopped partway through the Kani step.
+fn check_real_other_arch(arch: Arch) {
+    let prog = real_program(arch);
     let other: u32 = kani::any();
     kani::assume(other != arch.audit_arch());
-    data.arch = other;
+    let mut data = SeccompData::new(kani::any(), other);
+    data.args[2] = kani::any();
     assert!(run(&prog, &data) == Ok(SECCOMP_RET_KILL_PROCESS));
 }
 
@@ -248,6 +262,18 @@ fn real_allowlist_x86_64() {
 #[kani::unwind(40)]
 fn real_allowlist_aarch64() {
     check_real_allowlist(Arch::Aarch64);
+}
+
+#[kani::proof]
+#[kani::unwind(40)]
+fn real_other_arch_x86_64() {
+    check_real_other_arch(Arch::X86_64);
+}
+
+#[kani::proof]
+#[kani::unwind(40)]
+fn real_other_arch_aarch64() {
+    check_real_other_arch(Arch::Aarch64);
 }
 
 const GPU: usize = 27;

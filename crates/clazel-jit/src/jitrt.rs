@@ -108,7 +108,7 @@ pub struct JitStats {
 
 /// The mapped code region, per OS.
 struct Region {
-    exec: CodeRegion,
+    code: CodeRegion,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     writer: os::CodeWriter,
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -263,7 +263,7 @@ impl Tier for Jit {
         stats.entries = stats.entries.saturating_add(1);
         // `buf` is not touched by Rust between here and the return of
         // `enter`; the code reaches it only through the region table.
-        let exit = clazel_sys::enter(&region.exec, *entry, &mut ctx);
+        let exit = clazel_sys::enter(&region.code, *entry, &mut ctx);
         let code = match exit {
             Ok(e) => e.0,
             Err(_) => return fault(fns, stats, at.code),
@@ -342,7 +342,7 @@ impl Region {
     fn place(&mut self, blob: &[u8]) -> Option<usize> {
         let at = self.next;
         let end = at.checked_add(blob.len())?;
-        if end > self.exec.len() {
+        if end > self.code.len() {
             return None;
         }
         self.write(at, blob).ok()?;
@@ -352,7 +352,7 @@ impl Region {
 
     #[cfg(target_os = "macos")]
     fn write(&mut self, at: usize, blob: &[u8]) -> Result<(), CodeError> {
-        self.exec.write(at, blob)
+        self.code.write(at, blob)
     }
 
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -364,7 +364,7 @@ impl Region {
 #[cfg(target_os = "macos")]
 fn new_region(len: usize) -> Result<Region, CodeError> {
     Ok(Region {
-        exec: CodeRegion::new(len)?,
+        code: CodeRegion::new(len)?,
         next: CODE_START,
     })
 }
@@ -373,9 +373,9 @@ fn new_region(len: usize) -> Result<Region, CodeError> {
 fn new_region(len: usize) -> Result<Region, CodeError> {
     let shared = os::SharedCode::create(len)?;
     let writer = shared.map_writable()?;
-    let exec = shared.map_executable()?;
+    let code = shared.map_executable()?;
     Ok(Region {
-        exec,
+        code,
         writer,
         _shared: shared,
         next: CODE_START,

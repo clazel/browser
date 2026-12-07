@@ -896,11 +896,14 @@ fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
             ));
         }
     }
+    // A unit of this suite is a test whose outcome is the same three ways:
+    // `pass` counts those, `fail` those that differ (xtask/src/conformance.rs).
     println!(
-        "clazel-conformance: suite=\"Test262 with the JIT off, on and forced on\" same={same} (pass={pass}) differ={} total={}",
+        "clazel-conformance: suite=\"Test262 outcome the same with the JIT off, on and forced on\" pass={same} xfail=0 fail={} total={}",
         differ.len(),
         TEST262.len()
     );
+    println!("of which pass in every mode: {pass}");
     let (entries, compiled, faults) = (
         JIT_ENTRIES.load(Ordering::Relaxed),
         JIT_COMPILED.load(Ordering::Relaxed),
