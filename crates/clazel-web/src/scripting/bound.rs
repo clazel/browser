@@ -56,7 +56,7 @@ use super::element::report;
 use super::state::{Bindings, Doc, EventTarget, PageState, Walk, state};
 use super::time::{Clock, performance_now_ms};
 use super::{Page, Readiness};
-use crate::event_loop::{CallbackId, EventLoop, Host as LoopHostTrait, TimerCall};
+use crate::event_loop::{CallbackId, EventLoop, Host as LoopHostTrait, LimitError, TimerCall};
 use crate::events::TargetId;
 use crate::page::{self, PageHooks};
 
@@ -645,7 +645,13 @@ fn install(scope: &mut Scope<'_>, realm: &Realm) -> Result<()> {
         // microtask queue: the engine's job queue, where promise reactions
         // and mutation observer microtasks are too. "Invoke callback ... If
         // this throws an exception, report the exception": the checkpoint
-        // reports what a job throws.
+        // reports what a job throws. The queue's length is capped (7.19,
+        // `Limits::max_microtasks`), as the event loop's own queue is.
+        let max = state(scope)?.event_loop.limits().max_microtasks;
+        if scope.pending_jobs() >= max {
+            let e = LimitError::TooManyMicrotasks;
+            return Err(scope.throw_error(ErrorKind::RangeError, &e.to_string()));
+        }
         scope.queue_job(callback, &[])?;
         Ok(scope.undefined())
     })?;

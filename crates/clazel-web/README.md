@@ -126,10 +126,11 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
     transient registered observers and moves the live ranges' boundary points
     (DOM §4.2.3† "insert" and "remove", §4.10† "replace data"): the insertion
     and removing steps hooks, written once. `MutationObserver` and
-    `MutationRecord` are here; the host calls
-    `mutation::notify_mutation_observers` at its microtask checkpoint (no
-    microtask is queued by the page: the event loop is not joined to the
-    engine yet, item 7.15).
+    `MutationRecord` are here. Queueing a record queues the mutation
+    observer microtask (DOM §4.3.1† step 5) on the engine's job queue, the
+    one microtask queue that promise reactions and `queueMicrotask` share
+    (item 7.15); `mutation::notify_mutation_observers` is still there for a
+    host without a script runtime.
   - `fragment.rs`: HTML §13.4† fragment parsing through
     `clazel-treebuilder`'s `parse_fragment_real`, copied into the page's
     arena. `innerHTML` and `outerHTML` (getters over `serialize.rs`, setters

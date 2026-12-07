@@ -304,6 +304,14 @@ impl<'s> Scope<'s> {
         Ok(())
     }
 
+    /// How many jobs wait on the engine's queue: promise reactions and the
+    /// jobs queued with [`Scope::queue_job`]. A host that caps its microtask
+    /// queue (HTML leaves the cap to the user agent) reads it here.
+    #[must_use]
+    pub fn pending_jobs(&self) -> usize {
+        self.vm.pending_jobs()
+    }
+
     /// Runs the oldest job of the engine's queue: `Ok(false)` if there was
     /// none, `Ok(true)` if it ran, and its exception if it threw (the jobs
     /// after it stay queued).
