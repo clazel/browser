@@ -31,6 +31,11 @@ clazel-css = { path = "../clazel-css", version = "=0.0.0" }
 clazel-js = { path = "../clazel-js", version = "=0.0.0" }
 clazel-webidl = { path = "../clazel-webidl", version = "=0.0.0" }
 clazel-base64 = { path = "../clazel-base64", version = "=0.0.0" }
+
+# The HTML fragment parser behind `innerHTML`, `outerHTML`,
+# `insertAdjacentHTML` and `createContextualFragment`
+# (`src/page/fragment.rs`); the serializer's round-trip tests
+# (`tests/conformance_round_trip.rs`) feed it as well.
 clazel-treebuilder = { path = "../clazel-treebuilder", version = "=0.0.0" }
 clazel-html = { path = "../clazel-html", version = "=0.0.0" }
 clazel-encoding = { path = "../clazel-encoding", version = "=0.0.0" }

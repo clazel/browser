@@ -794,6 +794,12 @@ fn element(scope: &mut Scope<'_>, this: ObjectKey) -> Result<usize> {
 }
 
 impl HTMLElementImpl for Page {
+    /// HTML §3.2.6.6† `dataset`: "a DOMStringMap object whose associated
+    /// element is this".
+    fn dataset<'s>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<ObjectKey> {
+        super::attr::dataset_object(scope, this)
+    }
+
     /// HTML §3.2.6.? `click()`.
     fn click<'s>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<()> {
         let e = element(scope, this)?;
@@ -834,7 +840,7 @@ impl HTMLElementImpl for Page {
         let e = element(scope, this)?;
         let p = page(scope)?;
         super::node::set_attribute_value(
-            &mut p.arena,
+            p,
             e,
             &super::str_points("tabindex"),
             super::str_points(&value.to_string()),
