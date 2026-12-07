@@ -125,7 +125,8 @@ fn own_keys_and_enumeration() -> Result<(), String> {
         ),
         (
             "var r = Object.keys('ab').length + ',' + Object.values({x: 1}).length;",
-            "0,1",
+            // A String wrapper has its index properties (ECMA-262 §10.4.3.3).
+            "2,1",
         ),
         (
             "var r; try { Object.keys(null); } catch (e) { r = e.constructor === TypeError; }",
@@ -244,7 +245,9 @@ fn spread_rest_and_assignment_failures() -> Result<(), String> {
     check(&[
         (
             "var s = Symbol('s'); var src = {a: 1, [s]: 2}; Object.defineProperty(src, 'h', {value: 3}); var o = {z: 0, ...src, ...null, ...'xy'}; var r = Object.keys(o).join() + o[s];",
-            "z,a2",
+            // `...'xy'` copies the indices 0 and 1 (§10.4.3.3), which
+            // OrdinaryOwnPropertyKeys lists first (§10.1.11.1 step 2).
+            "0,1,z,a2",
         ),
         (
             "var {a, ...rest} = {a: 1, b: 2, c: 3}; var r = a + ',' + Object.keys(rest).join();",
