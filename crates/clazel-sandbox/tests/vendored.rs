@@ -502,3 +502,119 @@ fn doc_sections_cited_exist() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Jit.md item J.8: the argument filter's constants. `PROT_EXEC` is the
+/// generic header's, which both architectures' `asm/mman.h` include; the
+/// offset of `args[2]`'s low word is computed from `struct seccomp_data` as
+/// the header declares it; and `prot` is the third argument of every call on
+/// the no-exec list (and of `pkey_mprotect`, which is not allowed at all).
+#[test]
+#[cfg_attr(miri, ignore)] // reads vendored files, which Miri's isolation forbids
+fn no_exec_constants_match_headers() -> Result<(), String> {
+    // PROT_EXEC, from asm-generic/mman-common.h.
+    let d = defines(&["mman-common.h"])?;
+    check(&d, "PROT_EXEC", u64::from(sc::PROT_EXEC))?;
+    // x86-64 and arm64 take it from there: asm/mman.h includes the generic
+    // mman.h, which includes mman-common.h, and neither redefines PROT_EXEC.
+    for arch_header in ["mman-x86.h", "mman-arm64.h"] {
+        let text = vendored(arch_header)?;
+        assert!(
+            text.lines().any(|l| l == "#include <asm-generic/mman.h>"),
+            "{arch_header}"
+        );
+        assert!(!text.contains("PROT_EXEC"), "{arch_header}");
+    }
+    let generic = vendored("mman.h")?;
+    assert!(
+        generic
+            .lines()
+            .any(|l| l == "#include <asm-generic/mman-common.h>")
+    );
+    assert!(!generic.contains("PROT_EXEC"));
+
+    // The offset of args[2] in struct seccomp_data, from its declaration:
+    // every member is naturally aligned and there is no padding before args.
+    let header = vendored("seccomp.h")?;
+    let mut offset: u32 = 0;
+    let mut args2 = None;
+    for line in header
+        .lines()
+        .skip_while(|l| !l.starts_with("struct seccomp_data {"))
+        .skip(1)
+        .take_while(|l| !l.starts_with("};"))
+    {
+        let mut words = line.trim().trim_end_matches(';').split_whitespace();
+        let ty = words.next().ok_or("empty member")?;
+        let name = words.next().ok_or("unnamed member")?;
+        let size: u32 = match ty {
+            "int" | "__u32" => 4,
+            "__u64" => 8,
+            other => return Err(format!("unknown type {other}")),
+        };
+        if !offset.is_multiple_of(size) {
+            return Err(format!("{name} is not naturally aligned"));
+        }
+        if name == "args[6]" {
+            args2 = Some(offset + 2 * size);
+        }
+        let count = match name.split_once('[') {
+            Some((_, n)) => n
+                .trim_end_matches(']')
+                .parse()
+                .map_err(|e| format!("{e}"))?,
+            None => 1,
+        };
+        offset += size * count;
+    }
+    assert_eq!(offset, sc::SECCOMP_DATA_LEN);
+    // Little-endian (both AUDIT_ARCH values carry __AUDIT_ARCH_LE): the low
+    // word of a __u64 is at its own offset.
+    for arch in Arch::ALL {
+        assert_ne!(arch.audit_arch() & syscalls::AUDIT_ARCH_LE, 0);
+    }
+    assert_eq!(args2, Some(sc::OFFSET_ARG2_LO));
+
+    // `prot` is the third parameter: x86-64's and arm64's sys_mmap, and
+    // sys_mprotect and sys_pkey_mprotect in include/linux/syscalls.h.
+    let params_of = |text: &str, start: &str| -> Option<String> {
+        let at = text.find(start)?;
+        let rest = text.get(at..)?;
+        let decl = rest.get(..rest.find(')')?)?;
+        let decl = decl.get(decl.find('(')?.checked_add(1)?..)?;
+        let decl = decl.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(decl)
+    };
+    for file in ["sys_x86_64.c", "sys-arm64.c"] {
+        let text = vendored(file)?;
+        let params = params_of(&text, "SYSCALL_DEFINE6(mmap,").ok_or(file)?;
+        // SYSCALL_DEFINE6(name, type, arg, type, arg, ...): `prot` is the
+        // third (type, arg) pair after the name.
+        let fields: Vec<&str> = params.split(',').map(str::trim).collect();
+        assert_eq!(fields.first(), Some(&"mmap"), "{file}");
+        assert_eq!(fields.get(5), Some(&"unsigned long"), "{file}");
+        assert_eq!(fields.get(6), Some(&"prot"), "{file}");
+    }
+    let decls = vendored("syscalls.h")?;
+    for name in ["sys_mprotect(", "sys_pkey_mprotect("] {
+        let params = params_of(&decls, &format!("asmlinkage long {name}")).ok_or(name)?;
+        let fields: Vec<&str> = params.split(',').map(str::trim).collect();
+        assert_eq!(fields.get(2), Some(&"unsigned long prot"), "{name}");
+    }
+    // And those are the functions the tables give for the allowed numbers.
+    let tbl = vendored("syscall_64.tbl")?;
+    assert!(tbl.lines().any(|l| {
+        l.split_whitespace().collect::<Vec<_>>() == ["9", "common", "mmap", "sys_mmap"]
+    }));
+    let unistd = vendored("unistd.h")?;
+    assert!(
+        unistd
+            .lines()
+            .any(|l| l == "__SC_3264(__NR3264_mmap, sys_mmap2, sys_mmap)")
+    );
+    assert!(
+        unistd
+            .lines()
+            .any(|l| l == "__SYSCALL(__NR_mprotect, sys_mprotect)")
+    );
+    Ok(())
+}
