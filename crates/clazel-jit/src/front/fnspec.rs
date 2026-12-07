@@ -40,7 +40,8 @@
 //!     the target, a start. So the body has no `loop`, every run of it ends,
 //!     and the termination check of `Loop` stays the interpreter's (a later
 //!     slice compiles loops). An op this crate does not lower
-//!     ([`super::lower::lowered`]) is a stop too.
+//!     ([`super::lower::lowered`]) is a stop too, and so is a handler op,
+//!     whose lowering would be its exit and nothing else.
 //! 11. **The host learns where the code stopped from local 4.** Every op
 //!     that is not [`straight`] first sets local [`pc_local`] to its own
 //!     `pc` (an `i64`). Whatever exit it then takes (its handler's, or a
@@ -127,10 +128,12 @@ pub open spec fn straight(op: js::Op) -> bool {
     }
 }
 
-/// The op at `pc` is compiled with its lowering: the crate lowers it, and a
-/// jump only forward (modelling choice 10).
+/// The op at `pc` is compiled with its lowering: the crate lowers it inline
+/// (a handler op's lowering is only its exit, which a stop does as well), and
+/// a jump only forward (modelling choice 10).
 pub open spec fn inline(op: js::Op, pc: nat) -> bool {
     &&& super::lower::lowered(op)
+    &&& !(js::op_class(op) is Handler)
     &&& match jump_target(op) {
         Some(t) => t > pc,
         None => true,

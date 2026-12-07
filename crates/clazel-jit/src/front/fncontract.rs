@@ -15,6 +15,11 @@
 //! (`bytecode::Instr`, with `u32` operands), which has no view to the spec's
 //! [`js::Op`]; [`ops_agree`] is the bridge the statement is written over.
 //!
+//! Two executable cases the spec's `Code` does not have are stops: a
+//! `LoadConst` whose constant is not a value (the interpreter fails on it;
+//! the spec's pool holds only values), and an op of the executable bytecode
+//! that the spec's op list does not have yet.
+//!
 //! # What is not stated (and not proven)
 //!
 //! - The executable compiler is **not yet proven** to satisfy [`compiles`];
