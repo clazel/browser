@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use std::sync::Arc;
 
 use clazel_js_builtins::object::{Descriptor, define_property_or_throw};
-use clazel_js_builtins::util;
+use clazel_js_builtins::{promise, util};
 use clazel_js_heap::shape::Attrs;
 use clazel_js_heap::string::{JsString, Key as HeapKey};
 use clazel_js_heap::value::{Decoded, Value};
@@ -1451,26 +1451,44 @@ impl<'s> Scope<'s> {
     /// }
     /// ```
     pub fn new_promise(&mut self) -> Result<(Local<'s>, Resolvers)> {
-        not_implemented!("Scope::new_promise: the VM has no Promise objects yet")
+        self.check_deferred()?;
+        // NewPromiseCapability(%Promise%) (ECMA-262 §27.2.1.5).
+        let made = promise::ops_new_capability(self.vm);
+        let (promise, resolve, reject) = self.run(made)?;
+        let resolvers = Resolvers {
+            resolve: self.persist_value(resolve),
+            reject: self.persist_value(reject),
+        };
+        Ok((self.lv(promise), resolvers))
     }
 
     /// Calls the promise's `resolve` with `value`. If the value is a thenable
     /// the promise follows it, as for any resolve.
     pub fn resolve_promise(&mut self, resolvers: &Resolvers, value: Local<'_>) -> Result<()> {
-        let _ = (resolvers, value);
-        not_implemented!("Scope::resolve_promise: the VM has no Promise objects yet")
+        let f = self.local(&resolvers.resolve)?;
+        let f = self.val(f)?;
+        let v = self.val(value)?;
+        let done = self.vm.call(f, Value::UNDEFINED, &[v]);
+        self.run(done).map(|_| ())
     }
 
     /// Calls the promise's `reject` with `reason`.
     pub fn reject_promise(&mut self, resolvers: &Resolvers, reason: Local<'_>) -> Result<()> {
-        let _ = (resolvers, reason);
-        not_implemented!("Scope::reject_promise: the VM has no Promise objects yet")
+        let f = self.local(&resolvers.reject)?;
+        let f = self.val(f)?;
+        let v = self.val(reason)?;
+        let done = self.vm.call(f, Value::UNDEFINED, &[v]);
+        self.run(done).map(|_| ())
     }
 
     /// `Promise.resolve(value)` in the current realm.
     pub fn promise_resolve(&mut self, value: Local<'_>) -> Result<Local<'s>> {
-        let _ = value;
-        not_implemented!("Scope::promise_resolve: the VM has no Promise objects yet")
+        self.check_deferred()?;
+        let v = self.val(value)?;
+        // PromiseResolve(%Promise%, value) (ECMA-262 §27.2.4.7.1).
+        let made = promise::ops_resolve(self.vm, v);
+        let p = self.run(made)?;
+        Ok(self.lv(p))
     }
 
     /// `PerformPromiseThen` on `promise` with these reactions (each a function
@@ -1483,14 +1501,32 @@ impl<'s> Scope<'s> {
         on_fulfilled: Option<Local<'_>>,
         on_rejected: Option<Local<'_>>,
     ) -> Result<Local<'s>> {
-        let _ = (promise, on_fulfilled, on_rejected);
-        not_implemented!("Scope::promise_then: the VM has no Promise objects yet")
+        self.check_deferred()?;
+        let p = self.val(promise)?;
+        let f = match on_fulfilled {
+            Some(f) => self.val(f)?,
+            None => Value::UNDEFINED,
+        };
+        let r = match on_rejected {
+            Some(r) => self.val(r)?,
+            None => Value::UNDEFINED,
+        };
+        let derived = promise::then_in_realm(self.vm, p, f, r);
+        let d = self.run(derived)?;
+        Ok(self.lv(d))
     }
 
     /// A promise's state now. Reading it never marks a rejection handled.
     pub fn promise_state(&self, promise: Local<'_>) -> Result<PromiseState<'s>> {
-        let _ = promise;
-        not_implemented!("Scope::promise_state: the VM has no Promise objects yet")
+        let p = self.val(promise)?;
+        let Some((state, result)) = promise::state_of(self.vm, p) else {
+            return Err(Error::WrongType("a promise"));
+        };
+        Ok(match state {
+            promise::State::Pending => PromiseState::Pending,
+            promise::State::Fulfilled => PromiseState::Fulfilled(self.lv(result)),
+            promise::State::Rejected => PromiseState::Rejected(self.lv(result)),
+        })
     }
 
     // ---- ArrayBuffers ------------------------------------------------------------

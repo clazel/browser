@@ -1013,8 +1013,8 @@ fn what_the_vm_lacks_says_so() -> Test {
         assert!(scope.new_array(0).is_ok());
         assert!(scope.new_array_from(&[]).is_ok());
         assert!(scope.delete_property(object, key)?);
-        assert!(not_implemented(scope.new_promise().map(|_| ())));
-        assert!(not_implemented(scope.promise_resolve(object).map(|_| ())));
+        assert!(scope.new_promise().is_ok());
+        assert!(scope.promise_resolve(object).is_ok());
         assert!(not_implemented(scope.new_array_buffer(vec![1]).map(|_| ())));
         assert!(not_implemented(scope.iterate(object, |_, _| Ok(true))));
         assert!(not_implemented(

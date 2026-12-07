@@ -45,8 +45,11 @@ needed them: WebIDL attributes are accessors);
 `run_script`, `eval_script`; `Handle`, `Weak`, `Member`; `gc` and
 `clear_kept_objects` as no-ops.
 
-Still `NotImplemented`, each because the VM lacks the feature: promises
-(`new_promise` and the rest), `iterate` and symbols (`new_symbol`,
+The embedder's promises (`new_promise`, `resolve_promise`, `reject_promise`,
+`promise_resolve`, `promise_then`, `promise_state`) are the built-ins'
+%Promise% (`clazel_js_builtins::promise`).
+
+Still `NotImplemented`, each because the VM lacks the feature: `iterate` and symbols (`new_symbol`,
 `well_known_symbol`), BigInt, ArrayBuffer, modules and synthetic modules (the compiler's module goal and the runtime's
 module records), a second realm and `RealmOptions::global`, `construct` with a
 `new_target` other than the constructor, `instance_of` of a bound function,
