@@ -72,10 +72,12 @@ return an error, so they record it and the next fallible call returns it.
   long-lived root, and `Member` is reported by its owner.
 - **The `Host` hooks.** None is called: they are what promises, modules,
   `Date`, `eval` of strings and `FinalizationRegistry` call, and the VM has
-  none of them. There is one job queue, the VM's: its promise reactions,
-  `Scope::queue_job` (HTML's "queue a microtask") and the jobs a host hands
-  back from `Host::take_queued_jobs` after a native call all join it, and
-  `run_jobs` drains it in order (`Scope::pending_jobs` gives its length).
+  none of them (`eval` and the `Function` constructors run, and their
+  HostEnsureCanCompileStrings allows every string). There is one job queue,
+  the VM's: its promise reactions, `Scope::queue_job` (HTML's "queue a
+  microtask") and the jobs a host hands back from `Host::take_queued_jobs`
+  after a native call all join it, and `run_jobs` drains it in order
+  (`Scope::pending_jobs` gives its length).
 - **Exotic hooks of `HostObject`** are not called: a host object is an
   ordinary object with its data beside it.
 - **Limits.** All but `code_bytes` (no JIT) and `regexp_backtrack_entries`
