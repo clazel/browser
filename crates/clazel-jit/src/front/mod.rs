@@ -119,6 +119,8 @@ pub mod bitops;
 pub mod blocks;
 pub mod contract;
 pub mod dispatch;
+pub mod fncontract;
+pub mod fnspec;
 pub mod frame;
 pub mod intcmp;
 pub mod intops;
