@@ -109,6 +109,23 @@ pub(crate) fn child_text_content(arena: &Arena, n: usize) -> Vec<u32> {
 /// are no shadow roots here, so its root is followed up the parents; the
 /// document is node 0. A template's contents are not connected (their root
 /// is the fragment).
+/// The HTML script elements among `root`'s inclusive descendants, in tree
+/// order.
+pub(crate) fn script_descendants(arena: &Arena, root: usize) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if !exists(arena, n) {
+            continue;
+        }
+        if html_element(arena, n, "script").is_some() {
+            found.push(n);
+        }
+        stack.extend(arena.children(n).iter().rev().copied());
+    }
+    found
+}
+
 pub(crate) fn is_connected(arena: &Arena, n: usize) -> bool {
     let mut node = n;
     // A parent chain is at most the arena's size long.

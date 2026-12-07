@@ -19,9 +19,16 @@
 //!   script element" step 2 compare generations.
 //! - **Parser-inserted** means "prepared from the parser's `ScriptReady`".
 //!   The tree builder does not report creating a script element (its "set
-//!   the element's parser document" at the start tag), and no DOM API can
-//!   move or create one yet (item 7.12), so a script element first seen at
-//!   its `ScriptReady` is one the parser created and has not left.
+//!   the element's parser document" at the start tag), so a script element
+//!   first seen at its `ScriptReady` is one the parser created. One first
+//!   seen when the DOM connects it, or changes its children
+//!   ([`run_connected`]), is one a script created ("parser document" null,
+//!   "force async" true); one the fragment parser made is registered when
+//!   it is made ([`mark_fragment_scripts`]); and a document parsed before
+//!   its scripts ran (`Page::for_document`) registers all of its script
+//!   elements as the parser's up front. What this misses: a script moving
+//!   a script element the incremental parser has created and not yet
+//!   closed, which is then taken as a script's.
 //! - **Not modelled, each a no-op here:** Content Security Policy (step 19's
 //!   inline check, the nonce), "potentially render-blocking" and "block
 //!   rendering" (there is no rendering here), style sheets that block
@@ -134,7 +141,7 @@ impl ScriptElement {
     /// "force async" false (§13.2.6.4.4†, "A start tag whose tag name is
     /// script", which the tree builder does not report; see the module's
     /// modelling choices).
-    fn parser_created() -> ScriptElement {
+    pub(crate) fn parser_created() -> ScriptElement {
         ScriptElement {
             parser_inserted: true,
             already_started: false,
@@ -146,6 +153,17 @@ impl ScriptElement {
             result: ScriptResult::Uninitialized,
             when_ready: None,
             preparation_time: None,
+        }
+    }
+
+    /// A script element as "create an element" makes it for a script (for
+    /// example `document.createElement`): "parser document" null, "force
+    /// async" true (its initial value, §4.12.1.1†).
+    fn script_created() -> ScriptElement {
+        ScriptElement {
+            parser_inserted: false,
+            force_async: true,
+            ..ScriptElement::parser_created()
         }
     }
 }
@@ -198,6 +216,97 @@ pub(crate) fn prepare_from_parser(scope: &mut Scope<'_>, element: usize) -> Resu
             .or_insert_with(ScriptElement::parser_created);
     }
     prepare(scope, element)
+}
+
+/// HTML §4.12.1.1† the script element's "post-connection steps" ("If
+/// insertedNode is connected and not parser-inserted, prepare the script
+/// element") and "children changed steps" (the same, for a script element
+/// whose children changed), for each script element the tree operations
+/// have noted since ([`PageState::connected`](super::state::PageState)), in
+/// that order. A native function that changes the tree runs this before it
+/// returns, which is when the DOM's "insert" runs the post-connection steps
+/// (after the nodes are inserted, DOM §4.2.3† "insert" step 11). A script
+/// element met here for the first time was not made by this document's
+/// parser (see the module's modelling choices), so it is one a script
+/// created. A page without scripting state has nothing to run.
+pub(crate) fn run_connected(scope: &mut Scope<'_>) -> Result<()> {
+    loop {
+        let Ok(st) = state(scope) else {
+            return Ok(());
+        };
+        if st.connected.is_empty() {
+            return Ok(());
+        }
+        let batch = core::mem::take(&mut st.connected);
+        for el in batch {
+            let st = state(scope)?;
+            let script = st
+                .scripts
+                .entry(el)
+                .or_insert_with(ScriptElement::script_created);
+            if script.parser_inserted {
+                continue;
+            }
+            // "If el is connected" is prepare's step 7.
+            prepare(scope, el)?;
+        }
+    }
+}
+
+/// HTML §13.4† the HTML fragment parsing algorithm's script elements: the
+/// parser "marks" each script element it creates "as already started"
+/// (§13.2.6.4.4†, "A start tag whose tag name is "script"", step 4), so
+/// the scripts of `innerHTML` and the like never run. With `unmark`, the
+/// steps of `createContextualFragment` (DOM Parsing §†) that undo it:
+/// "For each script of fragment node's script element descendants: set
+/// script's already started to false and set script's parser document to
+/// null." ("force async" stays false, as the parser left it.)
+pub(crate) fn mark_fragment_scripts(scope: &mut Scope<'_>, fragment: usize, unmark: bool) {
+    let page = match scope.host_mut::<crate::page::Page>() {
+        Ok(page) => page,
+        Err(_) => return,
+    };
+    let found = dom::script_descendants(&page.arena, fragment);
+    let Some(st) = page.script.as_deref_mut() else {
+        return;
+    };
+    for el in found {
+        st.scripts.insert(
+            el,
+            ScriptElement {
+                parser_inserted: false,
+                already_started: !unmark,
+                ..ScriptElement::parser_created()
+            },
+        );
+    }
+}
+
+/// HTML §4.12.1.1† the script element's "cloning steps", for `copy`, a
+/// clone of `node` (with its descendants or not): "set copy's already
+/// started to el's already started", for each script element of the copy
+/// and the one of `node` it copies (the same position in tree order).
+pub(crate) fn clone_scripts(scope: &mut Scope<'_>, node: usize, copy: usize) {
+    let page = match scope.host_mut::<crate::page::Page>() {
+        Ok(page) => page,
+        Err(_) => return,
+    };
+    let from = dom::script_descendants(&page.arena, node);
+    let to = dom::script_descendants(&page.arena, copy);
+    let Some(st) = page.script.as_deref_mut() else {
+        return;
+    };
+    for (el, c) in from.into_iter().zip(to) {
+        if st.scripts.get(&el).is_some_and(|s| s.already_started) {
+            st.scripts.insert(
+                c,
+                ScriptElement {
+                    already_started: true,
+                    ..ScriptElement::script_created()
+                },
+            );
+        }
+    }
 }
 
 /// HTML §4.12.1.1† "prepare the script element" `el`.

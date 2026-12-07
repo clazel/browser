@@ -464,6 +464,7 @@ impl Page {
             self.arena.pre_insert(node, parent, reference)
         };
         if result.is_none() {
+            self.note_scripts(parent, &added);
             self.queue_mutation_record(Record::child_list(
                 parent,
                 added,
@@ -473,6 +474,27 @@ impl Page {
             ));
         }
         result
+    }
+
+    /// HTML §4.12.1.1†: the script elements a change of `parent`'s children
+    /// that inserted `added` owes steps: `parent` itself, if it is a script
+    /// element ("children changed steps"), and each script element among
+    /// the inclusive descendants of `added`, in tree order ("post-connection
+    /// steps", which DOM §4.2.3† "insert" step 11 runs for each "shadow-
+    /// including inclusive descendant ... in shadow-including tree order").
+    /// They are run when the native function that made the change returns
+    /// (`scripting::element::run_connected`).
+    fn note_scripts(&mut self, parent: usize, added: &[usize]) {
+        let Some(st) = self.script.as_deref_mut() else {
+            return;
+        };
+        if crate::scripting::dom::html_element(&self.arena, parent, "script").is_some() {
+            st.connected.push(parent);
+        }
+        for &a in added {
+            st.connected
+                .extend(crate::scripting::dom::script_descendants(&self.arena, a));
+        }
     }
 
     /// DOM §4.2.3† "replace" `child` with `node` within `parent`: the proven
@@ -540,6 +562,7 @@ impl Page {
             let idx = index_of(&self.arena, parent, r).saturating_sub(added.len());
             self.ranges_after_insert(parent, idx, added.len());
         }
+        self.note_scripts(parent, &added);
         self.queue_mutation_record(Record::child_list(
             parent,
             added,
@@ -603,6 +626,7 @@ impl Page {
         }
         self.arena.replace_all(node, parent);
         if !added.is_empty() || !removed.is_empty() {
+            self.note_scripts(parent, &added);
             self.queue_mutation_record(Record::child_list(parent, added, removed, None, None));
         }
     }
@@ -701,8 +725,19 @@ impl Page {
             .namespace
             .as_ref()
             .map(super::node::namespace_uri_points);
+        // HTML §4.12.1.1†: a connected script element that "has a src
+        // attribute set where previously the element had no such attribute"
+        // is owed the same steps as one just connected.
+        let src = ns.is_none() && local.iter().copied().eq("src".chars().map(u32::from));
         self.attribute_record(e, local, ns, None);
         self.arena.append_attribute(e, attr);
+        if src
+            && crate::scripting::dom::html_element(&self.arena, e, "script").is_some()
+            && crate::scripting::dom::is_connected(&self.arena, e)
+            && let Some(st) = self.script.as_deref_mut()
+        {
+            st.connected.push(e);
+        }
     }
 
     /// DOM §4.9† "remove an attribute": the Attr object, if script made one

@@ -14,10 +14,10 @@
 //!   runs, and there are none). The "unload counter" is always zero (no
 //!   `unload` handlers run yet). Trusted Types are not modelled: every value
 //!   is converted with ToString.
-//! - **The document open steps** empty the document by starting a new tree
-//!   for the new parser ("replace all with null"), and bump the document
-//!   generation, so that node wrappers and prepared script elements of the
-//!   old tree are stale rather than aliasing nodes of the new one. Steps 8
+//! - **The document open steps** empty the document ("replace all with
+//!   null", on the page's one tree, whose removed nodes keep their ids), and
+//!   bump the document generation, so that script elements prepared before
+//!   are stale. Steps 8
 //!   to 10 and 12 to 14 (stopping the navigation, erasing event listeners,
 //!   the URL and history update, the initial about:blank and iframe flags)
 //!   have nothing to act on here: there are no listeners, and the URL stays
@@ -135,11 +135,14 @@ pub(crate) fn document_open(scope: &mut Scope<'_>) -> Result<()> {
     st.walk = None;
     // 9. and 10. Erase event listeners and handlers: there are none.
     // 11. "Replace all with null within document, without firing any
-    //     mutation events": a new tree, and a new generation.
-    let url = dom::document_url(super::state::arena(scope)?);
+    //     mutation events": the document's children are removed (they keep
+    //     their ids, so a script's references to them stay valid), and the
+    //     document generation moves on.
+    let page = scope.host_mut::<crate::page::Page>()?;
+    page.arena.replace_all(None, 0);
+    let url = dom::document_url(&page.arena);
     let st = state(scope)?;
     st.generation = st.generation.saturating_add(1);
-    st.wrappers.clear();
     st.scripts.clear();
     st.pending_parsing_blocking = None;
     st.blocked_on = None;
@@ -154,7 +157,10 @@ pub(crate) fn document_open(scope: &mut Scope<'_>) -> Result<()> {
     //     tokenizer will wait for an explicit end-of-file token before
     //     emitting an end-of-file token). The encoding confidence is
     //     irrelevant."
-    let mut parser = Incremental::new(url, true, false, &[], false);
+    //     The new parser's tree is the document's: it builds on the page's
+    //     tree, which the parser takes for each run of the tokenizer
+    //     (`parser::pump`), and the empty one it was made with is dropped.
+    let (mut parser, _) = Incremental::new(url, true, false, &[], false).lend();
     // 17. "Set the insertion point to point at just before the end of the
     //     input stream (which at this point will be empty)."
     parser.set_insertion_point_to_next();
