@@ -16,6 +16,11 @@ clazel-js-vm = { path = "../clazel-js-vm" }
 clazel-x64 = { path = "../clazel-x64" }
 clazel-a64 = { path = "../clazel-a64" }
 clazel-codecheck = { path = "../clazel-codecheck" }
+# The run time (`jitrt`): the value type of the frame's slots, and the code
+# regions and `enter` (only `clazel-codecheck` and this crate may name them,
+# xtask/src/sys.rs rule 11).
+clazel-js-heap = { path = "../clazel-js-heap" }
+clazel-sys = { path = "../clazel-sys" }
 
 # Verification tier (docs/VERIFICATION.md). `tier` is what is proven about the
 # shipped code today: nothing is claimed until CI's full verification of this
@@ -31,3 +36,7 @@ verify = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# The tests compile JavaScript to run it with the JIT off, on and forced on.
+clazel-js-syntax = { path = "../clazel-js-syntax", version = "=0.0.0" }

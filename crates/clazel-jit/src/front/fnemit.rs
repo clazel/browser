@@ -1,0 +1,874 @@
+//! The executable whole-function compiler (jit.md J.10, third slice):
+//! `clazel-js-vm`'s bytecode for one function → one [`Node`], the layout of
+//! [`super::fnspec`], with the per-op lowerings of [`super::lower`] written
+//! as executable code, instruction for instruction.
+//!
+//! **Not proven.** [`compile`] is written to satisfy
+//! [`super::fncontract::compiles`]: each builder below is the spec function
+//! of the same name, with the same instructions in the same order and the
+//! same nesting (a `Seq` built with `+` is a `Vec` built with `extend`; a
+//! [`super::run::chain`] is [`chain`]). The proof that they agree is a later
+//! slice; until then the evidence is the tests, which run compiled functions
+//! against the interpreter. What runs is safe regardless: the back end's
+//! translation of any `Node` is accepted by the validator (proven, J.9), and
+//! [`crate::jitrt`] validates every blob again before it is mapped.
+
+use crate::cfspec::{MTy, MemOp, Node};
+use crate::spec::Op;
+use crate::spec::lir::{BinOp, IBin, ICmp, UnOp, Val};
+use clazel_js_vm::bytecode::Instr;
+
+/// The local the code writes its `pc` to (`fnspec::pc_local`).
+pub const PC_LOCAL: usize = 4;
+/// The local the host writes the resume index to (`fnspec::resume_local`).
+pub const RESUME_LOCAL: usize = 5;
+/// The number of locals (`fnspec::fn_nlocals`).
+pub const FN_NLOCALS: usize = 6;
+/// The exit code of a stop (`fnspec::stop_code`).
+pub const STOP_CODE: u32 = 200;
+/// The exit code of a resume index that names no start
+/// (`fnspec::bad_resume_code`).
+pub const BAD_RESUME_CODE: u32 = 1001;
+/// The exit code of a failed bounds check (`lower::bounds_code`).
+pub const BOUNDS_CODE: u32 = 1000;
+
+/// The most ops a compiled function may have. The layout nests one block per
+/// start, and the back ends translate a nest recursively, so this bounds the
+/// host stack the compiler and the back ends use. A larger function stays in
+/// the interpreter.
+pub const MAX_OPS: usize = 2000;
+
+/// The most starts (and so nested blocks) a compiled function may have.
+pub const MAX_STARTS: usize = 400;
+
+// ----------------------------------------------------------------------------
+// The value encoding (`clazel-js-vm`'s `spec`).
+// ----------------------------------------------------------------------------
+
+const UNDEFINED: u64 = 0xFFFA_0000_0000_0000;
+const NULL: u64 = 0xFFFA_0000_0000_0001;
+const FALSE: u64 = 0xFFFA_0000_0000_0002;
+const TRUE: u64 = 0xFFFA_0000_0000_0003;
+const HOLE: u64 = 0xFFFA_0000_0000_0004;
+/// `arith::tag_bits`: the int32 tag.
+const TAG_BITS: u64 = 0xFFF9_0000_0000_0000;
+/// `arith::tag_hi`: `v >> 32` of an int32 value.
+const TAG_HI: u64 = 0xFFF9_0000;
+/// `unops::min32_word`.
+const MIN32_WORD: u64 = 0xFFFF_FFFF_8000_0000;
+/// `spec::hdr_slots`.
+const HDR_SLOTS: u64 = 4;
+/// `spec::hdr_callee`.
+const HDR_CALLEE: u64 = 0;
+/// `spec::hdr_this`.
+const HDR_THIS: u64 = 1;
+
+/// `spec::enc_int32`.
+fn enc_int32(i: i32) -> u64 {
+    TAG_BITS | u64::from(i.cast_unsigned())
+}
+
+// ----------------------------------------------------------------------------
+// Instruction builders: `lower`'s small spec functions.
+// ----------------------------------------------------------------------------
+
+fn op(o: Op) -> Node {
+    Node::Op(o)
+}
+
+fn i64c(n: u64) -> Node {
+    op(Op::Const(Val::I64(n)))
+}
+
+fn local_get(x: usize) -> Node {
+    op(Op::LocalGet(x))
+}
+
+fn local_set(x: usize) -> Node {
+    op(Op::LocalSet(x))
+}
+
+fn local_tee(x: usize) -> Node {
+    op(Op::LocalTee(x))
+}
+
+fn bin64(b: IBin) -> Node {
+    op(Op::Bin(BinOp::I64(b)))
+}
+
+fn bin32(b: IBin) -> Node {
+    op(Op::Bin(BinOp::I32(b)))
+}
+
+fn cmp64(o: ICmp) -> Node {
+    op(Op::Bin(BinOp::I64Cmp(o)))
+}
+
+fn un(u: UnOp) -> Node {
+    op(Op::Un(u))
+}
+
+fn then(a: Node, b: Node) -> Node {
+    Node::Then(Box::new(a), Box::new(b))
+}
+
+/// `run::chain`: right-nested `then`, `nop` for none.
+pub fn chain(ins: Vec<Node>) -> Node {
+    let mut it = ins.into_iter().rev();
+    match it.next() {
+        None => op(Op::Nop),
+        Some(last) => it.fold(last, |acc, n| then(n, acc)),
+    }
+}
+
+/// `if` with the empty block type.
+fn if_(t: Node, e: Node) -> Node {
+    Node::If(Box::new(t), Box::new(e))
+}
+
+/// `spec::reg_off`, in bytes; `None` past the frame's reach.
+fn reg_off(r: u32) -> Option<u64> {
+    HDR_SLOTS.checked_add(u64::from(r))?.checked_mul(8)
+}
+
+/// `spec::hdr_off`.
+fn hdr_off(k: u64) -> u64 {
+    k.saturating_mul(8)
+}
+
+/// `lower::addr_ins`.
+fn addr_ins(off: u64) -> Vec<Node> {
+    vec![
+        local_get(0),
+        i64c(off),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 0,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+    ]
+}
+
+/// `lower::load_ins`.
+fn load_ins(off: u64) -> Vec<Node> {
+    let mut v = addr_ins(off);
+    v.push(Node::Mem(MemOp::Load {
+        region: 0,
+        ty: MTy::I64,
+    }));
+    v
+}
+
+/// `lower::store_ins`.
+fn store_ins(off: u64, val: Vec<Node>) -> Vec<Node> {
+    let mut v = addr_ins(off);
+    v.extend(val);
+    v.push(Node::Mem(MemOp::Store {
+        region: 0,
+        ty: MTy::I64,
+    }));
+    v
+}
+
+/// `lower::exit_ins`: push `pc`, exit with the handler's code and it.
+fn exit_ins(h: u32, pc: u32) -> Vec<Node> {
+    vec![op(Op::Const(Val::I32(pc))), Node::Exit(h, 1)]
+}
+
+/// `lower::set_const`.
+fn set_const(dst: u32, v: u64) -> Option<Vec<Node>> {
+    Some(store_ins(reg_off(dst)?, vec![i64c(v)]))
+}
+
+/// `lower::jump_if_is`.
+fn jump_if_is(src: u32, v: u64, eq: bool, lbl: usize) -> Option<Vec<Node>> {
+    let mut l = load_ins(reg_off(src)?);
+    l.extend([
+        i64c(v),
+        cmp64(if eq { ICmp::Eq } else { ICmp::Ne }),
+        Node::BrIf(lbl),
+    ]);
+    Some(l)
+}
+
+/// `lower::nullish_rest`.
+fn nullish_rest(not_nullish: bool, lbl: usize) -> Vec<Node> {
+    let o1 = || if not_nullish { ICmp::Ne } else { ICmp::Eq };
+    let comb = if not_nullish { IBin::And } else { IBin::Or };
+    vec![
+        local_tee(1),
+        i64c(UNDEFINED),
+        cmp64(o1()),
+        local_get(1),
+        i64c(NULL),
+        cmp64(o1()),
+        bin32(comb),
+        Node::BrIf(lbl),
+    ]
+}
+
+/// `lower::tag_test`.
+fn tag_test(x: usize) -> Vec<Node> {
+    vec![
+        local_get(x),
+        i64c(32),
+        bin64(IBin::ShrU),
+        i64c(TAG_HI),
+        cmp64(ICmp::Eq),
+    ]
+}
+
+/// `lower::operands_ins`.
+fn operands_ins(a: u32, b: u32) -> Option<Vec<Node>> {
+    let mut v = load_ins(reg_off(a)?);
+    v.push(local_set(1));
+    v.extend(load_ins(reg_off(b)?));
+    v.push(local_set(2));
+    Some(v)
+}
+
+/// `lower::guard1_ins`.
+fn guard1_ins() -> Vec<Node> {
+    let mut v = tag_test(1);
+    v.extend(tag_test(2));
+    v.push(bin32(IBin::And));
+    v
+}
+
+/// `lower::sext_local`.
+fn sext_local(x: usize) -> Vec<Node> {
+    vec![
+        local_get(x),
+        un(UnOp::I32WrapI64),
+        un(UnOp::I64ExtendI32S),
+    ]
+}
+
+/// `arith::ibin_of`.
+fn ibin_of(k: u32) -> IBin {
+    match k {
+        0 => IBin::Add,
+        1 => IBin::Sub,
+        _ => IBin::Mul,
+    }
+}
+
+/// `lower::compute_ins`.
+fn compute_ins(k: u32) -> Vec<Node> {
+    let mut v = sext_local(1);
+    v.extend(sext_local(2));
+    v.extend([bin64(ibin_of(k)), local_set(3)]);
+    v
+}
+
+/// `lower::fits_ins`.
+fn fits_ins() -> Vec<Node> {
+    vec![
+        local_get(3),
+        un(UnOp::I32WrapI64),
+        un(UnOp::I64ExtendI32S),
+        local_get(3),
+        cmp64(ICmp::Eq),
+    ]
+}
+
+/// `lower::mul_tail_ins`.
+fn mul_tail_ins() -> Vec<Node> {
+    let mut v = vec![local_get(3), un(UnOp::I64Eqz)];
+    v.extend(sext_local(1));
+    v.extend(sext_local(2));
+    v.extend([bin64(IBin::Or), i64c(0), cmp64(ICmp::LtS)]);
+    v.extend([
+        bin32(IBin::And),
+        un(UnOp::I32Eqz),
+        bin32(IBin::And),
+    ]);
+    v
+}
+
+/// `lower::guard2_ins`.
+fn guard2_ins(k: u32) -> Vec<Node> {
+    let mut v = fits_ins();
+    if k == 2 {
+        v.extend(mul_tail_ins());
+    }
+    v
+}
+
+/// `lower::tagged_ins`.
+fn tagged_ins() -> Vec<Node> {
+    vec![
+        local_get(3),
+        i64c(0xFFFF_FFFF),
+        bin64(IBin::And),
+        i64c(TAG_BITS),
+        bin64(IBin::Or),
+    ]
+}
+
+/// `lower::lower_arith`.
+fn lower_arith(k: u32, dst: u32, a: u32, b: u32, h: u32, pc: u32) -> Option<Node> {
+    let store = chain(store_ins(reg_off(dst)?, tagged_ins()));
+    let mut inner = compute_ins(k);
+    inner.extend(guard2_ins(k));
+    inner.push(if_(store, chain(exit_ins(h, pc))));
+    let mut outer = operands_ins(a, b)?;
+    outer.extend(guard1_ins());
+    outer.push(if_(chain(inner), chain(exit_ins(h, pc))));
+    Some(chain(outer))
+}
+
+// ----------------------------------------------------------------------------
+// `blocks`: the guarded shapes.
+// ----------------------------------------------------------------------------
+
+/// `blocks::gx`.
+fn gx(h: u32, pc: u32) -> Node {
+    if_(op(Op::Nop), chain(exit_ins(h, pc)))
+}
+
+/// `blocks::guarded`.
+fn guarded(p: Vec<Node>, h: u32, pc: u32, rest: Node) -> Node {
+    then(chain(p), then(gx(h, pc), rest))
+}
+
+/// `blocks::lower_bin`.
+fn lower_bin(val: Vec<Node>, dst: u32, a: u32, b: u32, h: u32, pc: u32) -> Option<Node> {
+    let mut p = operands_ins(a, b)?;
+    p.extend(guard1_ins());
+    Some(guarded(p, h, pc, chain(store_ins(reg_off(dst)?, val))))
+}
+
+/// `blocks::un_pre`.
+fn un_pre(src: u32, fl: Vec<Node>) -> Option<Vec<Node>> {
+    let mut v = load_ins(reg_off(src)?);
+    v.push(local_set(1));
+    v.extend(fl);
+    Some(v)
+}
+
+/// `blocks::lower_un`.
+fn lower_un(fl: Vec<Node>, val: Vec<Node>, dst: u32, src: u32, h: u32, pc: u32) -> Option<Node> {
+    Some(guarded(
+        un_pre(src, fl)?,
+        h,
+        pc,
+        chain(store_ins(reg_off(dst)?, val)),
+    ))
+}
+
+/// `blocks::lower_bin2`.
+fn lower_bin2(
+    ex: Vec<Node>,
+    val: Vec<Node>,
+    dst: u32,
+    a: u32,
+    b: u32,
+    h: u32,
+    pc: u32,
+) -> Option<Node> {
+    let mut p = operands_ins(a, b)?;
+    p.extend(guard1_ins());
+    p.extend(ex);
+    Some(guarded(p, h, pc, chain(store_ins(reg_off(dst)?, val))))
+}
+
+// ----------------------------------------------------------------------------
+// `intcmp`, `bitops`, `unops`, `ushr`, `truth`.
+// ----------------------------------------------------------------------------
+
+/// `intcmp::cmp_icmp`.
+fn cmp_icmp(k: u32) -> ICmp {
+    match k {
+        0 => ICmp::LtS,
+        1 => ICmp::LeS,
+        2 => ICmp::GtS,
+        3 => ICmp::GeS,
+        4 => ICmp::Eq,
+        _ => ICmp::Ne,
+    }
+}
+
+/// `intcmp::cmp_val`.
+fn cmp_val(k: u32) -> Vec<Node> {
+    let mut v = sext_local(1);
+    v.extend(sext_local(2));
+    v.extend([
+        cmp64(cmp_icmp(k)),
+        un(UnOp::I64ExtendI32U),
+        i64c(FALSE),
+        bin64(IBin::Add),
+    ]);
+    v
+}
+
+/// `bitops::bit_ibin`.
+fn bit_ibin(k: u32) -> IBin {
+    match k {
+        0 => IBin::And,
+        1 => IBin::Or,
+        2 => IBin::Xor,
+        3 => IBin::Shl,
+        _ => IBin::ShrS,
+    }
+}
+
+/// `bitops::bit_val`.
+fn bit_val(k: u32) -> Vec<Node> {
+    let mut v = sext_local(1);
+    v.extend(sext_local(2));
+    if k >= 3 {
+        v.extend([i64c(31), bin64(IBin::And)]);
+    }
+    v.extend([
+        bin64(bit_ibin(k)),
+        i64c(0xFFFF_FFFF),
+        bin64(IBin::And),
+        i64c(TAG_BITS),
+        bin64(IBin::Or),
+    ]);
+    v
+}
+
+/// `unops::ne_half`.
+fn ne_half(c: u64) -> Vec<Node> {
+    vec![
+        local_get(1),
+        un(UnOp::I32WrapI64),
+        un(UnOp::I64ExtendI32S),
+        i64c(c),
+        cmp64(ICmp::Ne),
+        bin32(IBin::And),
+    ]
+}
+
+/// `unops::un_flag`.
+fn un_flag(k: u32) -> Vec<Node> {
+    let mut v = tag_test(1);
+    match k {
+        0 => v.extend(ne_half(0x7FFF_FFFF)),
+        1 => v.extend(ne_half(MIN32_WORD)),
+        2 => {
+            v.extend(ne_half(0));
+            v.extend(ne_half(MIN32_WORD));
+        }
+        _ => {}
+    }
+    v
+}
+
+/// `unops::un_val`.
+fn un_val(k: u32) -> Vec<Node> {
+    let sx = || {
+        vec![
+            local_get(1),
+            un(UnOp::I32WrapI64),
+            un(UnOp::I64ExtendI32S),
+        ]
+    };
+    let mut v = match k {
+        0 => {
+            let mut v = sx();
+            v.extend([i64c(1), bin64(IBin::Add)]);
+            v
+        }
+        1 => {
+            let mut v = sx();
+            v.extend([i64c(1), bin64(IBin::Sub)]);
+            v
+        }
+        2 => {
+            let mut v = vec![i64c(0)];
+            v.extend(sx());
+            v.push(bin64(IBin::Sub));
+            v
+        }
+        _ => {
+            let mut v = sx();
+            v.extend([i64c(0xFFFF_FFFF_FFFF_FFFF), bin64(IBin::Xor)]);
+            v
+        }
+    };
+    v.extend([
+        i64c(0xFFFF_FFFF),
+        bin64(IBin::And),
+        i64c(TAG_BITS),
+        bin64(IBin::Or),
+    ]);
+    v
+}
+
+/// `ushr::ushr_ex`.
+fn ushr_ex() -> Vec<Node> {
+    vec![
+        local_get(1),
+        i64c(0xFFFF_FFFF),
+        bin64(IBin::And),
+        local_get(2),
+        i64c(31),
+        bin64(IBin::And),
+        bin64(IBin::ShrU),
+        i64c(0x8000_0000),
+        cmp64(ICmp::LtU),
+        bin32(IBin::And),
+    ]
+}
+
+/// `ushr::ushr_val`.
+fn ushr_val() -> Vec<Node> {
+    vec![
+        local_get(1),
+        i64c(0xFFFF_FFFF),
+        bin64(IBin::And),
+        local_get(2),
+        i64c(31),
+        bin64(IBin::And),
+        bin64(IBin::ShrU),
+        i64c(0xFFFF_FFFF),
+        bin64(IBin::And),
+        i64c(TAG_BITS),
+        bin64(IBin::Or),
+    ]
+}
+
+/// `truth::tr_guard`.
+fn tr_guard() -> Vec<Node> {
+    let mut v = tag_test(1);
+    v.extend([
+        local_get(1),
+        i64c(1),
+        bin64(IBin::Or),
+        i64c(TRUE),
+        cmp64(ICmp::Eq),
+        bin32(IBin::Or),
+    ]);
+    v
+}
+
+/// `truth::tflag`.
+fn tflag() -> Vec<Node> {
+    let mut v = tag_test(1);
+    v.extend([
+        local_get(1),
+        un(UnOp::I32WrapI64),
+        un(UnOp::I32Eqz),
+        un(UnOp::I32Eqz),
+        bin32(IBin::And),
+        local_get(1),
+        i64c(TRUE),
+        cmp64(ICmp::Eq),
+        bin32(IBin::Or),
+    ]);
+    v
+}
+
+/// `truth::not_val`.
+fn not_val() -> Vec<Node> {
+    let mut v = tflag();
+    v.extend([
+        un(UnOp::I32Eqz),
+        un(UnOp::I64ExtendI32U),
+        i64c(FALSE),
+        bin64(IBin::Add),
+    ]);
+    v
+}
+
+/// `truth::lower_jump`.
+fn lower_jump(jf: bool, cond: u32, lbl: usize, h: u32, pc: u32) -> Option<Node> {
+    let mut rest = tflag();
+    if jf {
+        rest.push(un(UnOp::I32Eqz));
+    }
+    rest.push(Node::BrIf(lbl));
+    Some(guarded(un_pre(cond, tr_guard())?, h, pc, chain(rest)))
+}
+
+// ----------------------------------------------------------------------------
+// Handler indexes (`spec::handler_index`) of the lowered ops' handlers.
+// ----------------------------------------------------------------------------
+
+const H_ADD: u32 = 0;
+const H_SUB: u32 = 1;
+const H_MUL: u32 = 2;
+const H_NEG: u32 = 6;
+const H_INC: u32 = 7;
+const H_DEC: u32 = 8;
+const H_BITAND: u32 = 9;
+const H_BITOR: u32 = 10;
+const H_BITXOR: u32 = 11;
+const H_SHL: u32 = 12;
+const H_SHR: u32 = 13;
+const H_USHR: u32 = 14;
+const H_BITNOT: u32 = 15;
+const H_LT: u32 = 16;
+const H_LE: u32 = 17;
+const H_GT: u32 = 18;
+const H_GE: u32 = 19;
+const H_STRICTEQ: u32 = 20;
+const H_NOT: u32 = 22;
+const H_TOBOOLEAN: u32 = 25;
+
+// ----------------------------------------------------------------------------
+// `fnspec`: one op, starts, the body.
+// ----------------------------------------------------------------------------
+
+/// The target of a jump op (`spec::jump_target`), `None` for any other.
+#[must_use]
+pub fn jump_target(i: &Instr) -> Option<u32> {
+    match *i {
+        Instr::Jump { target }
+        | Instr::JumpIfUndefined { target, .. }
+        | Instr::JumpIfNotUndefined { target, .. }
+        | Instr::JumpIfNullish { target, .. }
+        | Instr::JumpIfNotNullish { target, .. }
+        | Instr::JumpIfTrue { target, .. }
+        | Instr::JumpIfFalse { target, .. }
+        | Instr::Loop { target } => Some(target),
+        _ => None,
+    }
+}
+
+/// `fnspec::straight`.
+#[must_use]
+pub fn straight(i: &Instr) -> bool {
+    matches!(
+        i,
+        Instr::Nop
+            | Instr::Move { .. }
+            | Instr::LoadConst { .. }
+            | Instr::LoadInt { .. }
+            | Instr::LoadUndefined { .. }
+            | Instr::LoadNull { .. }
+            | Instr::LoadBool { .. }
+            | Instr::LoadHole { .. }
+            | Instr::GetThis { .. }
+            | Instr::GetCallee { .. }
+    )
+}
+
+/// The lowering of the op at `pc` (`lower::lower`), with `lbl` the label of
+/// its jump's target; `None` if the op is not lowered inline (a stop),
+/// including a `LoadConst` whose constant `konst` gives no value for.
+fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> Option<Node> {
+    let set = |dst, v| set_const(dst, v).map(chain);
+    match *i {
+        Instr::Nop => Some(op(Op::Nop)),
+        Instr::Move { dst, src } => Some(chain(store_ins(
+            reg_off(dst)?,
+            load_ins(reg_off(src)?),
+        ))),
+        Instr::LoadConst { dst, k } => set(dst, konst(k)?),
+        Instr::LoadInt { dst, imm } => set(dst, enc_int32(imm)),
+        Instr::LoadUndefined { dst } => set(dst, UNDEFINED),
+        Instr::LoadNull { dst } => set(dst, NULL),
+        Instr::LoadBool { dst, flag } => set(dst, if flag { TRUE } else { FALSE }),
+        Instr::LoadHole { dst } => set(dst, HOLE),
+        Instr::GetThis { dst } => Some(chain(store_ins(
+            reg_off(dst)?,
+            load_ins(hdr_off(HDR_THIS)),
+        ))),
+        Instr::GetCallee { dst } => Some(chain(store_ins(
+            reg_off(dst)?,
+            load_ins(hdr_off(HDR_CALLEE)),
+        ))),
+        Instr::Jump { .. } => Some(Node::Br(lbl)),
+        Instr::JumpIfUndefined { src, .. } => jump_if_is(src, UNDEFINED, true, lbl).map(chain),
+        Instr::JumpIfNotUndefined { src, .. } => {
+            jump_if_is(src, UNDEFINED, false, lbl).map(chain)
+        }
+        Instr::JumpIfNullish { src, .. } => {
+            let mut v = load_ins(reg_off(src)?);
+            v.extend(nullish_rest(false, lbl));
+            Some(chain(v))
+        }
+        Instr::JumpIfNotNullish { src, .. } => {
+            let mut v = load_ins(reg_off(src)?);
+            v.extend(nullish_rest(true, lbl));
+            Some(chain(v))
+        }
+        Instr::Add { dst, a, b } => lower_arith(0, dst, a, b, H_ADD, pc),
+        Instr::Sub { dst, a, b } => lower_arith(1, dst, a, b, H_SUB, pc),
+        Instr::Mul { dst, a, b } => lower_arith(2, dst, a, b, H_MUL, pc),
+        Instr::Lt { dst, a, b } => lower_bin(cmp_val(0), dst, a, b, H_LT, pc),
+        Instr::Le { dst, a, b } => lower_bin(cmp_val(1), dst, a, b, H_LE, pc),
+        Instr::Gt { dst, a, b } => lower_bin(cmp_val(2), dst, a, b, H_GT, pc),
+        Instr::Ge { dst, a, b } => lower_bin(cmp_val(3), dst, a, b, H_GE, pc),
+        Instr::StrictEq { dst, a, b } => lower_bin(cmp_val(4), dst, a, b, H_STRICTEQ, pc),
+        Instr::StrictNe { dst, a, b } => lower_bin(cmp_val(5), dst, a, b, H_STRICTEQ, pc),
+        Instr::BitAnd { dst, a, b } => lower_bin(bit_val(0), dst, a, b, H_BITAND, pc),
+        Instr::BitOr { dst, a, b } => lower_bin(bit_val(1), dst, a, b, H_BITOR, pc),
+        Instr::BitXor { dst, a, b } => lower_bin(bit_val(2), dst, a, b, H_BITXOR, pc),
+        Instr::Shl { dst, a, b } => lower_bin(bit_val(3), dst, a, b, H_SHL, pc),
+        Instr::Shr { dst, a, b } => lower_bin(bit_val(4), dst, a, b, H_SHR, pc),
+        Instr::Inc { dst, src } => lower_un(un_flag(0), un_val(0), dst, src, H_INC, pc),
+        Instr::Dec { dst, src } => lower_un(un_flag(1), un_val(1), dst, src, H_DEC, pc),
+        Instr::Neg { dst, src } => lower_un(un_flag(2), un_val(2), dst, src, H_NEG, pc),
+        Instr::BitNot { dst, src } => lower_un(un_flag(3), un_val(3), dst, src, H_BITNOT, pc),
+        Instr::UShr { dst, a, b } => lower_bin2(ushr_ex(), ushr_val(), dst, a, b, H_USHR, pc),
+        Instr::Not { dst, src } => lower_un(tr_guard(), not_val(), dst, src, H_NOT, pc),
+        Instr::JumpIfTrue { cond, .. } => lower_jump(false, cond, lbl, H_TOBOOLEAN, pc),
+        Instr::JumpIfFalse { cond, .. } => lower_jump(true, cond, lbl, H_TOBOOLEAN, pc),
+        _ => None,
+    }
+}
+
+/// `fnspec::set_local`.
+fn set_local(x: usize, v: u64) -> Node {
+    then(i64c(v), local_set(x))
+}
+
+/// `fnspec::stop_ins`.
+fn stop_ins(pc: u32) -> Node {
+    then(set_local(PC_LOCAL, u64::from(pc)), Node::Exit(STOP_CODE, 0))
+}
+
+/// A function compiled to the layout of [`super::fnspec`].
+pub struct Compiled {
+    /// The body (`fnspec::fn_body`).
+    pub body: Node,
+    /// For each `pc` (the end included), its resume index if it is a start
+    /// (`fnspec::resume_index`).
+    pub starts: Vec<Option<u32>>,
+    /// For each `pc`, whether entering there runs at least one op before an
+    /// exit: a start whose op is compiled inline. The host enters only there.
+    pub worth_entering: Vec<bool>,
+}
+
+impl std::fmt::Debug for Compiled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Compiled")
+            .field("starts", &self.starts.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Compile the function whose ops are `ops` (`fnspec::fn_body`). `konst(k)`
+/// is the value `LoadConst` of constant `k` stores (its bits), if any.
+/// `None` if the function is too large ([`MAX_OPS`], [`MAX_STARTS`]) or a
+/// register is out of reach.
+#[must_use]
+pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Compiled> {
+    let n = ops.len();
+    if n > MAX_OPS {
+        return None;
+    }
+    u32::try_from(n).ok()?;
+    // `fnspec::straight`, except that a `LoadConst` with no value is a stop.
+    let falls = |i: &Instr| match *i {
+        Instr::LoadConst { k, .. } => konst(k).is_some(),
+        _ => straight(i),
+    };
+    // `fnspec::is_start`.
+    let mut start = vec![false; n.checked_add(1)?];
+    for (p, s) in start.iter_mut().enumerate() {
+        *s = p == 0
+            || p == n
+            || p.checked_sub(1)
+                .and_then(|q| ops.get(q))
+                .is_some_and(|i| !falls(i));
+    }
+    for i in ops {
+        if let Some(t) = jump_target(i)
+            && let Some(s) = usize::try_from(t).ok().and_then(|t| start.get_mut(t))
+        {
+            *s = true;
+        }
+    }
+    // `fnspec::starts_below`, at each `pc` and one past the end.
+    let mut below = Vec::with_capacity(n.checked_add(2)?);
+    let mut count: u32 = 0;
+    below.push(0u32);
+    for &s in &start {
+        if s {
+            count = count.checked_add(1)?;
+        }
+        below.push(count);
+    }
+    if usize::try_from(count).ok()? > MAX_STARTS {
+        return None;
+    }
+    let starts: Vec<Option<u32>> = start
+        .iter()
+        .zip(&below)
+        .map(|(&s, &b)| s.then_some(b))
+        .collect();
+
+    // `fnspec::op_code`, with `fnspec::fwd_label`.
+    let op_code = |p: usize| -> Option<Node> {
+        let i = ops.get(p)?;
+        let pc = u32::try_from(p).ok()?;
+        let target = jump_target(i);
+        let forward = target.is_none_or(|t| t > pc);
+        let lbl = match target {
+            Some(t) if forward => {
+                let bt = *below.get(usize::try_from(t).ok()?)?;
+                let bp = *below.get(p.checked_add(1)?)?;
+                usize::try_from(bt.checked_sub(bp)?).ok()?
+            }
+            _ => 0,
+        };
+        let lowered = if forward && !matches!(i, Instr::Loop { .. }) {
+            lower(i, pc, lbl, konst)
+        } else {
+            None
+        };
+        Some(match lowered {
+            None => stop_ins(pc),
+            Some(l) if straight(i) => l,
+            Some(l) => then(set_local(PC_LOCAL, u64::from(pc)), l),
+        })
+    };
+    let worth_entering: Vec<bool> = (0..=n)
+        .map(|p| {
+            start.get(p).copied().unwrap_or(false)
+                && ops.get(p).is_some_and(|i| {
+                    let pc = u32::try_from(p).unwrap_or(u32::MAX);
+                    jump_target(i).is_none_or(|t| t > pc)
+                        && !matches!(i, Instr::Loop { .. })
+                        && lower(i, pc, 0, konst).is_some()
+                })
+        })
+        .collect();
+
+    // `fnspec::seg_code`, built from its end.
+    let seg_code = |p: usize| -> Option<Node> {
+        if p >= n {
+            return Some(stop_ins(u32::try_from(p).ok()?));
+        }
+        let mut end = p.checked_add(1)?;
+        while end < n && !start.get(end).copied().unwrap_or(true) {
+            end = end.checked_add(1)?;
+        }
+        let mut codes = Vec::new();
+        for q in p..end {
+            codes.push(op_code(q)?);
+        }
+        Some(chain(codes))
+    };
+
+    // `fnspec::dispatch` and `fnspec::block_of`, from start 0 outwards.
+    let labels: Vec<usize> = (1..=usize::try_from(count).ok()?).collect();
+    let dispatch = then(
+        local_get(RESUME_LOCAL),
+        then(un(UnOp::I32WrapI64), Node::BrTable(labels, 0)),
+    );
+    let mut block = Node::Block(Box::new(then(
+        Node::Block(Box::new(dispatch)),
+        Node::Exit(BAD_RESUME_CODE, 0),
+    )));
+    let mut prev = 0usize;
+    for p in 1..=n {
+        if start.get(p).copied().unwrap_or(false) {
+            block = Node::Block(Box::new(then(block, seg_code(prev)?)));
+            prev = p;
+        }
+    }
+    let body = then(block, seg_code(n)?);
+    Some(Compiled {
+        body,
+        starts,
+        worth_entering,
+    })
+}

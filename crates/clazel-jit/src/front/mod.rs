@@ -120,6 +120,7 @@ pub mod blocks;
 pub mod contract;
 pub mod dispatch;
 pub mod fncontract;
+pub mod fnemit;
 pub mod fnspec;
 pub mod frame;
 pub mod intcmp;

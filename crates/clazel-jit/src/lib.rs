@@ -222,6 +222,7 @@ pub mod exit;
 pub mod flags;
 pub mod front;
 pub mod governor;
+pub mod jitrt;
 pub mod limits;
 pub mod memlemmas;
 pub mod mid;

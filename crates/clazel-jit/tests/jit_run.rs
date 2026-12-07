@@ -1,0 +1,133 @@
+//! Compiled code against the interpreter (jit.md J.10, exit criterion 4 in
+//! small): each script runs three times, with the JIT off (no tier), on (the
+//! tiering thresholds) and forced on (every function at its first op), and
+//! the global `r` and the outcome must be the same each time. The forced-on
+//! runs must also have entered compiled code.
+//!
+//! The JIT maps executable memory, so these tests do not run under Miri.
+#![cfg(not(miri))]
+
+use clazel_jit::jitrt::{Jit, JitStats, Mode};
+use clazel_js_syntax::exec::parse;
+use clazel_js_syntax::spec::SourceGoal;
+use clazel_js_vm::compile::compile_script;
+use clazel_js_vm::interp::{Config, Tier, Vm};
+use std::sync::{Arc, Mutex};
+
+/// A tier that shares its JIT with the test, to read the counters after.
+#[derive(Debug)]
+struct Shared(Arc<Mutex<Jit>>);
+
+impl Tier for Shared {
+    fn run(&mut self, at: clazel_js_vm::interp::TierFrame<'_>) -> Option<u32> {
+        match self.0.lock() {
+            Ok(mut j) => j.run(at),
+            Err(_) => None,
+        }
+    }
+}
+
+/// Runs `src`; the outcome as text (the global `r`, or the abrupt
+/// completion) and the JIT's counters.
+fn run(src: &str, mode: Option<Mode>) -> Result<(String, JitStats), String> {
+    let c: Vec<u32> = src.chars().map(u32::from).collect();
+    let ast = parse(&c, SourceGoal::Script).map_err(|_| format!("does not parse: {src}"))?;
+    let p = compile_script(&ast, &c).map_err(|e| format!("{src}: {e}"))?;
+    let mut vm = Vm::new(Config::default()).map_err(|e| format!("{e:?}"))?;
+    let jit = mode.map(|m| Arc::new(Mutex::new(Jit::new(m))));
+    if let Some(j) = &jit {
+        vm.set_tier(Some(Box::new(Shared(Arc::clone(j)))));
+    }
+    let script = vm.load(&p).map_err(|e| format!("{e:?}"))?;
+    let out = match vm.run(&script) {
+        Err(e) => format!("abrupt {e:?}"),
+        Ok(_) => {
+            let g = vm.global();
+            match vm.get_named(g, "r") {
+                Ok(v) => match vm.string_text(v) {
+                    Some(t) => format!("string {t:?}"),
+                    None => format!("{:?}", v.decode()),
+                },
+                Err(e) => format!("abrupt reading r: {e:?}"),
+            }
+        }
+    };
+    let stats = match jit {
+        Some(j) => j.lock().map_err(|_| "poisoned".to_string())?.stats(),
+        None => JitStats::default(),
+    };
+    Ok((out, stats))
+}
+
+const PROGRAMS: &[&str] = &[
+    // Straight-line int32 arithmetic in a function.
+    "function f(a, b) { var c = a + b; var d = c * 3; return d - a; } var r = f(4, 5);",
+    // Overflow to a double, and back through the handler.
+    "function f(a) { return a + a; } var r = f(0x7fffffff);",
+    "function f(a, b) { return a * b; } var r = f(0, -5);",
+    // Doubles, strings and objects go through exits.
+    "function f(a, b) { return a + b; } var r = f(1.5, 2.25);",
+    "function f(a, b) { return a + b; } var r = f('x', 3);",
+    // Comparisons and branches.
+    "function f(a, b) { if (a < b) { return 1; } else { return 2; } } var r = f(3, 4) * 10 + f(4, 3);",
+    "function f(a) { return a === 3 ? 'yes' : 'no'; } var r = f(3) + f(4);",
+    // Loops: back-edges are stops, so the interpreter re-enters each turn.
+    "function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + i; } return s; } var r = f(100);",
+    "function f(n) { var s = 0; var i = 0; while (i < n) { s = (s ^ (i << 3)) | 1; i = i + 1; } return s; } var r = f(500);",
+    // Bitwise ops and shifts, unsigned ones too.
+    "function f(a, b) { return ((a & b) | (a ^ b)) >> 1; } var r = f(0x1234, 0x0ff0);",
+    "function f(a) { return a >>> 0; } var r = f(-1);",
+    "function f(a) { return a >>> 1; } var r = f(-8);",
+    // Unary ops.
+    "function f(a) { return [-a, ~a, !a, a + 1]; } var o = f(0); var r = o[0] + ':' + o[1] + ':' + o[2] + ':' + o[3];",
+    "function f(a) { a++; a--; return -a; } var r = f(-2147483648);",
+    // Calls between compiled functions, recursion.
+    "function fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } var r = fib(20);",
+    // Exceptions thrown from inside compiled code's exits.
+    "function f(a) { if (a > 2) { throw a; } return a; } var r; try { f(1); f(5); } catch (e) { r = e; }",
+    // Nullish and undefined jumps.
+    "function f(a) { return a ?? 7; } var r = f(undefined) + f(null) + f(1);",
+    // Many functions and a long body.
+    "function g(x) { var a = x + 1; var b = a + 2; var c = b + 3; var d = c + 4; var e = d + 5; return e; } var r = 0; for (var i = 0; i < 200; i++) { r = r + g(i); }",
+];
+
+#[test]
+fn off_on_and_always_agree() -> Result<(), String> {
+    let mut failures = Vec::new();
+    let mut entered = 0u64;
+    for src in PROGRAMS {
+        let (off, _) = run(src, None)?;
+        let (on, _) = run(src, Some(Mode::On))?;
+        let (always, st) = run(src, Some(Mode::Always))?;
+        if off != on || off != always {
+            failures.push(format!("{src}\n  off:    {off}\n  on:     {on}\n  always: {always}"));
+        }
+        if st.faults != 0 || st.invalid != 0 {
+            failures.push(format!("{src}: {st:?}"));
+        }
+        entered = entered.saturating_add(st.entries);
+    }
+    if entered == 0 {
+        failures.push("no compiled code was entered".into());
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+
+#[test]
+fn compiled_code_runs_ops() -> Result<(), String> {
+    let (out, st) = run(
+        "function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + i * 2; } return s; } var r = f(1000);",
+        Some(Mode::Always),
+    )?;
+    if out != "Int32(999000)" {
+        return Err(format!("wrong result {out}"));
+    }
+    if st.compiled == 0 || st.entries < 1000 || st.ops_run < 4000 {
+        return Err(format!("compiled code did not run the loop: {st:?}"));
+    }
+    Ok(())
+}
