@@ -146,6 +146,70 @@ impl Page {
         )
     }
 
+    /// [`Page::for_input`] for a document whose response is still arriving
+    /// (phase-7.md item 7.17): the input stream starts empty and without
+    /// the explicit "EOF" character; [`Page::append_input`] adds each piece
+    /// of the decoded response to its end and runs the page on, and
+    /// [`Page::end_input`] puts the explicit "EOF" character after the last
+    /// one. Scripts run as the parser reaches them, before the rest has
+    /// arrived (`clazel-treebuilder`'s `Incremental::append` says how far
+    /// the tokenizer reads into what has arrived). Nothing runs until
+    /// [`Page::run`] or the first piece.
+    ///
+    /// # Errors
+    /// What `clazel-js` returns.
+    pub fn for_stream(options: DocumentOptions, tentative: bool) -> Result<Page> {
+        let parser = Incremental::new(dom::cps(&options.url), true, tentative, &[], false);
+        let (parser, arena) = parser.lend();
+        Page::bound(
+            options,
+            arena,
+            Doc::Parsing(Box::new(parser)),
+            tentative,
+            None,
+        )
+    }
+
+    /// The next piece of the document's response, decoded (code points), at
+    /// the end of the input stream of a [`Page::for_stream`] page; then the
+    /// page runs as far as it can (as [`Page::run`]). Ignored once the
+    /// document's parser is gone (stopped, aborted, or replaced by a
+    /// script-created parser: `document.open`'s "abort" discards "any
+    /// future content that would have been added").
+    ///
+    /// # Errors
+    /// What `clazel-js` returns.
+    pub fn append_input(&mut self, input: &[u32]) -> Result<super::Progress> {
+        self.rt.scope(|scope| {
+            let st = state(scope)?;
+            if !st.script_created
+                && let Some(parser) = st.doc.parser()
+            {
+                parser.append(input);
+            }
+            super::advance(scope)
+        })
+    }
+
+    /// The document's response has ended: the explicit "EOF" character goes
+    /// at the end of the input stream of a [`Page::for_stream`] page, and
+    /// the page runs on (as [`Page::run`]). Ignored, as
+    /// [`Page::append_input`] is, once the document's parser is gone.
+    ///
+    /// # Errors
+    /// What `clazel-js` returns.
+    pub fn end_input(&mut self) -> Result<super::Progress> {
+        self.rt.scope(|scope| {
+            let st = state(scope)?;
+            if !st.script_created
+                && let Some(parser) = st.doc.parser()
+            {
+                parser.close();
+            }
+            super::advance(scope)
+        })
+    }
+
     /// The bound page over `arena`, with `doc` as its parser.
     fn bound(
         options: DocumentOptions,
