@@ -11,7 +11,8 @@
 use crate::api::ParseError;
 use crate::ast::{Node, NodeKind, Op};
 use crate::spec::MAX_DEPTH;
-use crate::token::{LexFn, Tok, is_reserved_always, lex};
+use crate::sym;
+use crate::token::{LexFn, Sym, Tok, is_reserved_always, lex};
 use clazel_js_lexer::spec::{ElementKind, Goal};
 
 /// The result of a parsing function.
@@ -74,8 +75,14 @@ pub struct Parser<'a> {
     /// The nesting of recursive calls that each sit inside a node.
     pub depth: usize,
     /// What [`Self::nest`] answers in place of a production past
-    /// [`NEST_LIMIT`]: [`too_deep`] (see [`DeepFn`]).
+    /// [`NEST_LIMIT`], and [`Self::enter`] in place of a cut production:
+    /// [`too_deep`] (see [`DeepFn`]).
     pub deep: DeepFn,
+    /// The productions are cut (see [`Self::enter`]). False in the shipped
+    /// parser; only the Kani harnesses set it.
+    pub cut: bool,
+    /// Under [`Self::cut`], a production has been entered.
+    pub entered: bool,
     /// What the parser remembers of each node, beside the node ([`BAD`],
     /// [`ASYNC_CALL`], [`REST_COMMA`]), one entry per node of [`Self::nodes`].
     pub marks: Vec<u8>,
@@ -108,11 +115,11 @@ pub const ASYNC_CALL: u8 = 2;
 pub const REST_COMMA: u8 = 4;
 
 /// What [`Parser::nest`] answers in place of a production past
-/// [`NEST_LIMIT`]: [`too_deep`] in the shipped parser. The Kani harnesses
-/// (`src/proofs.rs`) put in its place any result a production can have (an
-/// error, or a new node after any tokens), so that a harness at the limit
-/// checks one production's own code for every answer of the productions it
-/// nests, without running them.
+/// [`NEST_LIMIT`] (and [`Parser::enter`] in place of a cut production):
+/// [`too_deep`] in the shipped parser. The Kani harnesses (`src/proofs.rs`)
+/// put in its place any answer a production can give (an error, or a new
+/// node after a token), so that a harness checks one production's own code
+/// for every answer of the productions it calls, without running them.
 pub type DeepFn = for<'b> fn(&mut Parser<'b>) -> R<u32>;
 
 /// [`ParseError::TooDeep`]: the deviation of phase-7.md item 7.3.
@@ -144,6 +151,8 @@ impl<'a> Parser<'a> {
             lv: Vec::new(),
             depth: 0,
             deep: too_deep,
+            cut: false,
+            entered: false,
             marks: Vec::new(),
             any_bad: false,
             covers: Vec::new(),
@@ -202,7 +211,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The current token is the punctuator `p`; consumes it.
-    pub fn eat_p(&mut self, p: &str) -> R<bool> {
+    pub fn eat_p(&mut self, p: Sym) -> R<bool> {
         if self.t.is_p(p) {
             self.bump()?;
             Ok(true)
@@ -212,12 +221,12 @@ impl<'a> Parser<'a> {
     }
 
     /// Consumes the punctuator `p`, or a syntax error.
-    pub fn expect_p(&mut self, p: &str) -> R<()> {
+    pub fn expect_p(&mut self, p: Sym) -> R<()> {
         if self.t.is_p(p) { self.bump() } else { syn() }
     }
 
     /// Consumes the word `w`, or a syntax error.
-    pub fn expect_w(&mut self, w: &str) -> R<()> {
+    pub fn expect_w(&mut self, w: Sym) -> R<()> {
         if self.t.is_w(w) { self.bump() } else { syn() }
     }
 
@@ -226,11 +235,11 @@ impl<'a> Parser<'a> {
     /// terminator. Returns the end of the statement (the `;` token's end, or
     /// the end of the last token when inserted).
     pub fn semi(&mut self) -> R<usize> {
-        if self.t.is_p(";") {
+        if self.t.is_p(sym!(";")) {
             let e = self.t.end;
             self.bump()?;
             Ok(e)
-        } else if self.t.eof || self.t.nl || self.t.is_p("}") {
+        } else if self.t.eof || self.t.nl || self.t.is_p(sym!("}")) {
             self.gap_events
                 .push((self.rec.len(), crate::spec::Ins::Semicolon));
             Ok(self.prev_end)
@@ -252,6 +261,24 @@ impl<'a> Parser<'a> {
         let r = f(self);
         self.depth = self.depth.saturating_sub(1);
         r
+    }
+
+    /// The first step of every production (each `parse_*` function that
+    /// returns a node, and the cover conversions): `None`, go on. In the
+    /// shipped parser [`Self::cut`] is false, so it is always `None`. A Kani
+    /// harness sets [`Self::cut`]: then the first production entered runs,
+    /// and every production it calls answers through [`Self::deep`] instead
+    /// of running, so that each harness checks one production's own code
+    /// (`src/proofs.rs`).
+    pub fn enter(&mut self) -> Option<R<u32>> {
+        if !self.cut {
+            return None;
+        }
+        if !self.entered {
+            self.entered = true;
+            return None;
+        }
+        Some((self.deep)(self))
     }
 
     // ----- nodes ------------------------------------------------------
@@ -432,10 +459,10 @@ impl<'a> Parser<'a> {
     /// A resolved name whose [`crate::token::word`] is `w` is an `Identifier`
     /// in context `cx` (§13.1): not a `ReservedWord`, except `yield` when
     /// `[~Yield]` and `await` when `[~Await]`.
-    pub fn word_ok(w: &str, cx: Cx) -> bool {
-        if w == "yield" {
+    pub fn word_ok(w: Sym, cx: Cx) -> bool {
+        if w == sym!("yield") {
             !cx.y
-        } else if w == "await" {
+        } else if w == sym!("await") {
             !cx.a
         } else {
             !is_reserved_always(w)

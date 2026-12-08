@@ -154,21 +154,26 @@ fn eval_code_and_its_caller() {
 
 /// `token::word` and `token::punct` (one `match` each, so that a Kani harness
 /// has no loop to unwind) find exactly the entries of their tables: each
-/// entry is itself, and a text that is no entry is `""`.
+/// entry is itself, a text that is no entry is `Sym::NONE`, and the entries'
+/// `Sym`s differ.
 #[test]
 fn word_and_punct_are_their_tables() {
-    use clazel_js_syntax::token::{PUNCTS, WORDS, punct, word};
-    type Find = fn(&[u32]) -> &'static str;
+    use clazel_js_syntax::token::{PUNCTS, Sym, WORDS, punct, word};
+    type Find = fn(&[u32]) -> Sym;
     let tables: [(&[&str], Find); 2] = [(WORDS, word), (PUNCTS, punct)];
+    let mut seen = Vec::new();
     for (table, find) in tables {
         for w in table {
-            assert_eq!(find(&cps(w)), *w);
+            let s = find(&cps(w));
+            assert_eq!(s.text(), *w);
+            assert!(s != Sym::NONE && !seen.contains(&s), "{w}");
+            seen.push(s);
             for other in [format!("{w}x"), format!("x{w}"), w.to_uppercase()] {
                 if !table.contains(&other.as_str()) {
-                    assert_eq!(find(&cps(&other)), "", "{other}");
+                    assert_eq!(find(&cps(&other)), Sym::NONE, "{other}");
                 }
             }
         }
-        assert_eq!(find(&[]), "");
+        assert_eq!(find(&[]), Sym::NONE);
     }
 }

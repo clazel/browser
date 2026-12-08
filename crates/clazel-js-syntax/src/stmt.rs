@@ -3,6 +3,7 @@
 
 use crate::ast::{NodeKind as K, Op};
 use crate::parser::{Cx, Parser, R, syn};
+use crate::sym;
 use clazel_js_lexer::spec::ElementKind;
 
 impl<'a> Parser<'a> {
@@ -10,6 +11,9 @@ impl<'a> Parser<'a> {
 
     /// `Script` or `Module`: every item until the end of the source text.
     pub fn parse_program(&mut self) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let cx = Cx {
             y: false,
             a: self.module,
@@ -35,23 +39,26 @@ impl<'a> Parser<'a> {
 
     /// A `StatementListItem`: a `Statement` or a `Declaration`.
     pub fn parse_item(&mut self, cx: Cx) -> R<u32> {
-        if self.t.is_w("function") {
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        if self.t.is_w(sym!("function")) {
             return self.parse_function(cx, None, false, false);
         }
-        if self.t.is_w("async") {
+        if self.t.is_w(sym!("async")) {
             let nx = self.peek()?;
-            if nx.is_w("function") && !nx.nl {
+            if nx.is_w(sym!("function")) && !nx.nl {
                 let s = self.t.start;
                 return self.parse_function(cx, Some(s), false, false);
             }
         }
-        if self.t.is_w("class") {
+        if self.t.is_w(sym!("class")) {
             return self.parse_class(cx, false, false);
         }
-        if self.t.is_w("const") {
+        if self.t.is_w(sym!("const")) {
             return self.parse_lexical(cx, Op::Const);
         }
-        if self.t.is_w("let") && self.let_starts_declaration()? {
+        if self.t.is_w(sym!("let")) && self.let_starts_declaration()? {
             return self.parse_lexical(cx, Op::Let);
         }
         self.parse_statement(cx)
@@ -61,15 +68,15 @@ impl<'a> Parser<'a> {
     /// token can start a binding), as against an identifier named `let`.
     pub fn let_starts_declaration(&self) -> R<bool> {
         let nx = self.peek()?;
-        Ok(nx.is_p("[")
-            || nx.is_p("{")
+        Ok(nx.is_p(sym!("["))
+            || nx.is_p(sym!("{"))
             || (nx.is_name() && !crate::token::is_reserved_always(nx.word)))
     }
 
     /// `{ StatementList? }`, the items up to the `}` (not consumed).
     pub(crate) fn parse_items_until_brace(&mut self, cx: Cx) -> R<Vec<u32>> {
         let mut items = Vec::new();
-        while !self.t.is_p("}") {
+        while !self.t.is_p(sym!("}")) {
             if self.t.eof {
                 return syn();
             }
@@ -80,8 +87,11 @@ impl<'a> Parser<'a> {
 
     /// `Block` (§14.2).
     pub(crate) fn parse_block(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        self.expect_p("{")?;
+        self.expect_p(sym!("{"))?;
         let items = self.parse_items_until_brace(cx)?;
         let end = self.t.end;
         self.bump()?;
@@ -90,11 +100,14 @@ impl<'a> Parser<'a> {
 
     /// `LexicalDeclaration` (§14.3.1).
     pub(crate) fn parse_lexical(&mut self, cx: Cx, op: Op) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
         let mut kids = vec![self.parse_binding_decl(cxi, K::LexicalBinding, false)?];
-        while self.eat_p(",")? {
+        while self.eat_p(sym!(","))? {
             kids.push(self.parse_binding_decl(cxi, K::LexicalBinding, false)?);
         }
         let end = self.semi()?;
@@ -104,9 +117,12 @@ impl<'a> Parser<'a> {
     /// `VariableDeclaration` or `LexicalBinding`: a target and its initializer.
     /// A pattern needs one, unless `in_for` (the head of `for-in` and `for-of`).
     pub fn parse_binding_decl(&mut self, cx: Cx, kind: K, in_for: bool) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let target = self.parse_binding_target(cx)?;
         let start = self.st(target);
-        let (init, end) = if self.t.is_p("=") {
+        let (init, end) = if self.t.is_p(sym!("=")) {
             self.bump()?;
             let e = self.parse_assign(cx)?;
             (e, self.en(e))
@@ -124,15 +140,21 @@ impl<'a> Parser<'a> {
 
     /// A `Statement`.
     pub fn parse_statement(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         self.nest(|p| p.parse_statement_inner(cx))
     }
 
     /// The body of an `if` or a labelled statement: a `Statement`, or (Annex
     /// B.3.2, B.3.3) a `FunctionDeclaration`.
     pub(crate) fn parse_stmt_or_function(&mut self, cx: Cx) -> R<u32> {
-        if self.t.is_w("function") {
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        if self.t.is_w(sym!("function")) {
             let nx = self.peek()?;
-            if nx.is_p("*") {
+            if nx.is_p(sym!("*")) {
                 return syn();
             }
             return self.parse_function(cx, None, false, false);
@@ -141,48 +163,51 @@ impl<'a> Parser<'a> {
     }
 
     pub(crate) fn parse_statement_inner(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if self.t.eof {
             return syn();
         }
         let start = self.t.start;
-        if self.t.is_p("{") {
+        if self.t.is_p(sym!("{")) {
             return self.parse_block(cx);
         }
-        if self.t.is_p(";") {
+        if self.t.is_p(sym!(";")) {
             let e = self.t.end;
             self.bump()?;
             return Ok(self.leaf(K::EmptyStatement, start, e));
         }
         if self.t.is_name() {
             match self.t.s {
-                "var" => return self.parse_var_statement(cx),
-                "if" => return self.parse_if(cx),
-                "do" => return self.parse_do(cx),
-                "while" => return self.parse_while(cx),
-                "for" => return self.parse_for(cx),
-                "continue" | "break" => return self.parse_jump(cx),
-                "return" => return self.parse_return(cx),
-                "with" => return self.parse_with(cx),
-                "switch" => return self.parse_switch(cx),
-                "throw" => return self.parse_throw(cx),
-                "try" => return self.parse_try(cx),
-                "debugger" => {
+                sym!("var") => return self.parse_var_statement(cx),
+                sym!("if") => return self.parse_if(cx),
+                sym!("do") => return self.parse_do(cx),
+                sym!("while") => return self.parse_while(cx),
+                sym!("for") => return self.parse_for(cx),
+                sym!("continue") | sym!("break") => return self.parse_jump(cx),
+                sym!("return") => return self.parse_return(cx),
+                sym!("with") => return self.parse_with(cx),
+                sym!("switch") => return self.parse_switch(cx),
+                sym!("throw") => return self.parse_throw(cx),
+                sym!("try") => return self.parse_try(cx),
+                sym!("debugger") => {
                     let kw_end = self.t.end;
                     self.bump()?;
                     let end = self.semi()?;
                     let _ = kw_end;
                     return Ok(self.leaf(K::DebuggerStatement, start, end));
                 }
-                "function" | "class" | "const" => return syn(),
-                "let" => {
+                sym!("function") | sym!("class") | sym!("const") => return syn(),
+                sym!("let") => {
                     let nx = self.peek()?;
-                    if nx.is_p("[") {
+                    if nx.is_p(sym!("[")) {
                         return syn();
                     }
                 }
-                "async" => {
+                sym!("async") => {
                     let nx = self.peek()?;
-                    if nx.is_w("function") && !nx.nl {
+                    if nx.is_w(sym!("function")) && !nx.nl {
                         return syn();
                     }
                 }
@@ -191,7 +216,7 @@ impl<'a> Parser<'a> {
             // `Identifier :` is a labelled statement.
             if self.ident_ok(cx) {
                 let nx = self.peek()?;
-                if nx.is_p(":") {
+                if nx.is_p(sym!(":")) {
                     let label = self.parse_ident(K::LabelIdentifier, cx)?;
                     self.bump()?;
                     let body = self.parse_stmt_or_function(cx)?;
@@ -214,11 +239,14 @@ impl<'a> Parser<'a> {
 
     /// `VariableStatement` (§14.3.2).
     pub(crate) fn parse_var_statement(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
         let mut kids = vec![self.parse_binding_decl(cxi, K::VariableDeclaration, false)?];
-        while self.eat_p(",")? {
+        while self.eat_p(sym!(","))? {
             kids.push(self.parse_binding_decl(cxi, K::VariableDeclaration, false)?);
         }
         let end = self.semi()?;
@@ -227,19 +255,25 @@ impl<'a> Parser<'a> {
 
     /// `( Expression )`, the head of `if`, `while`, `with` and `switch`.
     pub(crate) fn parse_paren_head(&mut self, cx: Cx) -> R<u32> {
-        self.expect_p("(")?;
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        self.expect_p(sym!("("))?;
         let e = self.parse_expression(cx.with_in(true))?;
-        self.expect_p(")")?;
+        self.expect_p(sym!(")"))?;
         Ok(e)
     }
 
     /// `IfStatement` (§14.6).
     pub(crate) fn parse_if(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let test = self.parse_paren_head(cx)?;
         let cons = self.parse_stmt_or_function(cx)?;
-        let (alt, end) = if self.t.is_w("else") {
+        let (alt, end) = if self.t.is_w(sym!("else")) {
             self.bump()?;
             let a = self.parse_stmt_or_function(cx)?;
             (a, self.en(a))
@@ -258,12 +292,15 @@ impl<'a> Parser<'a> {
 
     /// `DoWhileStatement` (§14.7.2), with §12.10.1's third rule for the `;`.
     pub(crate) fn parse_do(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let body = self.parse_statement(cx)?;
-        self.expect_w("while")?;
+        self.expect_w(sym!("while"))?;
         let test = self.parse_paren_head(cx)?;
-        let end = if self.t.is_p(";") {
+        let end = if self.t.is_p(sym!(";")) {
             let e = self.t.end;
             self.bump()?;
             e
@@ -284,6 +321,9 @@ impl<'a> Parser<'a> {
 
     /// `WhileStatement` (§14.7.3).
     pub(crate) fn parse_while(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let test = self.parse_paren_head(cx)?;
@@ -301,6 +341,9 @@ impl<'a> Parser<'a> {
 
     /// `WithStatement` (§14.11).
     pub(crate) fn parse_with(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let obj = self.parse_paren_head(cx)?;
@@ -318,8 +361,11 @@ impl<'a> Parser<'a> {
 
     /// `ContinueStatement` and `BreakStatement` (§14.8, §14.9).
     pub(crate) fn parse_jump(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        let kind = if self.t.is_w("continue") {
+        let kind = if self.t.is_w(sym!("continue")) {
             K::ContinueStatement
         } else {
             K::BreakStatement
@@ -336,12 +382,15 @@ impl<'a> Parser<'a> {
 
     /// `ReturnStatement` (§14.10).
     pub(crate) fn parse_return(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if !cx.r {
             return syn();
         }
         let start = self.t.start;
         self.bump()?;
-        let e = if self.t.nl || self.t.eof || self.t.is_p(";") || self.t.is_p("}") {
+        let e = if self.t.nl || self.t.eof || self.t.is_p(sym!(";")) || self.t.is_p(sym!("}")) {
             self.absent()
         } else {
             self.parse_expression(cx.with_in(true))?
@@ -352,6 +401,9 @@ impl<'a> Parser<'a> {
 
     /// `ThrowStatement` (§14.14).
     pub(crate) fn parse_throw(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         if self.t.nl {
@@ -364,19 +416,22 @@ impl<'a> Parser<'a> {
 
     /// `SwitchStatement` (§14.12).
     pub(crate) fn parse_switch(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let disc = self.parse_paren_head(cx)?;
-        self.expect_p("{")?;
+        self.expect_p(sym!("{"))?;
         let mut kids = vec![disc];
-        while !self.t.is_p("}") {
+        while !self.t.is_p(sym!("}")) {
             let cs = self.t.start;
             let mut clause_kids = Vec::new();
-            let kind = if self.t.is_w("case") {
+            let kind = if self.t.is_w(sym!("case")) {
                 self.bump()?;
                 clause_kids.push(self.parse_expression(cx.with_in(true))?);
                 K::CaseClause
-            } else if self.t.is_w("default") {
+            } else if self.t.is_w(sym!("default")) {
                 // §14.12: a `CaseBlock` has at most one `DefaultClause`.
                 if kids.iter().any(|c| self.kind(*c) == K::DefaultClause) {
                     return syn();
@@ -387,8 +442,11 @@ impl<'a> Parser<'a> {
                 return syn();
             };
             let mut end = self.t.end;
-            self.expect_p(":")?;
-            while !(self.t.is_p("}") || self.t.is_w("case") || self.t.is_w("default")) {
+            self.expect_p(sym!(":"))?;
+            while !(self.t.is_p(sym!("}"))
+                || self.t.is_w(sym!("case"))
+                || self.t.is_w(sym!("default")))
+            {
                 if self.t.eof {
                     return syn();
                 }
@@ -405,17 +463,20 @@ impl<'a> Parser<'a> {
 
     /// `TryStatement` (§14.15).
     pub(crate) fn parse_try(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let block = self.parse_block(cx)?;
         let mut end = self.en(block);
-        let catch = if self.t.is_w("catch") {
+        let catch = if self.t.is_w(sym!("catch")) {
             let cs = self.t.start;
             self.bump()?;
-            let param = if self.t.is_p("(") {
+            let param = if self.t.is_p(sym!("(")) {
                 self.bump()?;
                 let p = self.parse_binding_target(cx)?;
-                self.expect_p(")")?;
+                self.expect_p(sym!(")"))?;
                 p
             } else {
                 self.absent()
@@ -426,7 +487,7 @@ impl<'a> Parser<'a> {
         } else {
             self.absent()
         };
-        let finally = if self.t.is_w("finally") {
+        let finally = if self.t.is_w(sym!("finally")) {
             let fs = self.t.start;
             self.bump()?;
             let b = self.parse_block(cx)?;
@@ -452,9 +513,12 @@ impl<'a> Parser<'a> {
 
     /// `for ( ... ) Statement` in all its forms.
     pub(crate) fn parse_for(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
-        let is_await = if self.t.is_w("await") {
+        let is_await = if self.t.is_w(sym!("await")) {
             if !cx.a {
                 return syn();
             }
@@ -463,24 +527,24 @@ impl<'a> Parser<'a> {
         } else {
             false
         };
-        self.expect_p("(")?;
+        self.expect_p(sym!("("))?;
         let cxn = cx.with_in(false);
         // The initializer, or the head of `for-in` and `for-of`.
-        if self.t.is_p(";") {
+        if self.t.is_p(sym!(";")) {
             if is_await {
                 return syn();
             }
             let init = self.absent();
             return self.parse_for_rest(cx, start, init);
         }
-        if self.t.is_w("var")
-            || self.t.is_w("const")
-            || (self.t.is_w("let") && self.let_starts_declaration()?)
+        if self.t.is_w(sym!("var"))
+            || self.t.is_w(sym!("const"))
+            || (self.t.is_w(sym!("let")) && self.let_starts_declaration()?)
         {
             let dstart = self.t.start;
-            let op = if self.t.is_w("var") {
+            let op = if self.t.is_w(sym!("var")) {
                 Op::Var
-            } else if self.t.is_w("let") {
+            } else if self.t.is_w(sym!("let")) {
                 Op::Let
             } else {
                 Op::Const
@@ -492,8 +556,8 @@ impl<'a> Parser<'a> {
             };
             self.bump()?;
             let first = self.parse_binding_decl(cxn, decl_kind, true)?;
-            if self.t.is_w("of") || self.t.is_w("in") {
-                let of = self.t.is_w("of");
+            if self.t.is_w(sym!("of")) || self.t.is_w(sym!("in")) {
+                let of = self.t.is_w(sym!("of"));
                 let target = self.child(first, 0);
                 let has_init = self.kind(self.child(first, 1)) != K::Absent;
                 let binding = if has_init {
@@ -525,7 +589,7 @@ impl<'a> Parser<'a> {
             {
                 return syn();
             }
-            while self.eat_p(",")? {
+            while self.eat_p(sym!(","))? {
                 kids.push(self.parse_binding_decl(cxn, decl_kind, false)?);
             }
             let init = if op == Op::Var {
@@ -533,7 +597,7 @@ impl<'a> Parser<'a> {
                 self.mk(list_kind, Op::None, false, dstart, end, kids)
             } else {
                 // A `LexicalDeclaration` takes a real `;` (§12.10.1, rule 4).
-                if !self.t.is_p(";") {
+                if !self.t.is_p(sym!(";")) {
                     return syn();
                 }
                 let end = self.t.end;
@@ -544,11 +608,11 @@ impl<'a> Parser<'a> {
             return self.parse_for_rest(cx, start, init);
         }
         // An expression, or a `LeftHandSideExpression` or pattern before `in`/`of`.
-        let first_is_let = self.t.is_w("let");
-        let first_is_async = self.t.is_w("async");
+        let first_is_let = self.t.is_w(sym!("let"));
+        let first_is_async = self.t.is_w(sym!("async"));
         let e0 = self.parse_assign(cxn)?;
-        if self.t.is_w("of") || self.t.is_w("in") {
-            let of = self.t.is_w("of");
+        if self.t.is_w(sym!("of")) || self.t.is_w(sym!("in")) {
+            let of = self.t.is_w(sym!("of"));
             if of
                 && (first_is_let
                     || (first_is_async && !is_await && self.kind(e0) == K::IdentifierReference))
@@ -569,11 +633,11 @@ impl<'a> Parser<'a> {
         if is_await {
             return syn();
         }
-        let init = if self.t.is_p(",") {
+        let init = if self.t.is_p(sym!(",")) {
             let s = self.st(e0);
             let mut items = vec![e0];
             let mut end = self.en(e0);
-            while self.eat_p(",")? {
+            while self.eat_p(sym!(","))? {
                 let e = self.parse_assign(cxn)?;
                 end = self.en(e);
                 items.push(e);
@@ -587,7 +651,10 @@ impl<'a> Parser<'a> {
 
     /// After a classic `for`'s initializer (not a `LexicalDeclaration`): the `;`.
     pub(crate) fn parse_for_rest(&mut self, cx: Cx, start: usize, init: u32) -> R<u32> {
-        self.expect_p(";")?;
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        self.expect_p(sym!(";"))?;
         self.parse_for_after_init(cx, start, init, true)
     }
 
@@ -599,19 +666,22 @@ impl<'a> Parser<'a> {
         init: u32,
         _semi_done: bool,
     ) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let cxi = cx.with_in(true);
-        let test = if self.t.is_p(";") {
+        let test = if self.t.is_p(sym!(";")) {
             self.absent()
         } else {
             self.parse_expression(cxi)?
         };
-        self.expect_p(";")?;
-        let update = if self.t.is_p(")") {
+        self.expect_p(sym!(";"))?;
+        let update = if self.t.is_p(sym!(")")) {
             self.absent()
         } else {
             self.parse_expression(cxi)?
         };
-        self.expect_p(")")?;
+        self.expect_p(sym!(")"))?;
         let body = self.parse_statement(cx)?;
         let end = self.en(body);
         Ok(self.mk(
@@ -633,6 +703,9 @@ impl<'a> Parser<'a> {
         of: bool,
         is_await: bool,
     ) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if is_await && !of {
             return syn();
         }
@@ -643,7 +716,7 @@ impl<'a> Parser<'a> {
         } else {
             self.parse_expression(cxi)?
         };
-        self.expect_p(")")?;
+        self.expect_p(sym!(")"))?;
         let body = self.parse_statement(cx)?;
         let end = self.en(body);
         let kind = if of {
@@ -658,9 +731,12 @@ impl<'a> Parser<'a> {
 
     /// `BindingIdentifier` or `BindingPattern`.
     pub fn parse_binding_target(&mut self, cx: Cx) -> R<u32> {
-        if self.t.is_p("[") {
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        if self.t.is_p(sym!("[")) {
             self.nest(|p| p.parse_array_binding(cx))
-        } else if self.t.is_p("{") {
+        } else if self.t.is_p(sym!("{")) {
             self.nest(|p| p.parse_object_binding(cx))
         } else {
             self.parse_ident(K::BindingIdentifier, cx)
@@ -669,9 +745,12 @@ impl<'a> Parser<'a> {
 
     /// `BindingElement` (and `SingleNameBinding`): a target with an optional initializer.
     pub fn parse_binding_element(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let target = self.parse_binding_target(cx)?;
         let start = self.st(target);
-        let (init, end) = if self.t.is_p("=") {
+        let (init, end) = if self.t.is_p(sym!("=")) {
             self.bump()?;
             let e = self.parse_assign(cx.with_in(true))?;
             (e, self.en(e))
@@ -689,32 +768,35 @@ impl<'a> Parser<'a> {
     }
 
     pub(crate) fn parse_array_binding(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let mut kids = Vec::new();
-        while !self.t.is_p("]") {
+        while !self.t.is_p(sym!("]")) {
             if self.t.eof {
                 return syn();
             }
-            if self.t.is_p(",") {
+            if self.t.is_p(sym!(",")) {
                 let (s, e) = (self.t.start, self.t.end);
                 self.bump()?;
                 kids.push(self.leaf(K::Elision, s, e));
                 continue;
             }
-            if self.t.is_p("...") {
+            if self.t.is_p(sym!("...")) {
                 let s = self.t.start;
                 self.bump()?;
                 let t = self.parse_binding_target(cx)?;
                 let e = self.en(t);
                 kids.push(self.mk(K::BindingRestElement, Op::None, false, s, e, vec![t]));
-                if !self.t.is_p("]") {
+                if !self.t.is_p(sym!("]")) {
                     return syn();
                 }
                 break;
             }
             kids.push(self.parse_binding_element(cx)?);
-            if !self.eat_p(",")? && !self.t.is_p("]") {
+            if !self.eat_p(sym!(","))? && !self.t.is_p(sym!("]")) {
                 return syn();
             }
         }
@@ -724,28 +806,31 @@ impl<'a> Parser<'a> {
     }
 
     pub(crate) fn parse_object_binding(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let mut kids = Vec::new();
-        while !self.t.is_p("}") {
+        while !self.t.is_p(sym!("}")) {
             if self.t.eof {
                 return syn();
             }
             let ps = self.t.start;
-            if self.t.is_p("...") {
+            if self.t.is_p(sym!("...")) {
                 self.bump()?;
                 let t = self.parse_ident(K::BindingIdentifier, cx)?;
                 let e = self.en(t);
                 kids.push(self.mk(K::BindingRestProperty, Op::None, false, ps, e, vec![t]));
-                if !self.t.is_p("}") {
+                if !self.t.is_p(sym!("}")) {
                     return syn();
                 }
                 break;
             }
-            let shorthand = self.t.is_name() && !self.peek()?.is_p(":");
+            let shorthand = self.t.is_name() && !self.peek()?.is_p(sym!(":"));
             if shorthand {
                 let bi = self.parse_ident(K::BindingIdentifier, cx)?;
-                let (init, end) = if self.t.is_p("=") {
+                let (init, end) = if self.t.is_p(sym!("=")) {
                     self.bump()?;
                     let e = self.parse_assign(cx.with_in(true))?;
                     (e, self.en(e))
@@ -756,7 +841,7 @@ impl<'a> Parser<'a> {
                 kids.push(self.mk(K::BindingProperty, Op::Shorthand, false, ps, end, vec![el]));
             } else {
                 let name = self.parse_prop_name(cx)?;
-                self.expect_p(":")?;
+                self.expect_p(sym!(":"))?;
                 let el = self.parse_binding_element(cx)?;
                 let end = self.en(el);
                 kids.push(self.mk(
@@ -768,7 +853,7 @@ impl<'a> Parser<'a> {
                     vec![name, el],
                 ));
             }
-            if !self.eat_p(",")? && !self.t.is_p("}") {
+            if !self.eat_p(sym!(","))? && !self.t.is_p(sym!("}")) {
                 return syn();
             }
         }
@@ -781,26 +866,29 @@ impl<'a> Parser<'a> {
 
     /// `FormalParameters`, from `(` to `)`.
     pub fn parse_formal_params(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        self.expect_p("(")?;
+        self.expect_p(sym!("("))?;
         let mut kids = Vec::new();
-        while !self.t.is_p(")") {
+        while !self.t.is_p(sym!(")")) {
             if self.t.eof {
                 return syn();
             }
-            if self.t.is_p("...") {
+            if self.t.is_p(sym!("...")) {
                 let s = self.t.start;
                 self.bump()?;
                 let t = self.parse_binding_target(cx)?;
                 let e = self.en(t);
                 kids.push(self.mk(K::FunctionRestParameter, Op::None, false, s, e, vec![t]));
-                if !self.t.is_p(")") {
+                if !self.t.is_p(sym!(")")) {
                     return syn();
                 }
                 break;
             }
             kids.push(self.parse_binding_element(cx)?);
-            if !self.eat_p(",")? && !self.t.is_p(")") {
+            if !self.eat_p(sym!(","))? && !self.t.is_p(sym!(")")) {
                 return syn();
             }
         }
@@ -811,8 +899,11 @@ impl<'a> Parser<'a> {
 
     /// `FunctionBody` and its relatives: `{ StatementList }`.
     pub fn parse_function_body(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        self.expect_p("{")?;
+        self.expect_p(sym!("{"))?;
         let items = self.parse_items_until_brace(cx)?;
         let end = self.t.end;
         self.bump()?;
@@ -829,6 +920,9 @@ impl<'a> Parser<'a> {
         is_expr: bool,
         deflt: bool,
     ) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         self.nest(|p| p.parse_function_inner(cx, async_start, is_expr, deflt))
     }
 
@@ -839,13 +933,16 @@ impl<'a> Parser<'a> {
         is_expr: bool,
         deflt: bool,
     ) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = async_start.unwrap_or(self.t.start);
         let is_async = async_start.is_some();
         if is_async {
             self.bump()?;
         }
-        self.expect_w("function")?;
-        let is_gen = self.eat_p("*")?;
+        self.expect_w(sym!("function"))?;
+        let is_gen = self.eat_p(sym!("*"))?;
         let fcx = Cx {
             y: is_gen,
             a: is_async,
@@ -853,7 +950,7 @@ impl<'a> Parser<'a> {
             r: false,
         };
         let name = if is_expr {
-            if self.t.is_name() && !self.t.is_p("(") {
+            if self.t.is_name() && !self.t.is_p(sym!("(")) {
                 self.parse_ident(K::BindingIdentifier, fcx)?
             } else {
                 self.absent()
@@ -890,6 +987,9 @@ impl<'a> Parser<'a> {
         start: usize,
         name: u32,
     ) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let is_gen = matches!(op, Op::GeneratorMethod | Op::AsyncGeneratorMethod);
         let is_async = matches!(op, Op::AsyncMethod | Op::AsyncGeneratorMethod);
         let pcx = Cx {
@@ -923,12 +1023,18 @@ impl<'a> Parser<'a> {
 
     /// `ClassDeclaration` or `ClassExpression`, at `class`.
     pub fn parse_class(&mut self, cx: Cx, is_expr: bool, deflt: bool) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         self.nest(|p| p.parse_class_inner(cx, is_expr, deflt))
     }
 
     pub(crate) fn parse_class_inner(&mut self, cx: Cx, is_expr: bool, deflt: bool) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        self.expect_w("class")?;
+        self.expect_w(sym!("class"))?;
         let name = if self.t.is_name() && self.ident_ok(cx) {
             self.parse_ident(K::BindingIdentifier, cx)?
         } else if is_expr || deflt {
@@ -936,7 +1042,7 @@ impl<'a> Parser<'a> {
         } else {
             return syn();
         };
-        let heritage = if self.t.is_w("extends") {
+        let heritage = if self.t.is_w(sym!("extends")) {
             self.bump()?;
             self.parse_lhs(cx)?
         } else {
@@ -961,14 +1067,17 @@ impl<'a> Parser<'a> {
 
     /// `ClassBody`.
     pub(crate) fn parse_class_body(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        self.expect_p("{")?;
+        self.expect_p(sym!("{"))?;
         let mut kids = Vec::new();
-        while !self.t.is_p("}") {
+        while !self.t.is_p(sym!("}")) {
             if self.t.eof {
                 return syn();
             }
-            if self.t.is_p(";") {
+            if self.t.is_p(sym!(";")) {
                 self.bump()?;
                 continue;
             }
@@ -981,6 +1090,9 @@ impl<'a> Parser<'a> {
 
     /// `ClassElementName`: a `PropertyName` or a `PrivateIdentifier`.
     pub(crate) fn parse_class_element_name(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if self.t.kind == ElementKind::PrivateIdentifier && !self.t.eof {
             let (s, e) = (self.t.start, self.t.end);
             self.bump()?;
@@ -992,14 +1104,17 @@ impl<'a> Parser<'a> {
 
     /// One `ClassElement` that is not `;`.
     pub(crate) fn parse_class_element(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         let mut is_static = false;
-        if self.t.is_w("static") {
+        if self.t.is_w(sym!("static")) {
             let nx = self.peek()?;
             if !self.ends_name(&nx) {
                 is_static = true;
                 self.bump()?;
-                if self.t.is_p("{") {
+                if self.t.is_p(sym!("{")) {
                     let bcx = Cx {
                         y: false,
                         a: true,
@@ -1021,16 +1136,16 @@ impl<'a> Parser<'a> {
         }
         let mstart = self.t.start;
         let _ = mstart;
-        if self.t.is_p("*") {
+        if self.t.is_p(sym!("*")) {
             self.bump()?;
             let name = self.parse_class_element_name(cx)?;
             return self.parse_method(cx, Op::GeneratorMethod, is_static, start, name);
         }
-        if self.t.is_w("async") {
+        if self.t.is_w(sym!("async")) {
             let nx = self.peek()?;
             if !self.ends_name(&nx) && !nx.nl {
                 self.bump()?;
-                let op = if self.eat_p("*")? {
+                let op = if self.eat_p(sym!("*"))? {
                     Op::AsyncGeneratorMethod
                 } else {
                     Op::AsyncMethod
@@ -1039,10 +1154,10 @@ impl<'a> Parser<'a> {
                 return self.parse_method(cx, op, is_static, start, name);
             }
         }
-        if self.t.is_w("get") || self.t.is_w("set") {
+        if self.t.is_w(sym!("get")) || self.t.is_w(sym!("set")) {
             let nx = self.peek()?;
             if !self.ends_name(&nx) {
-                let op = if self.t.is_w("get") {
+                let op = if self.t.is_w(sym!("get")) {
                     Op::Getter
                 } else {
                     Op::Setter
@@ -1053,11 +1168,11 @@ impl<'a> Parser<'a> {
             }
         }
         let name = self.parse_class_element_name(cx)?;
-        if self.t.is_p("(") {
+        if self.t.is_p(sym!("(")) {
             return self.parse_method(cx, Op::Method, is_static, start, name);
         }
         // A field.
-        let init = if self.t.is_p("=") {
+        let init = if self.t.is_p(sym!("=")) {
             self.bump()?;
             self.parse_assign(Cx {
                 y: false,

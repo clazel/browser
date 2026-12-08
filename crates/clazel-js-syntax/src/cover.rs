@@ -25,6 +25,9 @@ impl<'a> Parser<'a> {
     /// `LeftHandSideExpression` that is not an `ObjectLiteral` or an
     /// `ArrayLiteral`, or an assignment pattern read from one of them.
     pub fn as_assign_target(&mut self, id: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         match self.kind(id) {
             K::ObjectLiteral => self.obj_to_assign(id),
             K::ArrayLiteral => self.arr_to_assign(id),
@@ -41,6 +44,9 @@ impl<'a> Parser<'a> {
 
     /// An `AssignmentElement`: a target with an optional initializer.
     pub(crate) fn as_assign_element(&mut self, c: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let (s, e) = (self.st(c), self.en(c));
         if self.kind(c) == K::AssignmentExpression && self.op(c) == Op::Assign {
             let (t, init) = (self.child(c, 0), self.child(c, 1));
@@ -54,6 +60,9 @@ impl<'a> Parser<'a> {
 
     /// §13.15.5 `ObjectAssignmentPattern` read from an `ObjectLiteral`.
     pub(crate) fn obj_to_assign(&mut self, id: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();
@@ -116,6 +125,9 @@ impl<'a> Parser<'a> {
 
     /// §13.15.5 `ArrayAssignmentPattern` read from an `ArrayLiteral`.
     pub(crate) fn arr_to_assign(&mut self, id: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();
@@ -141,6 +153,9 @@ impl<'a> Parser<'a> {
     /// A `BindingIdentifier` or `BindingPattern` read from an expression or an
     /// assignment pattern (the parameters of an arrow function).
     pub fn as_binding_target(&mut self, id: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let (s, e) = (self.st(id), self.en(id));
         match self.kind(id) {
             K::IdentifierReference => Ok(self.leaf(K::BindingIdentifier, s, e)),
@@ -153,6 +168,9 @@ impl<'a> Parser<'a> {
 
     /// A `BindingElement` read from an expression or an assignment element.
     pub fn as_binding_element(&mut self, id: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let (s, e) = (self.st(id), self.en(id));
         match (self.kind(id), self.op(id)) {
             (K::AssignmentExpression, Op::Assign) | (K::AssignmentElement, _) => {
@@ -170,6 +188,9 @@ impl<'a> Parser<'a> {
 
     /// §14.3.3 `ObjectBindingPattern`.
     pub(crate) fn obj_to_binding(&mut self, id: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();
@@ -222,6 +243,9 @@ impl<'a> Parser<'a> {
 
     /// §14.3.3 `ArrayBindingPattern`.
     pub(crate) fn arr_to_binding(&mut self, id: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();

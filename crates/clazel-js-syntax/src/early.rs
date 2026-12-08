@@ -216,14 +216,14 @@ fn well_formed_utf16(s: &[u32]) -> bool {
 }
 
 /// Some name is in `ns` twice. Sorted, so a long list costs `n log n`.
-fn has_dup(ns: &[Vec<u32>]) -> bool {
+pub(crate) fn has_dup(ns: &[Vec<u32>]) -> bool {
     let mut sorted: Vec<&Vec<u32>> = ns.iter().collect();
     sorted.sort_unstable();
     sorted.windows(2).any(|w| matches!(w, [a, b] if a == b))
 }
 
 /// Some name is in both `xs` and `ys`.
-fn intersects(xs: &[Vec<u32>], ys: &[Vec<u32>]) -> bool {
+pub(crate) fn intersects(xs: &[Vec<u32>], ys: &[Vec<u32>]) -> bool {
     if xs.is_empty() || ys.is_empty() {
         return false;
     }

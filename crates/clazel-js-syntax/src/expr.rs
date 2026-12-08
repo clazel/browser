@@ -6,6 +6,7 @@
 
 use crate::ast::{NodeKind as K, Op};
 use crate::parser::{Cover, Cx, Parser, R, syn};
+use crate::sym;
 use clazel_js_lexer::spec::{ElementKind, TemplateKind};
 
 /// The cx of the body of an arrow function with a braced body, and of its
@@ -24,14 +25,17 @@ impl<'a> Parser<'a> {
 
     /// `Expression`: assignment expressions separated by `,` (§13.16).
     pub fn parse_expression(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let first = self.parse_assign(cx)?;
-        if !self.t.is_p(",") {
+        if !self.t.is_p(sym!(",")) {
             return Ok(first);
         }
         let start = self.st(first);
         let mut items = vec![first];
         let mut end = self.en(first);
-        while self.t.is_p(",") {
+        while self.t.is_p(sym!(",")) {
             self.bump()?;
             let e = self.parse_assign(cx)?;
             end = self.en(e);
@@ -43,33 +47,39 @@ impl<'a> Parser<'a> {
     /// `AssignmentExpression`, `ArrowFunction`, `AsyncArrowFunction` and
     /// `YieldExpression`.
     pub fn parse_assign(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         self.nest(|p| p.parse_assign_inner(cx))
     }
 
     pub(crate) fn parse_assign_inner(&mut self, cx: Cx) -> R<u32> {
-        if cx.y && self.t.is_w("yield") {
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        if cx.y && self.t.is_w(sym!("yield")) {
             return self.parse_yield(cx);
         }
         if self.t.is_name() {
             // `x => ...` and `async x => ...`.
             let nx = self.peek()?;
-            if self.t.is_w("async")
+            if self.t.is_w(sym!("async"))
                 && !nx.nl
                 && nx.is_name()
-                && !matches!(nx.s, "function" | "in" | "instanceof")
+                && !matches!(nx.s, sym!("function") | sym!("in") | sym!("instanceof"))
             {
                 let nx2 = self.peek_after(&nx)?;
-                if nx2.is_p("=>") && !nx2.nl {
+                if nx2.is_p(sym!("=>")) && !nx2.nl {
                     return self.parse_async_ident_arrow(cx);
                 }
             }
-            if nx.is_p("=>") && !nx.nl && self.ident_ok(cx) {
+            if nx.is_p(sym!("=>")) && !nx.nl && self.ident_ok(cx) {
                 let p = self.parse_ident(K::BindingIdentifier, cx)?;
                 return self.parse_arrow_rest(cx, p, self.st(p), false);
             }
         }
         let lhs = self.parse_cond(cx)?;
-        if self.t.is_p("=>") {
+        if self.t.is_p(sym!("=>")) {
             return self.parse_arrow_from_cover(cx, lhs);
         }
         if let Some(op) = self.assign_op() {
@@ -105,36 +115,49 @@ impl<'a> Parser<'a> {
             return None;
         }
         Some(match self.t.s {
-            "=" => Op::Assign,
-            "*=" => Op::MulAssign,
-            "/=" => Op::DivAssign,
-            "%=" => Op::RemAssign,
-            "+=" => Op::AddAssign,
-            "-=" => Op::SubAssign,
-            "<<=" => Op::ShlAssign,
-            ">>=" => Op::ShrAssign,
-            ">>>=" => Op::UShrAssign,
-            "&=" => Op::BitAndAssign,
-            "^=" => Op::BitXorAssign,
-            "|=" => Op::BitOrAssign,
-            "**=" => Op::ExpAssign,
-            "&&=" => Op::LogicalAndAssign,
-            "||=" => Op::LogicalOrAssign,
-            "??=" => Op::CoalesceAssign,
+            sym!("=") => Op::Assign,
+            sym!("*=") => Op::MulAssign,
+            sym!("/=") => Op::DivAssign,
+            sym!("%=") => Op::RemAssign,
+            sym!("+=") => Op::AddAssign,
+            sym!("-=") => Op::SubAssign,
+            sym!("<<=") => Op::ShlAssign,
+            sym!(">>=") => Op::ShrAssign,
+            sym!(">>>=") => Op::UShrAssign,
+            sym!("&=") => Op::BitAndAssign,
+            sym!("^=") => Op::BitXorAssign,
+            sym!("|=") => Op::BitOrAssign,
+            sym!("**=") => Op::ExpAssign,
+            sym!("&&=") => Op::LogicalAndAssign,
+            sym!("||=") => Op::LogicalOrAssign,
+            sym!("??=") => Op::CoalesceAssign,
             _ => return None,
         })
     }
 
     /// §15.5 `YieldExpression`.
     pub(crate) fn parse_yield(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         let kw_end = self.t.end;
         self.bump()?;
         let ends = self.t.nl
             || self.t.eof
             || (!self.t.is_name()
-                && matches!(self.t.s, ")" | "]" | "}" | "," | ";" | ":" | "?" | "=>"))
-            || self.t.is_w("in")
+                && matches!(
+                    self.t.s,
+                    sym!(")")
+                        | sym!("]")
+                        | sym!("}")
+                        | sym!(",")
+                        | sym!(";")
+                        | sym!(":")
+                        | sym!("?")
+                        | sym!("=>")
+                ))
+            || self.t.is_w(sym!("in"))
             || matches!(
                 self.t.kind,
                 ElementKind::Template(TemplateKind::Middle | TemplateKind::Tail)
@@ -150,7 +173,7 @@ impl<'a> Parser<'a> {
                 vec![a],
             ));
         }
-        let delegate = self.eat_p("*")?;
+        let delegate = self.eat_p(sym!("*"))?;
         let e = self.parse_assign(cx)?;
         let op = if delegate {
             Op::YieldDelegate
@@ -163,13 +186,16 @@ impl<'a> Parser<'a> {
 
     /// `ConditionalExpression` (§13.14).
     pub(crate) fn parse_cond(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let test = self.parse_binary(cx, 0)?;
-        if !self.t.is_p("?") {
+        if !self.t.is_p(sym!("?")) {
             return Ok(test);
         }
         self.bump()?;
         let cons = self.parse_assign(cx.with_in(true))?;
-        self.expect_p(":")?;
+        self.expect_p(sym!(":"))?;
         let alt = self.parse_assign(cx)?;
         let (s, e) = (self.st(test), self.en(alt));
         Ok(self.mk(
@@ -191,8 +217,8 @@ impl<'a> Parser<'a> {
         }
         if self.t.is_name() {
             return match self.t.s {
-                "instanceof" => Some((K::RelationalExpression, Op::InstanceOf, 7)),
-                "in" if cx.i => Some((K::RelationalExpression, Op::In, 7)),
+                sym!("instanceof") => Some((K::RelationalExpression, Op::InstanceOf, 7)),
+                sym!("in") if cx.i => Some((K::RelationalExpression, Op::In, 7)),
                 _ => None,
             };
         }
@@ -203,38 +229,41 @@ impl<'a> Parser<'a> {
             return None;
         }
         Some(match self.t.s {
-            "??" => (K::CoalesceExpression, Op::Coalesce, 0),
-            "||" => (K::LogicalORExpression, Op::LogicalOr, 1),
-            "&&" => (K::LogicalANDExpression, Op::LogicalAnd, 2),
-            "|" => (K::BitwiseORExpression, Op::BitOr, 3),
-            "^" => (K::BitwiseXORExpression, Op::BitXor, 4),
-            "&" => (K::BitwiseANDExpression, Op::BitAnd, 5),
-            "==" => (K::EqualityExpression, Op::Eq, 6),
-            "!=" => (K::EqualityExpression, Op::Ne, 6),
-            "===" => (K::EqualityExpression, Op::StrictEq, 6),
-            "!==" => (K::EqualityExpression, Op::StrictNe, 6),
-            "<" => (K::RelationalExpression, Op::Lt, 7),
-            ">" => (K::RelationalExpression, Op::Gt, 7),
-            "<=" => (K::RelationalExpression, Op::Le, 7),
-            ">=" => (K::RelationalExpression, Op::Ge, 7),
-            "<<" => (K::ShiftExpression, Op::Shl, 8),
-            ">>" => (K::ShiftExpression, Op::Shr, 8),
-            ">>>" => (K::ShiftExpression, Op::UShr, 8),
-            "+" => (K::AdditiveExpression, Op::Add, 9),
-            "-" => (K::AdditiveExpression, Op::Sub, 9),
-            "*" => (K::MultiplicativeExpression, Op::Mul, 10),
-            "/" => (K::MultiplicativeExpression, Op::Div, 10),
-            "%" => (K::MultiplicativeExpression, Op::Rem, 10),
+            sym!("??") => (K::CoalesceExpression, Op::Coalesce, 0),
+            sym!("||") => (K::LogicalORExpression, Op::LogicalOr, 1),
+            sym!("&&") => (K::LogicalANDExpression, Op::LogicalAnd, 2),
+            sym!("|") => (K::BitwiseORExpression, Op::BitOr, 3),
+            sym!("^") => (K::BitwiseXORExpression, Op::BitXor, 4),
+            sym!("&") => (K::BitwiseANDExpression, Op::BitAnd, 5),
+            sym!("==") => (K::EqualityExpression, Op::Eq, 6),
+            sym!("!=") => (K::EqualityExpression, Op::Ne, 6),
+            sym!("===") => (K::EqualityExpression, Op::StrictEq, 6),
+            sym!("!==") => (K::EqualityExpression, Op::StrictNe, 6),
+            sym!("<") => (K::RelationalExpression, Op::Lt, 7),
+            sym!(">") => (K::RelationalExpression, Op::Gt, 7),
+            sym!("<=") => (K::RelationalExpression, Op::Le, 7),
+            sym!(">=") => (K::RelationalExpression, Op::Ge, 7),
+            sym!("<<") => (K::ShiftExpression, Op::Shl, 8),
+            sym!(">>") => (K::ShiftExpression, Op::Shr, 8),
+            sym!(">>>") => (K::ShiftExpression, Op::UShr, 8),
+            sym!("+") => (K::AdditiveExpression, Op::Add, 9),
+            sym!("-") => (K::AdditiveExpression, Op::Sub, 9),
+            sym!("*") => (K::MultiplicativeExpression, Op::Mul, 10),
+            sym!("/") => (K::MultiplicativeExpression, Op::Div, 10),
+            sym!("%") => (K::MultiplicativeExpression, Op::Rem, 10),
             _ => return None,
         })
     }
 
     /// The binary operators of precedence at least `min` (precedence climbing).
     pub(crate) fn parse_binary(&mut self, cx: Cx, min: u8) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let mut left = if self.t.kind == ElementKind::PrivateIdentifier && !self.t.eof {
             // §13.10 `RelationalExpression : PrivateIdentifier in ShiftExpression`.
             let nx = self.peek()?;
-            if !(nx.is_w("in") && cx.i && min <= 7) {
+            if !(nx.is_w(sym!("in")) && cx.i && min <= 7) {
                 return syn();
             }
             let (s, e) = (self.t.start, self.t.end);
@@ -280,8 +309,11 @@ impl<'a> Parser<'a> {
     /// `ExponentiationExpression` (§13.6): `UpdateExpression ** ExponentiationExpression`
     /// or a `UnaryExpression`.
     pub(crate) fn parse_exp(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let u = self.parse_unary(cx)?;
-        if !self.t.is_p("**") {
+        if !self.t.is_p(sym!("**")) {
             return Ok(u);
         }
         if self.lvl(u) < 13 {
@@ -302,25 +334,28 @@ impl<'a> Parser<'a> {
 
     /// `UnaryExpression` (§13.5), `UpdateExpression` (§13.4), `AwaitExpression`.
     pub(crate) fn parse_unary(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if self.t.eof {
             return syn();
         }
         let start = self.t.start;
         let op = if self.t.is_name() {
             match self.t.s {
-                "delete" => Some(Op::Delete),
-                "void" => Some(Op::Void),
-                "typeof" => Some(Op::Typeof),
+                sym!("delete") => Some(Op::Delete),
+                sym!("void") => Some(Op::Void),
+                sym!("typeof") => Some(Op::Typeof),
                 _ => None,
             }
         } else if matches!(self.t.kind, ElementKind::Punctuator) {
             match self.t.s {
-                "+" => Some(Op::Plus),
-                "-" => Some(Op::Minus),
-                "~" => Some(Op::BitNot),
-                "!" => Some(Op::LogicalNot),
-                "++" => Some(Op::PrefixIncrement),
-                "--" => Some(Op::PrefixDecrement),
+                sym!("+") => Some(Op::Plus),
+                sym!("-") => Some(Op::Minus),
+                sym!("~") => Some(Op::BitNot),
+                sym!("!") => Some(Op::LogicalNot),
+                sym!("++") => Some(Op::PrefixIncrement),
+                sym!("--") => Some(Op::PrefixDecrement),
                 _ => None,
             }
         } else {
@@ -337,7 +372,7 @@ impl<'a> Parser<'a> {
             };
             return Ok(self.mk(kind, op, false, start, end, vec![operand]));
         }
-        if cx.a && self.t.is_w("await") {
+        if cx.a && self.t.is_w(sym!("await")) {
             self.bump()?;
             let operand = self.nest(|p| p.parse_unary(cx))?;
             let end = self.en(operand);
@@ -351,8 +386,8 @@ impl<'a> Parser<'a> {
             ));
         }
         let e = self.parse_lhs(cx)?;
-        if (self.t.is_p("++") || self.t.is_p("--")) && !self.t.nl {
-            let op = if self.t.is_p("++") {
+        if (self.t.is_p(sym!("++")) || self.t.is_p(sym!("--"))) && !self.t.nl {
+            let op = if self.t.is_p(sym!("++")) {
                 Op::PostfixIncrement
             } else {
                 Op::PostfixDecrement
@@ -369,11 +404,14 @@ impl<'a> Parser<'a> {
 
     /// `LeftHandSideExpression`: member, call and optional chain expressions.
     pub fn parse_lhs(&mut self, cx: Cx) -> R<u32> {
-        let mut e = if self.t.is_w("new") {
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        let mut e = if self.t.is_w(sym!("new")) {
             self.nest(|p| p.parse_new(cx))?
-        } else if self.t.is_w("super") {
+        } else if self.t.is_w(sym!("super")) {
             self.parse_super(cx)?
-        } else if self.t.is_w("import") {
+        } else if self.t.is_w(sym!("import")) {
             self.parse_import_expr(cx)?
         } else {
             self.parse_primary(cx)?
@@ -382,11 +420,11 @@ impl<'a> Parser<'a> {
             if self.t.eof {
                 break;
             }
-            if self.t.is_p(".") {
+            if self.t.is_p(sym!(".")) {
                 e = self.parse_dot(e)?;
-            } else if self.t.is_p("[") {
+            } else if self.t.is_p(sym!("[")) {
                 e = self.parse_bracket(cx, e)?;
-            } else if self.t.is_p("(") {
+            } else if self.t.is_p(sym!("(")) {
                 let callee_is_async = self.kind(e) == K::IdentifierReference
                     && self.en(e).saturating_sub(self.st(e)) == 5
                     && !self.t.nl
@@ -408,7 +446,7 @@ impl<'a> Parser<'a> {
                 || self.t.kind == ElementKind::Template(TemplateKind::Head)
             {
                 e = self.parse_tagged(cx, e)?;
-            } else if self.t.is_p("?.") {
+            } else if self.t.is_p(sym!("?.")) {
                 return self.parse_optional(cx, e);
             } else {
                 break;
@@ -419,6 +457,9 @@ impl<'a> Parser<'a> {
 
     /// `MemberExpression . IdentifierName` and `. PrivateIdentifier`.
     pub(crate) fn parse_dot(&mut self, obj: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if !matches!(self.lvl(obj), 15 | 17) {
             return syn();
         }
@@ -438,13 +479,16 @@ impl<'a> Parser<'a> {
 
     /// `MemberExpression [ Expression ]`.
     pub(crate) fn parse_bracket(&mut self, cx: Cx, obj: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if !matches!(self.lvl(obj), 15 | 17) {
             return syn();
         }
         self.bump()?;
         let idx = self.parse_expression(cx.with_in(true))?;
         let end = self.t.end;
-        self.expect_p("]")?;
+        self.expect_p(sym!("]"))?;
         let os = self.st(obj);
         Ok(self.mk(
             K::MemberExpression,
@@ -458,6 +502,9 @@ impl<'a> Parser<'a> {
 
     /// `MemberExpression TemplateLiteral[+Tagged]`.
     pub(crate) fn parse_tagged(&mut self, cx: Cx, tag: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if !matches!(self.lvl(tag), 15 | 17) {
             return syn();
         }
@@ -468,6 +515,9 @@ impl<'a> Parser<'a> {
 
     /// §13.3.9 `OptionalExpression`: the base and then its links.
     pub(crate) fn parse_optional(&mut self, cx: Cx, base: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if !matches!(self.lvl(base), 15 | 17) {
             return syn();
         }
@@ -478,7 +528,7 @@ impl<'a> Parser<'a> {
             if self.t.eof {
                 break;
             }
-            let flag = self.t.is_p("?.");
+            let flag = self.t.is_p(sym!("?."));
             let link_start = self.t.start;
             if flag {
                 self.bump()?;
@@ -487,7 +537,8 @@ impl<'a> Parser<'a> {
                 {
                     return syn();
                 }
-            } else if !(self.t.is_p(".") || self.t.is_p("[") || self.t.is_p("(")) {
+            } else if !(self.t.is_p(sym!(".")) || self.t.is_p(sym!("[")) || self.t.is_p(sym!("(")))
+            {
                 if self.t.kind == ElementKind::Template(TemplateKind::NoSubstitution)
                     || self.t.kind == ElementKind::Template(TemplateKind::Head)
                 {
@@ -495,7 +546,7 @@ impl<'a> Parser<'a> {
                 }
                 break;
             }
-            let link = if self.t.is_p("(") {
+            let link = if self.t.is_p(sym!("(")) {
                 let args = self.parse_arguments(cx)?;
                 end = self.en(args);
                 self.mk(
@@ -506,11 +557,11 @@ impl<'a> Parser<'a> {
                     end,
                     vec![args],
                 )
-            } else if self.t.is_p("[") {
+            } else if self.t.is_p(sym!("[")) {
                 self.bump()?;
                 let idx = self.parse_expression(cx.with_in(true))?;
                 end = self.t.end;
-                self.expect_p("]")?;
+                self.expect_p(sym!("]"))?;
                 self.mk(
                     K::OptionalChain,
                     Op::ChainBracket,
@@ -543,15 +594,18 @@ impl<'a> Parser<'a> {
 
     /// `Arguments` (§13.3.8).
     pub fn parse_arguments(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        self.expect_p("(")?;
+        self.expect_p(sym!("("))?;
         let cxi = cx.with_in(true);
         let mut items = Vec::new();
-        while !self.t.is_p(")") {
+        while !self.t.is_p(sym!(")")) {
             if self.t.eof {
                 return syn();
             }
-            let item = if self.t.is_p("...") {
+            let item = if self.t.is_p(sym!("...")) {
                 let s = self.t.start;
                 self.bump()?;
                 let e = self.parse_assign(cxi)?;
@@ -561,22 +615,25 @@ impl<'a> Parser<'a> {
                 self.parse_assign(cxi)?
             };
             items.push(item);
-            if !self.eat_p(",")? {
+            if !self.eat_p(sym!(","))? {
                 break;
             }
         }
         let end = self.t.end;
-        self.expect_p(")")?;
+        self.expect_p(sym!(")"))?;
         Ok(self.mk(K::Arguments, Op::None, false, start, end, items))
     }
 
     /// `new` (§13.3.5, §13.3.12).
     pub(crate) fn parse_new(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
-        if self.t.is_p(".") {
+        if self.t.is_p(sym!(".")) {
             self.bump()?;
-            if !self.t.is_w("target") {
+            if !self.t.is_w(sym!("target")) {
                 return syn();
             }
             let end = self.t.end;
@@ -584,7 +641,7 @@ impl<'a> Parser<'a> {
             return Ok(self.leaf(K::NewTarget, start, end));
         }
         let callee = self.parse_member_no_call(cx)?;
-        if self.t.is_p("(") {
+        if self.t.is_p(sym!("(")) {
             let args = self.parse_arguments(cx)?;
             let end = self.en(args);
             Ok(self.mk(
@@ -611,15 +668,18 @@ impl<'a> Parser<'a> {
 
     /// The `MemberExpression` that is the callee of `new`: no call, no `?.`.
     pub(crate) fn parse_member_no_call(&mut self, cx: Cx) -> R<u32> {
-        let mut e = if self.t.is_w("new") {
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        let mut e = if self.t.is_w(sym!("new")) {
             self.nest(|p| p.parse_new(cx))?
-        } else if self.t.is_w("super") {
+        } else if self.t.is_w(sym!("super")) {
             let s = self.parse_super(cx)?;
             if self.kind(s) == K::SuperCall {
                 return syn();
             }
             s
-        } else if self.t.is_w("import") {
+        } else if self.t.is_w(sym!("import")) {
             let i = self.parse_import_expr(cx)?;
             if self.kind(i) != K::ImportMeta {
                 return syn();
@@ -632,9 +692,9 @@ impl<'a> Parser<'a> {
             if self.t.eof {
                 break;
             }
-            if self.t.is_p(".") {
+            if self.t.is_p(sym!(".")) {
                 e = self.parse_dot(e)?;
-            } else if self.t.is_p("[") {
+            } else if self.t.is_p(sym!("[")) {
                 e = self.parse_bracket(cx, e)?;
             } else if self.t.kind == ElementKind::Template(TemplateKind::NoSubstitution)
                 || self.t.kind == ElementKind::Template(TemplateKind::Head)
@@ -649,13 +709,16 @@ impl<'a> Parser<'a> {
 
     /// `super . IdentifierName`, `super [ Expression ]` and `super Arguments` (§13.3.7).
     pub(crate) fn parse_super(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
-        if self.t.is_p("(") {
+        if self.t.is_p(sym!("(")) {
             let args = self.parse_arguments(cx)?;
             let end = self.en(args);
             Ok(self.mk(K::SuperCall, Op::None, false, start, end, vec![args]))
-        } else if self.t.is_p(".") {
+        } else if self.t.is_p(sym!(".")) {
             self.bump()?;
             if !self.t.is_name() {
                 return syn();
@@ -664,11 +727,11 @@ impl<'a> Parser<'a> {
             let name = self.leaf(K::IdentifierName, s, e);
             self.bump()?;
             Ok(self.mk(K::SuperProperty, Op::Dot, false, start, e, vec![name]))
-        } else if self.t.is_p("[") {
+        } else if self.t.is_p(sym!("[")) {
             self.bump()?;
             let idx = self.parse_expression(cx.with_in(true))?;
             let end = self.t.end;
-            self.expect_p("]")?;
+            self.expect_p(sym!("]"))?;
             Ok(self.mk(K::SuperProperty, Op::Bracket, false, start, end, vec![idx]))
         } else {
             syn()
@@ -677,28 +740,31 @@ impl<'a> Parser<'a> {
 
     /// `import ( ... )` and `import . meta` (§13.3.10, §13.3.12).
     pub(crate) fn parse_import_expr(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
-        if self.t.is_p(".") {
+        if self.t.is_p(sym!(".")) {
             self.bump()?;
-            if !self.t.is_w("meta") {
+            if !self.t.is_w(sym!("meta")) {
                 return syn();
             }
             let end = self.t.end;
             self.bump()?;
             return Ok(self.leaf(K::ImportMeta, start, end));
         }
-        self.expect_p("(")?;
+        self.expect_p(sym!("("))?;
         let cxi = cx.with_in(true);
         let spec = self.parse_assign(cxi)?;
         let spec_end = self.en(spec);
         let mut opts = None;
-        if self.eat_p(",")? && !self.t.is_p(")") {
+        if self.eat_p(sym!(","))? && !self.t.is_p(sym!(")")) {
             opts = Some(self.parse_assign(cxi)?);
-            self.eat_p(",")?;
+            self.eat_p(sym!(","))?;
         }
         let end = self.t.end;
-        self.expect_p(")")?;
+        self.expect_p(sym!(")"))?;
         // The absent options are at the end of the specifier (`spec::d_expr`).
         let o = match opts {
             Some(o) => o,
@@ -711,29 +777,32 @@ impl<'a> Parser<'a> {
 
     /// `PrimaryExpression`.
     pub fn parse_primary(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if self.t.eof {
             return syn();
         }
         let (s, e) = (self.t.start, self.t.end);
         match self.t.kind {
             ElementKind::IdentifierName => match self.t.s {
-                "this" => {
+                sym!("this") => {
                     self.bump()?;
                     Ok(self.leaf(K::ThisExpression, s, e))
                 }
-                "null" => {
+                sym!("null") => {
                     self.bump()?;
                     Ok(self.leaf(K::NullLiteral, s, e))
                 }
-                "true" | "false" => {
+                sym!("true") | sym!("false") => {
                     self.bump()?;
                     Ok(self.leaf(K::BooleanLiteral, s, e))
                 }
-                "function" => self.parse_function(cx, None, true, false),
-                "class" => self.parse_class(cx, true, false),
-                "async" => {
+                sym!("function") => self.parse_function(cx, None, true, false),
+                sym!("class") => self.parse_class(cx, true, false),
+                sym!("async") => {
                     let nx = self.peek()?;
-                    if nx.is_w("function") && !nx.nl {
+                    if nx.is_w(sym!("function")) && !nx.nl {
                         self.parse_function(cx, Some(s), true, false)
                     } else {
                         self.parse_ident(K::IdentifierReference, cx)
@@ -758,10 +827,10 @@ impl<'a> Parser<'a> {
                 self.parse_template(cx, false)
             }
             ElementKind::Punctuator | ElementKind::DivPunctuator => match self.t.s {
-                "(" => self.parse_paren(cx),
-                "[" => self.parse_array(cx),
-                "{" => self.parse_object(cx),
-                "/" | "/=" => {
+                sym!("(") => self.parse_paren(cx),
+                sym!("[") => self.parse_array(cx),
+                sym!("{") => self.parse_object(cx),
+                sym!("/") | sym!("/=") => {
                     self.relex_regexp()?;
                     let (s, e) = (self.t.start, self.t.end);
                     self.bump()?;
@@ -775,6 +844,9 @@ impl<'a> Parser<'a> {
 
     /// `TemplateLiteral` (§13.2.8).
     pub fn parse_template(&mut self, cx: Cx, tagged: bool) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         let mut kids = Vec::new();
         let cxi = cx.with_in(true);
@@ -800,7 +872,7 @@ impl<'a> Parser<'a> {
                 _ => {
                     let ex = self.parse_expression(cxi)?;
                     kids.push(ex);
-                    if !self.t.is_p("}") {
+                    if !self.t.is_p(sym!("}")) {
                         return syn();
                     }
                     self.relex_template_tail()?;
@@ -812,17 +884,20 @@ impl<'a> Parser<'a> {
     /// `( ... )`: a `ParenthesizedExpression`, or the cover of an arrow
     /// function's parameters (§13.2.9).
     pub(crate) fn parse_paren(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
         let mut items: Vec<u32> = Vec::new();
         let mut trailing = false;
         let mut has_rest = false;
-        while !self.t.is_p(")") {
+        while !self.t.is_p(sym!(")")) {
             if self.t.eof {
                 return syn();
             }
-            if self.t.is_p("...") {
+            if self.t.is_p(sym!("...")) {
                 let s = self.t.start;
                 self.bump()?;
                 let target = self.parse_binding_target(cxi)?;
@@ -837,24 +912,24 @@ impl<'a> Parser<'a> {
                 );
                 items.push(rest);
                 has_rest = true;
-                if !self.t.is_p(")") {
+                if !self.t.is_p(sym!(")")) {
                     return syn();
                 }
                 break;
             }
             let item = self.parse_assign(cxi)?;
             items.push(item);
-            if self.t.is_p(",") {
+            if self.t.is_p(sym!(",")) {
                 self.bump()?;
-                if self.t.is_p(")") {
+                if self.t.is_p(sym!(")")) {
                     trailing = true;
                 }
-            } else if !self.t.is_p(")") {
+            } else if !self.t.is_p(sym!(")")) {
                 return syn();
             }
         }
         let end = self.t.end;
-        self.expect_p(")")?;
+        self.expect_p(sym!(")"))?;
         let cover_items = items.clone();
         let children = if items.len() == 1 && !trailing && !has_rest {
             items
@@ -884,22 +959,25 @@ impl<'a> Parser<'a> {
 
     /// `ArrayLiteral` (§13.2.4).
     pub(crate) fn parse_array(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
         let mut kids = Vec::new();
         let mut rest_comma = false;
-        while !self.t.is_p("]") {
+        while !self.t.is_p(sym!("]")) {
             if self.t.eof {
                 return syn();
             }
-            if self.t.is_p(",") {
+            if self.t.is_p(sym!(",")) {
                 let (s, e) = (self.t.start, self.t.end);
                 self.bump()?;
                 kids.push(self.leaf(K::Elision, s, e));
                 continue;
             }
-            let is_spread = self.t.is_p("...");
+            let is_spread = self.t.is_p(sym!("..."));
             let item = if is_spread {
                 let s = self.t.start;
                 self.bump()?;
@@ -910,12 +988,12 @@ impl<'a> Parser<'a> {
                 self.parse_assign(cxi)?
             };
             kids.push(item);
-            if self.t.is_p(",") {
+            if self.t.is_p(sym!(",")) {
                 if is_spread {
                     rest_comma = true;
                 }
                 self.bump()?;
-            } else if !self.t.is_p("]") {
+            } else if !self.t.is_p(sym!("]")) {
                 return syn();
             }
         }
@@ -930,23 +1008,26 @@ impl<'a> Parser<'a> {
 
     /// `ObjectLiteral` (§13.2.5).
     pub(crate) fn parse_object(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let mut kids = Vec::new();
         let mut rest_comma = false;
-        while !self.t.is_p("}") {
+        while !self.t.is_p(sym!("}")) {
             if self.t.eof {
                 return syn();
             }
             let p = self.parse_property(cx)?;
             let is_spread = self.kind(p) == K::PropertyDefinition && self.op(p) == Op::Spread;
             kids.push(p);
-            if self.t.is_p(",") {
+            if self.t.is_p(sym!(",")) {
                 if is_spread {
                     rest_comma = true;
                 }
                 self.bump()?;
-            } else if !self.t.is_p("}") {
+            } else if !self.t.is_p(sym!("}")) {
                 return syn();
             }
         }
@@ -962,12 +1043,20 @@ impl<'a> Parser<'a> {
     /// The token ends a property or class element name's modifier: what
     /// follows `get`, `set`, `async` or `static` when it is itself the name.
     pub fn ends_name(&self, t: &crate::token::Tok) -> bool {
-        t.eof || (!t.is_name() && matches!(t.s, "," | ":" | "(" | "}" | "=" | ";"))
+        t.eof
+            || (!t.is_name()
+                && matches!(
+                    t.s,
+                    sym!(",") | sym!(":") | sym!("(") | sym!("}") | sym!("=") | sym!(";")
+                ))
     }
 
     /// `PropertyName` (§13.2.5): an `IdentifierName`, `StringLiteral`,
     /// `NumericLiteral` or `ComputedPropertyName`.
     pub fn parse_prop_name(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let (s, e) = (self.t.start, self.t.end);
         if self.t.eof {
             return syn();
@@ -985,11 +1074,11 @@ impl<'a> Parser<'a> {
                 self.bump()?;
                 Ok(self.leaf(K::NumericLiteral, s, e))
             }
-            ElementKind::Punctuator if self.t.is_p("[") => {
+            ElementKind::Punctuator if self.t.is_p(sym!("[")) => {
                 self.bump()?;
                 let ex = self.parse_assign(cx.with_in(true))?;
                 let end = self.t.end;
-                self.expect_p("]")?;
+                self.expect_p(sym!("]"))?;
                 Ok(self.mk(K::ComputedPropertyName, Op::None, false, s, end, vec![ex]))
             }
             _ => syn(),
@@ -998,8 +1087,11 @@ impl<'a> Parser<'a> {
 
     /// One `PropertyDefinition` or `MethodDefinition` of an object literal.
     pub(crate) fn parse_property(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
-        if self.t.is_p("...") {
+        if self.t.is_p(sym!("...")) {
             self.bump()?;
             let e = self.parse_assign(cx.with_in(true))?;
             let end = self.en(e);
@@ -1013,16 +1105,16 @@ impl<'a> Parser<'a> {
             ));
         }
         // Modifiers.
-        if self.t.is_p("*") {
+        if self.t.is_p(sym!("*")) {
             self.bump()?;
             let name = self.parse_prop_name(cx)?;
             return self.parse_method(cx, Op::GeneratorMethod, false, start, name);
         }
-        if self.t.is_w("async") {
+        if self.t.is_w(sym!("async")) {
             let nx = self.peek()?;
             if !self.ends_name(&nx) && !nx.nl {
                 self.bump()?;
-                let op = if self.eat_p("*")? {
+                let op = if self.eat_p(sym!("*"))? {
                     Op::AsyncGeneratorMethod
                 } else {
                     Op::AsyncMethod
@@ -1031,10 +1123,10 @@ impl<'a> Parser<'a> {
                 return self.parse_method(cx, op, false, start, name);
             }
         }
-        if self.t.is_w("get") || self.t.is_w("set") {
+        if self.t.is_w(sym!("get")) || self.t.is_w(sym!("set")) {
             let nx = self.peek()?;
             if !self.ends_name(&nx) {
-                let op = if self.t.is_w("get") {
+                let op = if self.t.is_w(sym!("get")) {
                     Op::Getter
                 } else {
                     Op::Setter
@@ -1047,10 +1139,10 @@ impl<'a> Parser<'a> {
         // `name : value`, `name ( ... ) { ... }`, shorthand.
         if self.t.is_name() {
             let nx = self.peek()?;
-            if !(nx.is_p(":") || nx.is_p("(")) {
+            if !(nx.is_p(sym!(":")) || nx.is_p(sym!("("))) {
                 // Shorthand `x` or `x = init` (a `CoverInitializedName`).
                 let id = self.parse_ident(K::IdentifierReference, cx)?;
-                if self.t.is_p("=") {
+                if self.t.is_p(sym!("=")) {
                     self.bump()?;
                     let init = self.parse_assign(cx.with_in(true))?;
                     let end = self.en(init);
@@ -1077,10 +1169,10 @@ impl<'a> Parser<'a> {
             }
         }
         let name = self.parse_prop_name(cx)?;
-        if self.t.is_p("(") {
+        if self.t.is_p(sym!("(")) {
             return self.parse_method(cx, Op::Method, false, start, name);
         }
-        self.expect_p(":")?;
+        self.expect_p(sym!(":"))?;
         let v = self.parse_assign(cx.with_in(true))?;
         let end = self.en(v);
         Ok(self.mk(
@@ -1097,6 +1189,9 @@ impl<'a> Parser<'a> {
 
     /// `async x => ...`, at `async`.
     pub(crate) fn parse_async_ident_arrow(&mut self, cx: Cx) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let start = self.t.start;
         self.bump()?;
         let p = self.parse_ident(K::BindingIdentifier, Cx { a: true, ..cx })?;
@@ -1112,7 +1207,10 @@ impl<'a> Parser<'a> {
         start: usize,
         is_async: bool,
     ) -> R<u32> {
-        if !self.t.is_p("=>") || self.t.nl {
+        if let Some(r) = self.enter() {
+            return r;
+        }
+        if !self.t.is_p(sym!("=>")) || self.t.nl {
             return syn();
         }
         self.bump()?;
@@ -1121,7 +1219,7 @@ impl<'a> Parser<'a> {
         } else {
             K::ArrowFunction
         };
-        if self.t.is_p("{") {
+        if self.t.is_p(sym!("{")) {
             let body = self.parse_function_body(arrow_body_cx(is_async, cx.i, true))?;
             let end = self.en(body);
             Ok(self.mk(kind, Op::None, false, start, end, vec![params, body]))
@@ -1134,6 +1232,9 @@ impl<'a> Parser<'a> {
 
     /// `lhs =>`: `lhs` is a parenthesized cover or an `async (...)` call.
     pub(crate) fn parse_arrow_from_cover(&mut self, cx: Cx, lhs: u32) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         if self.t.nl {
             return syn();
         }
@@ -1186,12 +1287,15 @@ impl<'a> Parser<'a> {
             clazel_js_lexer::spec::Goal::InputElementDiv,
             false,
         )
-        .is_some_and(|t| t.is_p(","))
+        .is_some_and(|t| t.is_p(sym!(",")))
     }
 
     /// The `FormalParameters` node of an arrow function, from the items of its
     /// cover (`span`: the `(` to the `)`).
     pub(crate) fn cover_to_params(&mut self, items: &[u32], s: usize, e: usize) -> R<u32> {
+        if let Some(r) = self.enter() {
+            return r;
+        }
         let mut out = Vec::new();
         let n = items.len();
         for (k, it) in items.iter().enumerate() {
