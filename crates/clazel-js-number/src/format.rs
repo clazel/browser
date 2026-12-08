@@ -40,6 +40,21 @@ pub fn layout_decimal(neg: bool, digits: &str, n: i64) -> String {
     with_exponent(layout_decimal_parts(neg, digits, n))
 }
 
+/// Thirty-two zeros, pushed a slice at a time by [`push_zeros`].
+const ZEROS: &str = "00000000000000000000000000000000";
+
+/// Push `n` zeros (none if `n` is negative), in slices of [`ZEROS`]: every
+/// count the layouts push is below 32 but `toFixed`'s (at most 101), so the
+/// loop runs once or, for `toFixed`, at most four times.
+fn push_zeros<T: TryInto<usize>>(s: &mut String, n: T) {
+    let mut left: usize = n.try_into().unwrap_or(0);
+    while left > 0 {
+        let k = left.min(ZEROS.len());
+        s.push_str(ZEROS.get(..k).unwrap_or(""));
+        left = left.saturating_sub(k);
+    }
+}
+
 /// The text of `s` followed by its exponent, if it has one.
 fn with_exponent((mut s, e): (String, Option<i64>)) -> String {
     if let Some(e) = e {
@@ -59,9 +74,7 @@ pub(crate) fn layout_decimal_parts(neg: bool, digits: &str, n: i64) -> (String, 
     if k <= n && n <= 21 {
         // 6. "If k <= n <= 21": the digits, then n - k zeros.
         s.push_str(digits);
-        for _ in 0..n.saturating_sub(k) {
-            s.push('0');
-        }
+        push_zeros(&mut s, n.saturating_sub(k));
     } else if 0 < n && n <= 21 {
         // 7. "If 0 < n <= 21": the first n digits, ".", the rest.
         let at = usize::try_from(n).unwrap_or(0);
@@ -71,9 +84,7 @@ pub(crate) fn layout_decimal_parts(neg: bool, digits: &str, n: i64) -> (String, 
     } else if -6 < n && n <= 0 {
         // 8. "If -6 < n <= 0": "0.", -n zeros, the digits.
         s.push_str("0.");
-        for _ in 0..n.saturating_neg() {
-            s.push('0');
-        }
+        push_zeros(&mut s, n.saturating_neg());
         s.push_str(digits);
     } else {
         // 9. and 10.: scientific notation.
@@ -234,9 +245,7 @@ pub(crate) fn fixed_point(m: &str, f: usize) -> String {
     }
     let k = m.len();
     if k <= f {
-        for _ in 0..f.saturating_add(1).saturating_sub(k) {
-            padded.push('0');
-        }
+        push_zeros(&mut padded, f.saturating_add(1).saturating_sub(k));
     }
     padded.push_str(m);
     let split = padded.len().saturating_sub(f);
@@ -395,9 +404,7 @@ pub(crate) fn precision_layout_parts(neg: bool, m: &str, e: i64, p: i64) -> (Str
     } else {
         // 13. "Else, m = "0." + -(e + 1) zeros + m."
         s.push_str("0.");
-        for _ in 0..e.saturating_add(1).saturating_neg() {
-            s.push('0');
-        }
+        push_zeros(&mut s, e.saturating_add(1).saturating_neg());
         s.push_str(m);
     }
     (s, None)

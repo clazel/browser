@@ -762,13 +762,13 @@ fn push_padded_is_total() {
     kani::assume((1..=20).contains(&used));
     let width: usize = kani::any();
     kani::assume(width <= 25);
-    let mut s = String::new();
+    let mut s = String::with_capacity(32);
     crate::bigint::push_padded(&mut s, &buf, used, width);
     assert!(s.len() == used.max(width));
 }
 
 #[kani::proof]
-#[kani::unwind(24)]
+#[kani::unwind(8)]
 fn layout_decimal_is_total() {
     let buf: [u8; 3] = kani::any();
     let digits = digits_3(&buf);
@@ -791,7 +791,7 @@ fn fixed_point_is_total() {
 }
 
 #[kani::proof]
-#[kani::unwind(22)]
+#[kani::unwind(8)]
 fn exponential_layout_is_total() {
     let buf: [u8; 3] = kani::any();
     let m = digits_3(&buf);
@@ -801,7 +801,7 @@ fn exponential_layout_is_total() {
 }
 
 #[kani::proof]
-#[kani::unwind(22)]
+#[kani::unwind(8)]
 fn precision_layout_is_total() {
     let buf: [u8; 3] = kani::any();
     let m = digits_3(&buf);
