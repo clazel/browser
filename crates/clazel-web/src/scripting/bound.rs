@@ -13,17 +13,23 @@
 //! `cookie`, `readyState`, `currentScript`).
 //!
 //! Modelling choices (each listed):
-//! - **The document is parsed before its scripts run.** The renderer parses
-//!   the whole response with the scripting flag on, and then
-//!   [`Page::for_document`] reaches the `script` elements in tree order as
-//!   the parser would, with the same processing model (`async`, `defer`,
-//!   `nomodule`, parser-blocking scripts, modules, `document.currentScript`,
-//!   the end). A script sees the whole tree and not the part built so far;
-//!   `document.write` is reported and does nothing (`parser::walk` says
-//!   why). `Page::new` is the incremental alternative, with no bindings.
-//! - **Scripts that scripts insert do not run**: "prepare the script
-//!   element" is not run when a script element is inserted into the tree,
-//!   because the DOM's insertion steps (item 7.13) are not wired to it yet.
+//! - **Two ways in.** [`Page::for_input`] parses the document as it runs:
+//!   the parser lends the tree to the page (`clazel-treebuilder`'s
+//!   `Incremental::lend`) and takes it back, checked, for each run of the
+//!   tokenizer (`parser::pump`), so a script sees the part built so far,
+//!   the parser pauses for a parser-blocking script, and `document.write`
+//!   inserts at the insertion point. [`Page::for_document`] takes a tree
+//!   the renderer parsed whole, and reaches its `script` elements in tree
+//!   order as the parser would, with the same processing model; there a
+//!   script sees the whole tree, and `document.write` is reported and does
+//!   nothing (`parser::walk` says why). `Page::new` is the incremental
+//!   page with no bindings.
+//! - **Scripts that scripts insert run** ("prepare the script element"
+//!   from the script element's post-connection steps, children changed
+//!   steps and `src` steps): the page's tree operations note the script
+//!   elements, and the native function that changed the tree prepares them
+//!   before it returns (`element::run_connected`). SVG `script` elements
+//!   do not run.
 //! - **Time is the page's clock.** The event loop takes the time from the
 //!   embedder's [`Clock`](super::time::Clock) in whole milliseconds; the
 //!   embedder asks for the next time anything is due
@@ -49,6 +55,7 @@ use clazel_js::{
     Args, Callable, Config, Error, ErrorKind, Handle, Key, Limits, Local, PropertyDescriptor,
     Realm, RealmOptions, Result, Runtime, Scope, Source,
 };
+use clazel_treebuilder::exec::incremental::Incremental;
 use clazel_webidl::generated::bindings::InterfaceId;
 
 use super::dom;
@@ -103,6 +110,50 @@ impl Page {
     /// # Errors
     /// What `clazel-js` returns.
     pub fn for_document(options: DocumentOptions, arena: Arena) -> Result<Page> {
+        let order = script_elements(&arena);
+        Page::bound(
+            options,
+            arena,
+            Doc::Done,
+            false,
+            Some(Walk { order, next: 0 }),
+        )
+    }
+
+    /// A page for the document whose decoded text is `input` (code points),
+    /// parsed as it is run, with the scripting flag on: its scripts run as
+    /// the parser reaches them (HTML §13.2.6.4.8† "an end tag whose tag name
+    /// is "script""), the parser pausing for a parser-blocking script, and
+    /// `document.write` inserts into the input stream at the insertion point
+    /// (HTML §8.4.3†). The parser lends the tree to the page, so the bindings
+    /// see the part built so far, and takes it back for each run of the
+    /// tokenizer (`parser::pump`). `tentative` is the encoding's confidence
+    /// (a `<meta charset>` may then ask to decode again:
+    /// [`Progress::Reparse`](super::Progress::Reparse)). Nothing runs until
+    /// [`Page::run`].
+    ///
+    /// # Errors
+    /// What `clazel-js` returns.
+    pub fn for_input(options: DocumentOptions, input: &[u32], tentative: bool) -> Result<Page> {
+        let parser = Incremental::new(dom::cps(&options.url), true, tentative, input, true);
+        let (parser, arena) = parser.lend();
+        Page::bound(
+            options,
+            arena,
+            Doc::Parsing(Box::new(parser)),
+            tentative,
+            None,
+        )
+    }
+
+    /// The bound page over `arena`, with `doc` as its parser.
+    fn bound(
+        options: DocumentOptions,
+        arena: Arena,
+        doc: Doc,
+        tentative: bool,
+        walk: Option<Walk>,
+    ) -> Result<Page> {
         let DocumentOptions {
             url,
             encoding,
@@ -110,11 +161,19 @@ impl Page {
             mut clock,
             hooks,
         } = options;
-        let order = script_elements(&arena);
         let time_origin_us = clock.now_us();
-        let mut st = PageState::new(Doc::Done, encoding, false, clock, time_origin_us);
+        let mut st = PageState::new(doc, encoding, tentative, clock, time_origin_us);
         st.bound = true;
-        st.walk = Some(Walk { order, next: 0 });
+        // A document parsed before its scripts ran: its script elements are
+        // all the parser's (a script that moves one before the walk reaches
+        // it does not prepare it, as it would not a parser-inserted one).
+        if let Some(w) = &walk {
+            for &el in &w.order {
+                st.scripts
+                    .insert(el, super::element::ScriptElement::parser_created());
+            }
+        }
+        st.walk = walk;
         let mut host = page::Page::new(arena, &url, hooks);
         host.script = Some(Box::new(st));
         let mut rt = Runtime::new(Config::new(limits), host)?;

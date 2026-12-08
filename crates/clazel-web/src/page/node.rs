@@ -383,7 +383,7 @@ fn pre_insert(
 ) -> Result<()> {
     match page(scope)?.insert_node(node, parent, child) {
         Some(e) => Err(dom_error_of(scope, e)),
-        None => Ok(()),
+        None => crate::scripting::element::run_connected(scope),
     }
 }
 
@@ -461,7 +461,7 @@ fn replace_children(
         return Err(dom_error_of(scope, e));
     }
     page(scope)?.replace_all_with(Some(n), p);
-    Ok(())
+    crate::scripting::element::run_connected(scope)
 }
 
 /// `ChildNode.before(nodes)` (DOM §4.2.8†): "1. Let parent be this's parent.
@@ -552,7 +552,7 @@ fn replace_with(scope: &mut Scope<'_>, this: ObjectKey, nodes: Vec<NodeOrDOMStri
     if parent(&page(scope)?.arena, me) == Some(p) {
         match page(scope)?.replace_node(me, node, p) {
             Some(e) => Err(dom_error_of(scope, e)),
-            None => Ok(()),
+            None => crate::scripting::element::run_connected(scope),
         }
     } else {
         pre_insert(scope, node, p, viable)
@@ -1029,7 +1029,10 @@ fn located_namespace(
 /// the new fragment, or a `NotSupportedError` at the arena's node limit.
 fn parse_in(scope: &mut Scope<'_>, context: usize, html: &[u32]) -> Result<usize> {
     match parse_fragment(&mut page(scope)?.arena, context, html) {
-        Some(f) => Ok(f),
+        Some(f) => {
+            crate::scripting::element::mark_fragment_scripts(scope, f, false);
+            Ok(f)
+        }
         None => Err(dom_error(
             scope,
             DomErrorName::NotSupportedError,
@@ -1133,6 +1136,7 @@ pub(crate) fn split_text(scope: &mut Scope<'_>, node: usize, offset: usize) -> R
         if let Some(e) = p.insert_node(new, parent, next) {
             return Err(dom_error_of(scope, e));
         }
+        crate::scripting::element::run_connected(scope)?;
         let p = page(scope)?;
         let index = p
             .arena
@@ -1325,6 +1329,7 @@ impl NodeImpl for Page {
                 Some(create(scope, ExecKind::Text { data: value })?)
             };
             page(scope)?.replace_all_with(node, n);
+            crate::scripting::element::run_connected(scope)?;
         } else if data_of(&page(scope)?.arena, n).is_some() {
             page(scope)?.set_node_data(n, &value);
         }
@@ -1375,7 +1380,10 @@ impl NodeImpl for Page {
             arena.clone_node(n)
         };
         match r {
-            Some(c) => Ok(key(c)),
+            Some(c) => {
+                crate::scripting::element::clone_scripts(scope, n, c);
+                Ok(key(c))
+            }
             None => Err(dom_error(
                 scope,
                 DomErrorName::NotSupportedError,
@@ -1451,7 +1459,10 @@ impl NodeImpl for Page {
         let c = node_of(scope, child)?;
         match page(scope)?.replace_node(c, n, p) {
             Some(e) => Err(dom_error_of(scope, e)),
-            None => Ok(child),
+            None => {
+                crate::scripting::element::run_connected(scope)?;
+                Ok(child)
+            }
         }
     }
 
@@ -2030,6 +2041,7 @@ impl DocumentImpl for Page {
                 "not a valid element name",
             ));
         }
+        let template = matches!(ns, Namespace::Html) && eq_str(&name, "template");
         let e = create(
             scope,
             ExecKind::Element {
@@ -2041,6 +2053,15 @@ impl DocumentImpl for Page {
                 form_owner: None,
             },
         )?;
+        // An HTML `template` gets its template contents (HTML §4.12.3†), as
+        // from `createElement`.
+        if template && page(scope)?.arena.create_template_contents(e).is_none() {
+            return Err(dom_error(
+                scope,
+                DomErrorName::NotSupportedError,
+                "the document has too many nodes",
+            ));
+        }
         Ok(key(e))
     }
 
@@ -2075,7 +2096,10 @@ impl DocumentImpl for Page {
             arena.clone_node(n)
         };
         match r {
-            Some(c) => Ok(key(c)),
+            Some(c) => {
+                crate::scripting::element::clone_scripts(scope, n, c);
+                Ok(key(c))
+            }
             None => Err(dom_error(
                 scope,
                 DomErrorName::NotSupportedError,
@@ -2733,7 +2757,7 @@ fn attribute_get(scope: &mut Scope<'_>, this: ObjectKey, name: &str) -> Result<D
 fn attribute_set(scope: &mut Scope<'_>, this: ObjectKey, name: &str, value: &[u16]) -> Result<()> {
     let e = element_of(scope, this)?;
     set_attribute_value(page(scope)?, e, &str_points(name), units_to_points(value));
-    Ok(())
+    crate::scripting::element::run_connected(scope)
 }
 
 impl ElementImpl for Page {
@@ -2919,7 +2943,7 @@ impl ElementImpl for Page {
             ));
         }
         set_attribute_value(page(scope)?, e, &name, units_to_points(&value));
-        Ok(())
+        crate::scripting::element::run_connected(scope)
     }
 
     /// DOM §4.9† `removeAttribute(qualifiedName)`: "Remove an attribute
@@ -3033,7 +3057,7 @@ impl ElementImpl for Page {
                 },
             ),
         }
-        Ok(())
+        crate::scripting::element::run_connected(scope)
     }
 
     /// DOM §4.9† `removeAttributeNS(namespace, localName)`: "Remove an
@@ -3129,7 +3153,7 @@ impl ElementImpl for Page {
             _ => e,
         };
         page(scope)?.replace_all_with(Some(fragment), target);
-        Ok(())
+        crate::scripting::element::run_connected(scope)
     }
 
     /// DOM Parsing §? `outerHTML` setter: "1. Let parent be this's parent.
@@ -3158,7 +3182,7 @@ impl ElementImpl for Page {
         let fragment = parse_in(scope, context, &units_to_points(&value))?;
         match page(scope)?.replace_node(e, fragment, parent) {
             Some(err) => Err(dom_error_of(scope, err)),
-            None => Ok(()),
+            None => crate::scripting::element::run_connected(scope),
         }
     }
 

@@ -274,30 +274,55 @@ pub(crate) fn scan(page: &mut Page) {
     } = page;
     let mut found: Vec<(TargetId, String)> = Vec::new();
     for n in crate::activation::tree_order(arena) {
-        let ExecKind::Element { attributes, .. } = arena.kind(n) else {
-            continue;
-        };
-        for a in attributes {
-            if a.namespace.is_some() {
-                continue;
-            }
-            let name = points_to_string(&a.local_name);
-            let Some(event) = name.strip_prefix("on") else {
-                continue;
-            };
-            if event.is_empty() {
-                continue;
-            }
-            let target = if is_body_or_frameset(arena, n) && is_window_reflecting(event) {
-                TargetId::Window
-            } else {
-                TargetId::Node(n)
-            };
-            found.push((target, event.to_owned()));
-        }
+        handler_attributes(arena, n, &mut found);
     }
     for (target, event) in found {
         sync(arena, ui, listeners, target, &event);
+    }
+}
+
+/// [`scan`] for the nodes made since the arena had `from` nodes, in the
+/// order they were made: what a run of the HTML parser added while the
+/// page's scripts run between its runs (item 7.15).
+pub(crate) fn scan_from(page: &mut Page, from: usize) {
+    let Page {
+        arena,
+        ui,
+        listeners,
+        ..
+    } = page;
+    let mut found: Vec<(TargetId, String)> = Vec::new();
+    for n in from..arena.len() {
+        handler_attributes(arena, n, &mut found);
+    }
+    for (target, event) in found {
+        sync(arena, ui, listeners, target, &event);
+    }
+}
+
+/// The handlers node `n`'s `on*` content attributes name, with their
+/// targets.
+fn handler_attributes(arena: &Arena, n: usize, found: &mut Vec<(TargetId, String)>) {
+    let ExecKind::Element { attributes, .. } = arena.kind(n) else {
+        return;
+    };
+    for a in attributes {
+        if a.namespace.is_some() {
+            continue;
+        }
+        let name = points_to_string(&a.local_name);
+        let Some(event) = name.strip_prefix("on") else {
+            continue;
+        };
+        if event.is_empty() {
+            continue;
+        }
+        let target = if is_body_or_frameset(arena, n) && is_window_reflecting(event) {
+            TargetId::Window
+        } else {
+            TargetId::Node(n)
+        };
+        found.push((target, event.to_owned()));
     }
 }
 

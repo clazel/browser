@@ -13,6 +13,8 @@
 //!   formatting elements".
 //! - [`driver`]: the join with `clazel-html`'s tokenizer ([`driver::parse_real`],
 //!   [`driver::parse_fragment_real`]).
+//! - [`doc_check`]: the run-time test of a document lent to scripts and
+//!   taken back ([`incremental::Lent`]).
 //! - [`incremental`]: a driver over an input stream that scripts edit at the
 //!   insertion point, pausing for actions (Phase 7 item 7.15).
 //! - [`step`]: the dispatcher, the reprocessing loop and the one-token step
@@ -34,3 +36,5 @@ pub mod types;
 // Declared last, so that the declaration order the existing proofs were
 // checked in is unchanged.
 pub mod incremental;
+// Item 7.15: the document a parser takes back from its scripts.
+pub mod doc_check;

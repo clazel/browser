@@ -503,6 +503,7 @@ fn set_attribute_node(
     }
     p.attr_index
         .insert((e, namespace_code(ns_local.0.as_ref()), ns_local.1), attr);
+    crate::scripting::element::run_connected(scope)?;
     Ok(old)
 }
 

@@ -17,7 +17,7 @@ use clazel_encoding::labels::spec::Encoding;
 use clazel_js::{
     Handle, LoadPayload, Local, ModuleRequest, Realm, Referrer, RejectionOperation, Result, Scope,
 };
-use clazel_treebuilder::exec::incremental::Incremental;
+use clazel_treebuilder::exec::incremental::Lent;
 
 use super::element::ScriptElement;
 use super::module::ModuleMapEntry;
@@ -139,26 +139,20 @@ pub(crate) enum EndPhase {
     Loaded,
 }
 
-/// The document: being parsed (the parser owns the tree), or done (the
-/// tree is the host [`crate::page::Page`]'s `arena`).
+/// The document's parser: active, or gone. The tree is always the host
+/// [`crate::page::Page`]'s `arena`: the parser has lent it to the page
+/// (`clazel-treebuilder`'s `Lent`), and takes it back only for the length of
+/// one run of the tokenizer (`parser::pump`).
 pub(crate) enum Doc {
-    /// The document's active parser.
-    Parsing(Box<Incremental>),
-    /// The parser is gone; the tree is the page's.
+    /// The document's active parser, its tree lent to the page.
+    Parsing(Box<Lent>),
+    /// The parser is gone.
     Done,
 }
 
 impl Doc {
-    /// The tree: the parser's while it is parsing, else `done`, the page's.
-    pub(crate) fn arena<'a>(&'a self, done: &'a Arena) -> &'a Arena {
-        match self {
-            Doc::Parsing(p) => &p.parser().arena,
-            Doc::Done => done,
-        }
-    }
-
     /// The active parser, if any.
-    pub(crate) fn parser(&mut self) -> Option<&mut Incremental> {
+    pub(crate) fn parser(&mut self) -> Option<&mut Lent> {
         match self {
             Doc::Parsing(p) => Some(p),
             Doc::Done => None,
@@ -200,9 +194,6 @@ pub(crate) struct PageState {
     pub(crate) realm: Option<Realm>,
     /// The document.
     pub(crate) doc: Doc,
-    /// The tree the parser finished with, on its way to the page's `arena`
-    /// ([`state`] moves it).
-    pub(crate) finished: Option<Arena>,
     /// The document's character encoding ("the document's encoding").
     pub(crate) encoding: Encoding,
     /// The confidence of the encoding was tentative when parsing began.
@@ -216,6 +207,13 @@ pub(crate) struct PageState {
     pub(crate) generation: u64,
     /// Each script element's state, by node id.
     pub(crate) scripts: HashMap<usize, ScriptElement>,
+    /// Script elements whose "post-connection steps" or "children changed
+    /// steps" (HTML §4.12.1.1†) a change to the tree is owed, in the order
+    /// the changes made them owed: the page's tree operations note them
+    /// ([`crate::page::Page::insert_node`] and the others), and the native
+    /// function that changed the tree runs them before it returns
+    /// ([`super::element::run_connected`]).
+    pub(crate) connected: Vec<usize>,
     /// "pending parsing-blocking script".
     pub(crate) pending_parsing_blocking: Option<usize>,
     /// A pending parsing-blocking script the parser is waiting for
@@ -332,12 +330,12 @@ impl PageState {
         PageState {
             realm: None,
             doc,
-            finished: None,
             encoding,
             tentative,
             reparse: None,
             generation: 0,
             scripts: Default::default(),
+            connected: Vec::new(),
             pending_parsing_blocking: None,
             blocked_on: None,
             asap: Vec::new(),
@@ -439,30 +437,16 @@ pub(crate) fn realm(scope: &mut Scope<'_>) -> Result<Realm> {
 }
 
 /// The page's state, from inside a scope. `Err(Busy)` from inside one of
-/// the host's own hooks, which have it as `self` already. A tree the parser
-/// has finished with is moved to the page first (`PageState::finished`).
+/// the host's own hooks, which have it as `self` already.
 pub(crate) fn state<'a>(scope: &'a mut Scope<'_>) -> Result<&'a mut PageState> {
     let page = scope.host_mut::<crate::page::Page>()?;
-    let Some(script) = page.script.as_deref_mut() else {
-        return Err(clazel_js::Error::WrongType("a page with scripting state"));
-    };
-    if let Some(tree) = script.finished.take() {
-        page.arena = tree;
-    }
-    Ok(script)
+    page.script
+        .as_deref_mut()
+        .ok_or(clazel_js::Error::WrongType("a page with scripting state"))
 }
 
-/// The document's tree, from inside a scope: the parser's while it parses,
-/// else the page's.
+/// The document's tree, from inside a scope (the page's, which the parser
+/// has lent it while it parses).
 pub(crate) fn arena<'a>(scope: &'a mut Scope<'_>) -> Result<&'a Arena> {
-    let page = scope.host_mut::<crate::page::Page>()?;
-    if let Some(script) = page.script.as_deref_mut()
-        && let Some(tree) = script.finished.take()
-    {
-        page.arena = tree;
-    }
-    Ok(match &page.script {
-        Some(script) => script.doc.arena(&page.arena),
-        None => &page.arena,
-    })
+    Ok(&scope.host_mut::<crate::page::Page>()?.arena)
 }

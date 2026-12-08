@@ -77,7 +77,18 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
     `close`, `currentScript`), `performance.now`, and one wrapper object
     per node. Item 7.12 replaces it.
 
-  A page made for a parsed document (`Page::for_document`) installs its
+  `Page::for_input` parses the document as its scripts run: the parser
+  lends the tree to the page and takes it back for each run of the
+  tokenizer (`clazel-treebuilder`'s `Incremental::lend` and
+  `Lent::give_back`, which checks the tree with `Arena::check_wf` and the
+  parser's own invariants and refuses, aborting the parser, a tree a
+  script left unfit), so scripts run as the parser reaches them and
+  `document.write` writes into the input stream. Script elements that
+  scripts insert, or give children or a `src`, are prepared when the
+  native function that did it returns; those `innerHTML` makes never run.
+
+  A bound page (`Page::for_input`, or `Page::for_document` for a document
+  the renderer parsed whole) installs its
   bindings in the realm when something first needs them: before the first
   source text is compiled for it (a script element, an event handler
   content attribute, a `javascript:` URL), before a node is wrapped, or

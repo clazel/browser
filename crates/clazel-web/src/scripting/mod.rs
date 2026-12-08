@@ -41,7 +41,7 @@
 mod bound;
 pub(crate) use bound::ensure_bindings;
 pub mod dom;
-mod element;
+pub(crate) mod element;
 mod encodings;
 pub mod globals;
 pub mod input;
@@ -114,6 +114,9 @@ impl Page {
             mut clock,
         } = options;
         let parser = Incremental::new(dom::cps(&url), true, tentative, input, true);
+        // The parser lends its tree to the page, and takes it back for each
+        // run of the tokenizer (`parser::pump`).
+        let (parser, arena) = parser.lend();
         let time_origin_us = clock.now_us();
         let st = PageState::new(
             Doc::Parsing(Box::new(parser)),
@@ -122,10 +125,8 @@ impl Page {
             clock,
             time_origin_us,
         );
-        // The host is the bindings' page (item 7.12) with this state in it;
-        // its own tree stays empty until the parser is done (`state`).
-        let mut host =
-            crate::page::Page::new(Arena::new(Vec::new()), &url, Box::new(crate::page::NoHooks));
+        // The host is the bindings' page (item 7.12) with this state in it.
+        let mut host = crate::page::Page::new(arena, &url, Box::new(crate::page::NoHooks));
         host.script = Some(Box::new(st));
         let mut rt = Runtime::new(Config::new(limits), host)?;
         let realm = rt.scope(|scope| -> Result<Realm> {

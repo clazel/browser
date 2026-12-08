@@ -6,8 +6,9 @@
 //! Each test is a page at `https://wpt.test/<path>`: an `.html` or `.htm`
 //! file as it is, an `.any.js` or `.window.js` file inside a page that loads
 //! the harness and the file's `// META: script=` scripts, as WPT's server
-//! makes it. The page is parsed with the scripting flag on and run as the
-//! renderer runs it (`Page::for_document`); its fetches are answered from the
+//! makes it. The page is parsed with the scripting flag on as it runs
+//! (`Page::for_input`: its scripts run as the parser reaches them, and
+//! `document.write` writes into the input stream); its fetches are answered from the
 //! vendored tree (a file that is not there, or a `.py` handler, is a 404);
 //! `/resources/testharnessreport.js` is this runner's
 //! (`support/testharnessreport.js`), which records each result. The page's
@@ -39,23 +40,9 @@ use std::sync::{Arc, Mutex};
 
 use clazel_encoding::labels::spec::Encoding;
 use clazel_js::{Key, Limits, Result};
-use clazel_treebuilder::exec::driver::parse_real;
-use clazel_treebuilder::exec::types::EncFnsExec;
 use clazel_web::page::NoHooks;
 use clazel_web::scripting::time::Clock;
 use clazel_web::scripting::{DocumentOptions, Page, Progress, Response};
-
-struct NoEnc;
-
-impl EncFnsExec for NoEnc {
-    fn get_an_encoding(&self, _label: &[u32]) -> Option<u64> {
-        None
-    }
-
-    fn extract_from_meta(&self, _content: &[u32]) -> Option<Vec<u32>> {
-        None
-    }
-}
 
 #[derive(Clone, Default)]
 struct TestClock(Arc<Mutex<u64>>);
@@ -160,100 +147,28 @@ const KNOWN: &[(&str, &str)] = &[
         "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
-        "html/semantics/scripting-1/the-script-element/emptyish-script-elements.html",
-        "harness OK: A script with no children bails early, before setting already-started, so can be executed when adding text: assert_true: expected true got undefined",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/005.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/006.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/007.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/008.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/009.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/010.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/011.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/012.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/013.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"head script #1\", \"end script #1\", \"inline script #2\"] length 4, go",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/015.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"head script #1\", \"head script #2\", \"end script #1\", \"external scri",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/015a.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: DOM added inline+external+inline script earlier in document: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"head ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/016.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"body script #1\", \"end script #1\", \"inline script #2\"] length 4, go",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/017.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"body script #1\", \"body script #2\", \"end script #1\", \"external scri",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/018.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"body script #2\", \"end script #1\", \"external script before doc writ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/019.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\", \"external #1 load\", \"inline ",
-    ),
-    (
         "html/semantics/scripting-1/the-script-element/execution-timing/020.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"data URL script\", \"inline script #2\"] length 4, g",
+        "a `data:` URL script is not fetched: the runner answers only the suite's own files",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/022.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\", \"inline script #2\"] length 4",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/023.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/024.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\", \"inline script #2\"] length 4",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/025.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline DOM script #1\", \"end script #1\", \"inline script #2\"] length",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/026.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/027.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
+        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/028.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"JS URL\", \"inline script #2\"] length 4, got [\"inli",
+        "navigating to a `javascript:` URL through `location` does not run its script",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/030.html",
@@ -265,78 +180,22 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/034.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
+        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/035.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/036.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: expected property 1 to be \"head script #1\" but got \"end script #1\" (expected array [\"inline script #1\", \"head script #1",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/037.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"head script #1\", \"end script #1\", \"inline script #2\"] length 4, go",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/038.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\", \"inline script #2\"] length 4",
+        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/039.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
+        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/040.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/041.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/046.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\"] length 3, got [\"inline scrip",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/047.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\"] length 3, got [\"inline scrip",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/048.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"HEAD script start\", \"HEAD script end\", \"end script #1\", \"inline sc",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/049.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\"] length 3, got [\"inline scrip",
+        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/050.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/051.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"script tags in DOM: 5\", \"inline script #2\"] lengt",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/052.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: expected property 0 to be \"script tags in DOM: 4\" but got \"script tags in DOM: 5\" (expected array [\"script tags in DOM:",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/053.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #1\", \"removed script\", \"external ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/056.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/068.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/069.html",
         "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
     ),
     (
@@ -364,24 +223,16 @@ const KNOWN: &[(&str, &str)] = &[
         "needs an iframe with its own document (nested browsing contexts are not built)",
     ),
     (
-        "html/semantics/scripting-1/the-script-element/execution-timing/076.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"dynamically added inline script\", \"end script #1\", \"external scrip",
-    ),
-    (
         "html/semantics/scripting-1/the-script-element/execution-timing/077.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: Cannot read properties of undefined (reading 'removeChild')",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/078.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: adding several types of scripts through the DOM and removing some of them confuses scheduler (slow-loading scripts) : assert_array_equals: l",
+        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/079.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"onload handler\", \"onload ends\", \"javascript: URL\", \"timeout\"] leng",
+        "navigating to a `javascript:` URL through `location` does not run its script",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/081.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end script #1\", \"external script #2\", \"inline script #2\", \"externa",
+        "`TypeError: undefined is not a function` in the page's first script, before `end script #1`: not yet diagnosed",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/082.html",
@@ -389,23 +240,23 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/083.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
+        "needs a nested browsing context (an iframe), which clazel-web does not have",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/084.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
+        "needs a nested browsing context (an iframe), which clazel-web does not have",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/085.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: expected property 0 to be \"external script #2\" but got \"external script #1\" (expected array [\"external script #2\", \"ext",
+        "the runner answers each fetch at once, so the `?pipe=trickle(...)` delay that the expected order depends on is not modelled",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/086.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: expected property 0 to be \"external script #2\" but got \"external script #1\" (expected array [\"external script #2\", \"ext",
+        "the runner answers each fetch at once, so the `?pipe=trickle(...)` delay that the expected order depends on is not modelled",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/088.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: expected property 0 to be \"external script #2\" but got \"external script #1\" (expected array [\"external script #2\", \"ext",
+        "the runner answers each fetch at once, so the `?pipe=trickle(...)` delay that the expected order depends on is not modelled",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/091.html",
@@ -413,7 +264,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/092.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length 2, got [\"external script #1\"] length",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/094.html",
@@ -421,15 +272,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/095.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_unreached: Reached unreachable code",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/096.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/097.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/099.html",
@@ -445,7 +288,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/105.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length 2, got [] length 0",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-defer-import.html",
@@ -489,15 +332,15 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/107-import.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/107-noimport.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/108.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
+        "needs a nested browsing context (an iframe), which clazel-web does not have",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/109.html",
@@ -506,26 +349,6 @@ const KNOWN: &[(&str, &str)] = &[
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/111.html",
         "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: removing async attribute at runtime: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/113.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\"] length 2, got [\"inline script #1\"] length 1",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/116.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/117.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"fragment script #1\", \"end inline script #1\"] length 3, got [\"inlin",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/118.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end inline script #1\", \"external script #1\"] length 3, got [\"inlin",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/119.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end inline script #1\", \"external script #1\"] length 3, got [\"inlin",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/120.html",
@@ -537,107 +360,79 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/123.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length 2, got [] length 0",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/124.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #2\", \"inline script #1\", \"end inline script #2\"] length 3, got [\"inline ",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/125.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length 2, got [] length 0",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/126.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length 2, got [] length 0",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/127.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"end inline script #2\", \"end inline script #1\"]",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/128.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"end inline script #2\", \"inline script #3\", \"en",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/129.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"inline script #3\", \"inline script #4\", \"end in",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/130.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"end inline script #2\", \"end inline script #1\",",
+        "HTMLScriptElement is not bound yet, so `script.src = ...` (and `async`) set a plain property, not the attribute the script element's steps read",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/131.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"inline script #3\"] length 3, got [\"inline scri",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/132.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"external script #1\", \"inline script #2\"] length 3, got [\"inline sc",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/133.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"inline script #3\", \"end inline script #2\", \"in",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/134.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"end inline script #2\", \"external script #1\"] l",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/135.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"end inline script #2\", \"external script #1\"] l",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/136.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length 2, got [] length 0",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/138.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"end inline script #2\"] length 3, got [] length",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/139.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\", \"inline script #1\", \"end inline script #1\"] length 3, got [] leng",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/140.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"external script #1\"] length 2, got [] length 0",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/141.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"end inline script #1\"] length 3, got [] length",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/142.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"end inline script #1\", \"external script #1\", \"inline script #2\"] l",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/143.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"inline script #3\"] length 3, got [] length 0",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/144.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\"] length 1, got [] length 0",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/145.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\"] length 1, got [] length 0",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/146-href.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"external script #1\"] length 1, got [] length 0",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/147.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"inline script #3\", \"inline script #4\"] length ",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/148.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"inline script #1\", \"inline script #2\", \"inline script #4\"] length 3, got [\"inline scri",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/149.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
+        "SVG `script` elements do not run: only the HTML script element's processing model is implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/150-import.html",
@@ -649,15 +444,11 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/non-external-no-import.html",
-        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: assert_array_equals: lengths differ, expected array [\"classic\", \"module\"] length 2, got [\"classic\"] length 1",
+        "an inline module script's result is ready at once here (its module graph is not fetched in a task), so one a script inserts runs before that script ends",
     ),
     (
         "html/semantics/scripting-1/the-script-element/load-error-events-1.html",
         "harness TIMEOUT: src, 200, parser-inserted, no defer, no async: assert_unreached: Error event should not be fired. Reached unreachable code",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/load-error-events-3.html",
-        "document.write from a parser-inserted script: scripts run after the whole page is parsed (Page::for_document), so there is no input stream to write to",
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror-module.html",
@@ -754,10 +545,6 @@ const KNOWN: &[(&str, &str)] = &[
     (
         "html/semantics/scripting-1/the-script-element/script-text.html",
         "harness OK: Getter: assert_equals: expected (string) \"  TEXT  \" but got (undefined) undefined",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/script-type-and-language-js.html",
-        "harness OK: Script should run with type=\"\": assert_equals: expected true but got false",
     ),
     (
         "html/semantics/scripting-1/the-script-element/scripting-enabled.html",
@@ -1005,10 +792,8 @@ fn try_run_page(rel: &str) -> Result<Outcome> {
     let html = page_html(rel, &text);
     let url = format!("{ORIGIN}/{rel}");
     let input: Vec<u32> = html.chars().map(u32::from).collect();
-    let cps: Vec<u32> = url.chars().map(u32::from).collect();
-    let (parsed, _) = parse_real(&NoEnc, &input, cps, true, false);
     let clock = TestClock(Arc::new(Mutex::new(1_000_000)));
-    let mut page = Page::for_document(
+    let mut page = Page::for_input(
         DocumentOptions {
             url,
             encoding: Encoding::Utf8,
@@ -1016,7 +801,8 @@ fn try_run_page(rel: &str) -> Result<Outcome> {
             clock: Box::new(clock.clone()),
             hooks: Box::new(NoHooks),
         },
-        parsed.arena,
+        &input,
+        false,
     )?;
     // A page that never returns to its event loop is stopped after 30 s of
     // the runner's time (it is then the page stopping, with the reason).

@@ -605,7 +605,7 @@ impl Platform for Page {
             Some(v) => node::set_attribute_value(page, e, &name, units_to_points(&v)),
             None => node::remove_attribute_named(page, e, &name),
         }
-        Ok(())
+        crate::scripting::element::run_connected(scope)
     }
 }
 

@@ -107,6 +107,14 @@ not the tier. The conformance evidence is the crate's own
   every operation and reader (the contracts are `src/contract.rs`). It is
   safe Rust with no recursion; a node's children are edited in place, and
   `reparent_children` is linear in the number of moved children.
+- **Proven (`src/check_wf.rs`, Phase 7 item 7.15):** `Arena::check_wf`, a
+  run-time test of `wf` in time linear in the nodes and child links,
+  answers `true` only for a well-formed arena
+  (`check_wf_contract::check_wf_ensures`; the acyclicity witness is built
+  as ghost state along a walk down from the parentless nodes). It is what
+  lets the HTML parser take its document back from a page's scripts, whose
+  bindings are not proven. That it answers `true` for every well-formed
+  arena is not proven; the tests check it on the arenas the operations make.
 - **Independent transcription:** `independent.rs` transcribes DOM "insert",
   "adopt" and "remove" again from the standard's text, and
   `independent_equivalence.rs` proves them equal to the spec on the parser's
