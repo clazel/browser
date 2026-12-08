@@ -11,9 +11,8 @@
 use crate::api::ParseError;
 use crate::ast::{Node, NodeKind, Op};
 use crate::spec::MAX_DEPTH;
-use crate::token::{Tok, lex, name_is, name_is_reserved};
+use crate::token::{LexFn, Tok, is_reserved_always, lex};
 use clazel_js_lexer::spec::{ElementKind, Goal};
-use std::collections::{HashMap, HashSet};
 
 /// The result of a parsing function.
 pub type R<T> = Result<T, ParseError>;
@@ -54,6 +53,8 @@ pub struct Cover {
 pub struct Parser<'a> {
     /// The source text.
     pub src: &'a [u32],
+    /// How tokens are read: [`lex`] (see [`LexFn`]).
+    pub lexer: LexFn,
     /// Annex B.1.1 applies (scripts).
     pub html: bool,
     /// The goal symbol is `Module`.
@@ -72,25 +73,67 @@ pub struct Parser<'a> {
     pub lv: Vec<i32>,
     /// The nesting of recursive calls that each sit inside a node.
     pub depth: usize,
-    /// Nodes that are only valid as a cover grammar (§13.2.5.1's
-    /// `CoverInitializedName`, `()`, `(a,)`, `(...a)`): an error if reachable.
-    pub bad: HashSet<u32>,
-    /// The covers of the parenthesized expressions.
-    pub covers: HashMap<u32, Cover>,
-    /// `CallExpression`s that are `async (...)` with no line terminator before
-    /// the `(`: candidates for the head of an async arrow function.
-    pub async_calls: HashSet<u32>,
-    /// Array and object literals in which a `,` follows a `...` element.
-    pub rest_comma: HashSet<u32>,
+    /// What [`Self::nest`] answers in place of a production past
+    /// [`NEST_LIMIT`]: [`too_deep`] (see [`DeepFn`]).
+    pub deep: DeepFn,
+    /// What the parser remembers of each node, beside the node ([`BAD`],
+    /// [`ASYNC_CALL`], [`REST_COMMA`]), one entry per node of [`Self::nodes`].
+    pub marks: Vec<u8>,
+    /// Some node is marked [`BAD`].
+    pub any_bad: bool,
+    /// The covers of the parenthesized expressions, by node, in increasing
+    /// order of node (each is added when its node is made, and nodes are only
+    /// ever appended).
+    pub covers: Vec<(u32, Cover)>,
+}
+
+/// How many calls of [`Parser::nest`] may be open at once: four per level of
+/// [`MAX_DEPTH`] (an assignment expression whose right side is a function, for
+/// one, opens two within one node). Every cycle of the parser's recursion goes
+/// through [`Parser::nest`] (or is bounded on its own: the precedence climber's
+/// recursion raises its minimum precedence, and the cover conversions recurse
+/// over nodes already made), so this bounds the stack.
+pub const NEST_LIMIT: usize = MAX_DEPTH.saturating_mul(4);
+
+/// A mark of [`Parser::marks`]: the node is only valid as a cover grammar
+/// (§13.2.5.1's `CoverInitializedName`, `()`, `(a,)`, `(...a)`), an error if
+/// reachable.
+pub const BAD: u8 = 1;
+/// A mark of [`Parser::marks`]: a `CallExpression` that is `async (...)` with
+/// no line terminator before the `(`, a candidate for the head of an async
+/// arrow function.
+pub const ASYNC_CALL: u8 = 2;
+/// A mark of [`Parser::marks`]: an array or object literal in which a `,`
+/// follows a `...` element.
+pub const REST_COMMA: u8 = 4;
+
+/// What [`Parser::nest`] answers in place of a production past
+/// [`NEST_LIMIT`]: [`too_deep`] in the shipped parser. The Kani harnesses
+/// (`src/proofs.rs`) put in its place any result a production can have (an
+/// error, or a new node after any tokens), so that a harness at the limit
+/// checks one production's own code for every answer of the productions it
+/// nests, without running them.
+pub type DeepFn = for<'b> fn(&mut Parser<'b>) -> R<u32>;
+
+/// [`ParseError::TooDeep`]: the deviation of phase-7.md item 7.3.
+pub fn too_deep(_: &mut Parser<'_>) -> R<u32> {
+    Err(ParseError::TooDeep)
 }
 
 impl<'a> Parser<'a> {
     /// A parser at the start of `src`.
     pub fn new(src: &'a [u32], module: bool) -> R<Parser<'a>> {
+        Self::with_lexer(src, module, lex)
+    }
+
+    /// A parser at the start of `src` that reads its tokens with `lexer`.
+    pub fn with_lexer(src: &'a [u32], module: bool, lexer: LexFn) -> R<Parser<'a>> {
         let html = !module;
-        let t = lex(src, 0, Goal::InputElementHashbangOrRegExp, html).ok_or(ParseError::Syntax)?;
+        let t =
+            lexer(src, 0, Goal::InputElementHashbangOrRegExp, html).ok_or(ParseError::Syntax)?;
         Ok(Parser {
             src,
+            lexer,
             html,
             module,
             t,
@@ -100,10 +143,10 @@ impl<'a> Parser<'a> {
             gap_events: Vec::new(),
             lv: Vec::new(),
             depth: 0,
-            bad: HashSet::new(),
-            covers: HashMap::new(),
-            async_calls: HashSet::new(),
-            rest_comma: HashSet::new(),
+            deep: too_deep,
+            marks: Vec::new(),
+            any_bad: false,
+            covers: Vec::new(),
         })
     }
 
@@ -115,28 +158,31 @@ impl<'a> Parser<'a> {
             self.rec.push(crate::token::dtok_of(&self.t));
         }
         self.prev_end = self.t.end;
-        let t = lex(self.src, self.t.end, Goal::InputElementDiv, self.html)
-            .ok_or(ParseError::Syntax)?;
+        let t = self.lex_at(self.t.end, Goal::InputElementDiv)?;
         self.t = t;
         Ok(())
     }
 
     /// The token after the current one (read with `InputElementDiv`).
     pub fn peek(&self) -> R<Tok> {
-        lex(self.src, self.t.end, Goal::InputElementDiv, self.html).ok_or(ParseError::Syntax)
+        self.lex_at(self.t.end, Goal::InputElementDiv)
+    }
+
+    /// The token at `pos`, read with `goal`.
+    pub fn lex_at(&self, pos: usize, goal: Goal) -> R<Tok> {
+        (self.lexer)(self.src, pos, goal, self.html).ok_or(ParseError::Syntax)
     }
 
     /// The token after `t`.
     pub fn peek_after(&self, t: &Tok) -> R<Tok> {
-        lex(self.src, t.end, Goal::InputElementDiv, self.html).ok_or(ParseError::Syntax)
+        self.lex_at(t.end, Goal::InputElementDiv)
     }
 
     /// The current `/` or `/=` is the start of a regular expression literal:
     /// read it again with `InputElementRegExp`.
     pub fn relex_regexp(&mut self) -> R<()> {
         let nl = self.t.nl;
-        let mut t = lex(self.src, self.t.start, Goal::InputElementRegExp, self.html)
-            .ok_or(ParseError::Syntax)?;
+        let mut t = self.lex_at(self.t.start, Goal::InputElementRegExp)?;
         t.nl = nl;
         if t.kind != ElementKind::RegularExpressionLiteral {
             return syn();
@@ -149,13 +195,7 @@ impl<'a> Parser<'a> {
     /// `InputElementTemplateTail`.
     pub fn relex_template_tail(&mut self) -> R<()> {
         let nl = self.t.nl;
-        let mut t = lex(
-            self.src,
-            self.t.start,
-            Goal::InputElementTemplateTail,
-            self.html,
-        )
-        .ok_or(ParseError::Syntax)?;
+        let mut t = self.lex_at(self.t.start, Goal::InputElementTemplateTail)?;
         t.nl = nl;
         self.t = t;
         Ok(())
@@ -199,14 +239,14 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Runs `f` one level deeper; [`ParseError::TooDeep`] past [`MAX_DEPTH`].
-    pub fn nest<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+    /// Runs `f` one level deeper; [`ParseError::TooDeep`] past [`NEST_LIMIT`].
+    pub fn nest(&mut self, f: impl FnOnce(&mut Self) -> R<u32>) -> R<u32> {
         // Each nested call sits inside a node, but one node can have two (an
         // assignment expression whose right side is a function), so the counter
         // may be a few times the height: it bounds the stack, and [`crate::check`]
         // applies the exact limit, to the height.
-        if self.depth >= MAX_DEPTH.saturating_mul(4) {
-            return Err(ParseError::TooDeep);
+        if self.depth >= NEST_LIMIT {
+            return (self.deep)(self);
         }
         self.depth = self.depth.saturating_add(1);
         let r = f(self);
@@ -250,7 +290,32 @@ impl<'a> Parser<'a> {
             k => self.lvl_kind(id, k),
         };
         self.lv.push(l);
+        self.marks.push(0);
         id
+    }
+
+    /// Marks node `id` with `m` ([`BAD`], [`ASYNC_CALL`] or [`REST_COMMA`]).
+    pub fn mark(&mut self, id: u32, m: u8) {
+        if let Some(k) = self.marks.get_mut(id as usize) {
+            *k |= m;
+            if m & BAD != 0 {
+                self.any_bad = true;
+            }
+        }
+    }
+
+    /// Node `id` is marked `m`.
+    pub fn marked(&self, id: u32, m: u8) -> bool {
+        self.marks.get(id as usize).is_some_and(|k| k & m != 0)
+    }
+
+    /// The cover of the parenthesized expression `id`, if it has one.
+    pub fn cover(&self, id: u32) -> Option<&Cover> {
+        self.covers
+            .binary_search_by_key(&id, |(k, _)| *k)
+            .ok()
+            .and_then(|i| self.covers.get(i))
+            .map(|(_, c)| c)
     }
 
     /// A node with no children.
@@ -364,21 +429,22 @@ impl<'a> Parser<'a> {
 
     // ----- identifiers ------------------------------------------------
 
-    /// The resolved name `n` is an `Identifier` in context `cx` (§13.1): not a
-    /// `ReservedWord`, except `yield` when `[~Yield]` and `await` when `[~Await]`.
-    pub fn name_ok(n: &[u32], cx: Cx) -> bool {
-        if name_is(n, "yield") {
+    /// A resolved name whose [`crate::token::word`] is `w` is an `Identifier`
+    /// in context `cx` (§13.1): not a `ReservedWord`, except `yield` when
+    /// `[~Yield]` and `await` when `[~Await]`.
+    pub fn word_ok(w: &str, cx: Cx) -> bool {
+        if w == "yield" {
             !cx.y
-        } else if name_is(n, "await") {
+        } else if w == "await" {
             !cx.a
         } else {
-            !name_is_reserved(n)
+            !is_reserved_always(w)
         }
     }
 
     /// The current token can be an `Identifier` in `cx`.
     pub fn ident_ok(&self, cx: Cx) -> bool {
-        self.t.is_name() && Self::name_ok(&self.t.name, cx)
+        self.t.is_name() && Self::word_ok(self.t.word, cx)
     }
 
     /// Parses an `Identifier` as a node of `kind` (`IdentifierReference`,
@@ -394,16 +460,17 @@ impl<'a> Parser<'a> {
 
     /// Whether `id` has any cover-only node reachable (checked at the end).
     pub fn reachable_bad(&self, root: u32) -> bool {
-        if self.bad.is_empty() {
+        if !self.any_bad {
             return false;
         }
         let mut stack = vec![root];
-        let mut seen: HashSet<u32> = HashSet::new();
+        let mut seen = vec![false; self.nodes.len()];
         while let Some(id) = stack.pop() {
-            if !seen.insert(id) {
-                continue;
+            match seen.get_mut(id as usize) {
+                Some(s) if !*s => *s = true,
+                _ => continue,
             }
-            if self.bad.contains(&id) {
+            if self.marked(id, BAD) {
                 return true;
             }
             if let Some(n) = self.node(id) {

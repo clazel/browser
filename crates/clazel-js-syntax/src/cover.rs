@@ -10,12 +10,12 @@ use crate::parser::{Parser, R, syn};
 
 impl<'a> Parser<'a> {
     /// An absent optional symbol at `pos`.
-    fn absent_at(&mut self, pos: usize) -> u32 {
+    pub(crate) fn absent_at(&mut self, pos: usize) -> u32 {
         self.leaf(K::Absent, pos, pos)
     }
 
     /// The children of `id`.
-    fn kids(&self, id: u32) -> Vec<u32> {
+    pub(crate) fn kids(&self, id: u32) -> Vec<u32> {
         self.node(id)
             .map(|n| n.children.clone())
             .unwrap_or_default()
@@ -40,7 +40,7 @@ impl<'a> Parser<'a> {
     }
 
     /// An `AssignmentElement`: a target with an optional initializer.
-    fn as_assign_element(&mut self, c: u32) -> R<u32> {
+    pub(crate) fn as_assign_element(&mut self, c: u32) -> R<u32> {
         let (s, e) = (self.st(c), self.en(c));
         if self.kind(c) == K::AssignmentExpression && self.op(c) == Op::Assign {
             let (t, init) = (self.child(c, 0), self.child(c, 1));
@@ -53,7 +53,7 @@ impl<'a> Parser<'a> {
     }
 
     /// §13.15.5 `ObjectAssignmentPattern` read from an `ObjectLiteral`.
-    fn obj_to_assign(&mut self, id: u32) -> R<u32> {
+    pub(crate) fn obj_to_assign(&mut self, id: u32) -> R<u32> {
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();
@@ -97,7 +97,7 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 (K::PropertyDefinition, Op::Spread) => {
-                    if !last || self.rest_comma.contains(&id) {
+                    if !last || self.marked(id, crate::parser::REST_COMMA) {
                         return syn();
                     }
                     let x = self.child(c, 0);
@@ -115,7 +115,7 @@ impl<'a> Parser<'a> {
     }
 
     /// §13.15.5 `ArrayAssignmentPattern` read from an `ArrayLiteral`.
-    fn arr_to_assign(&mut self, id: u32) -> R<u32> {
+    pub(crate) fn arr_to_assign(&mut self, id: u32) -> R<u32> {
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();
@@ -125,7 +125,7 @@ impl<'a> Parser<'a> {
             match self.kind(c) {
                 K::Elision => out.push(c),
                 K::SpreadElement => {
-                    if !last || self.rest_comma.contains(&id) {
+                    if !last || self.marked(id, crate::parser::REST_COMMA) {
                         return syn();
                     }
                     let t = self.as_assign_target(self.child(c, 0))?;
@@ -169,7 +169,7 @@ impl<'a> Parser<'a> {
     }
 
     /// §14.3.3 `ObjectBindingPattern`.
-    fn obj_to_binding(&mut self, id: u32) -> R<u32> {
+    pub(crate) fn obj_to_binding(&mut self, id: u32) -> R<u32> {
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();
@@ -203,7 +203,7 @@ impl<'a> Parser<'a> {
                     ));
                 }
                 (K::PropertyDefinition, Op::Spread) | (K::AssignmentRestProperty, _) => {
-                    if !last || self.rest_comma.contains(&id) {
+                    if !last || self.marked(id, crate::parser::REST_COMMA) {
                         return syn();
                     }
                     let x = self.child(c, 0);
@@ -221,7 +221,7 @@ impl<'a> Parser<'a> {
     }
 
     /// §14.3.3 `ArrayBindingPattern`.
-    fn arr_to_binding(&mut self, id: u32) -> R<u32> {
+    pub(crate) fn arr_to_binding(&mut self, id: u32) -> R<u32> {
         let kids = self.kids(id);
         let n = kids.len();
         let mut out = Vec::new();
@@ -231,7 +231,7 @@ impl<'a> Parser<'a> {
             match self.kind(c) {
                 K::Elision => out.push(c),
                 K::SpreadElement | K::AssignmentRestElement => {
-                    if !last || self.rest_comma.contains(&id) {
+                    if !last || self.marked(id, crate::parser::REST_COMMA) {
                         return syn();
                     }
                     let t = self.as_binding_target(self.child(c, 0))?;

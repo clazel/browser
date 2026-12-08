@@ -11,9 +11,8 @@
 
 use crate::api::ParseError;
 use crate::ast::{Ast, Node, NodeKind as K, Op};
-use crate::token::{lex, name_is, name_is_reserved_always, name_is_strict_reserved};
+use crate::token::{LexFn, lex, name_is, name_is_reserved_always, name_is_strict_reserved};
 use clazel_js_lexer::spec::Goal;
-use std::collections::HashSet;
 
 /// What the early errors read of the position of a node (`spec::EarlyEnv`).
 #[derive(Clone, Copy)]
@@ -63,6 +62,8 @@ enum Target {
 
 struct Chk<'a> {
     src: &'a [u32],
+    /// How tokens are read: [`lex`] (see [`LexFn`]).
+    lexer: LexFn,
     nodes: &'a [Node],
     /// The labels in scope, and whether each labels an iteration statement.
     labels: Vec<(Vec<u32>, bool)>,
@@ -105,8 +106,20 @@ pub struct EvalContext {
 /// call declared (EvalDeclarationInstantiation step 7). `EvalContext::default()`
 /// is [`check`] itself.
 pub fn check_in(src: &[u32], ast: &Ast, module: bool, cx: &EvalContext) -> Result<(), ParseError> {
+    check_with(src, ast, module, cx, lex)
+}
+
+/// [`check_in`], reading tokens with `lexer` (see [`LexFn`]).
+pub fn check_with(
+    src: &[u32],
+    ast: &Ast,
+    module: bool,
+    cx: &EvalContext,
+    lexer: LexFn,
+) -> Result<(), ParseError> {
     let mut c = Chk {
         src,
+        lexer,
         nodes: &ast.nodes,
         labels: Vec::new(),
         privates: cx.private_names.clone(),
@@ -202,17 +215,44 @@ fn well_formed_utf16(s: &[u32]) -> bool {
     })
 }
 
+/// Some name is in `ns` twice. Sorted, so a long list costs `n log n`.
 fn has_dup(ns: &[Vec<u32>]) -> bool {
-    let mut seen: HashSet<&Vec<u32>> = HashSet::new();
-    ns.iter().any(|n| !seen.insert(n))
+    let mut sorted: Vec<&Vec<u32>> = ns.iter().collect();
+    sorted.sort_unstable();
+    sorted.windows(2).any(|w| matches!(w, [a, b] if a == b))
 }
 
+/// Some name is in both `xs` and `ys`.
 fn intersects(xs: &[Vec<u32>], ys: &[Vec<u32>]) -> bool {
     if xs.is_empty() || ys.is_empty() {
         return false;
     }
-    let set: HashSet<&Vec<u32>> = ys.iter().collect();
-    xs.iter().any(|x| set.contains(x))
+    contains_all_or_any(ys, xs, false)
+}
+
+/// With `all`, every name of `xs` is in `ys`; without, some name is. `ys` is
+/// sorted once, so a long list costs `n log n`.
+fn contains_all_or_any(ys: &[Vec<u32>], xs: &[Vec<u32>], all: bool) -> bool {
+    let mut set: Vec<&Vec<u32>> = ys.iter().collect();
+    set.sort_unstable();
+    let has = |x: &Vec<u32>| set.binary_search(&x).is_ok();
+    if all {
+        xs.iter().all(has)
+    } else {
+        xs.iter().any(has)
+    }
+}
+
+/// Whether `bad` holds of some run of equal keys of `items` once sorted by
+/// key. The sort is stable, so each run keeps the order of `items`; a long
+/// list costs `n log n`.
+fn any_bad_group<T: Copy>(
+    items: &[(&Vec<u32>, T)],
+    bad: impl Fn(&[(&Vec<u32>, T)]) -> bool,
+) -> bool {
+    let mut sorted: Vec<(&Vec<u32>, T)> = items.to_vec();
+    sorted.sort_by(|a, b| a.0.cmp(b.0));
+    sorted.chunk_by(|a, b| a.0 == b.0).any(bad)
 }
 
 impl<'a> Chk<'a> {
@@ -249,7 +289,7 @@ impl<'a> Chk<'a> {
         let Some(n) = self.node(i) else {
             return Vec::new();
         };
-        lex(self.src, n.start, Goal::InputElementDiv, true)
+        (self.lexer)(self.src, n.start, Goal::InputElementDiv, true)
             .map(|t| t.name)
             .unwrap_or_default()
     }
@@ -257,7 +297,7 @@ impl<'a> Chk<'a> {
     /// The first token of node `i`.
     fn tok(&self, i: usize) -> Option<crate::token::Tok> {
         let n = self.node(i)?;
-        lex(self.src, n.start, Goal::InputElementDiv, true)
+        (self.lexer)(self.src, n.start, Goal::InputElementDiv, true)
     }
 
     // ----- static semantics --------------------------------------------
@@ -531,18 +571,15 @@ impl<'a> Chk<'a> {
     }
 
     fn has_forbidden_duplicate(ds: &[Decl], strict: bool) -> bool {
-        let mut index: std::collections::HashMap<&Vec<u32>, Vec<&Decl>> =
-            std::collections::HashMap::new();
-        for d in ds {
-            if index.get(&d.name).is_some_and(|prev| {
-                prev.iter()
-                    .any(|p| !(!strict && p.plain_function && d.plain_function))
-            }) {
-                return true;
-            }
-            index.entry(&d.name).or_default().push(d);
-        }
-        false
+        // Two declarations of one name are an error unless both are plain
+        // functions outside strict mode code: in a run of one name, some pair
+        // is an error when the code is strict or some member is not a plain
+        // function.
+        let items: Vec<(&Vec<u32>, bool)> =
+            ds.iter().map(|d| (&d.name, d.plain_function)).collect();
+        any_bad_group(&items, |run| {
+            run.len() > 1 && (strict || run.iter().any(|(_, plain)| !plain))
+        })
     }
 
     fn plain(ds: &[Decl]) -> Vec<Vec<u32>> {
@@ -682,30 +719,30 @@ impl<'a> Chk<'a> {
             return false;
         }
         // Private names are declared once, except a getter and a setter pair.
-        let mut seen: std::collections::HashMap<Vec<u32>, Vec<(Op, bool, bool)>> =
-            std::collections::HashMap::new();
+        // A run of one name is one element, or a getter and a setter, both
+        // methods, both static or neither.
+        let mut names = Vec::new();
+        let mut entries = Vec::new();
         for c in ks {
             let c = *c as usize;
             let key = self.k(c, 0);
             if self.kd(key) == K::PrivateIdentifier {
-                let nm = self.name(key);
-                let entry = (self.op(c), self.flag(c), self.kd(c) == K::MethodDefinition);
-                if let Some(prev) = seen.get(&nm) {
-                    let ok = prev.len() == 1
-                        && prev.iter().all(|(po, ps, pm)| {
-                            *pm && entry.2
-                                && ((*po == Op::Getter && entry.0 == Op::Setter)
-                                    || (*po == Op::Setter && entry.0 == Op::Getter))
-                                && *ps == entry.1
-                        });
-                    if !ok {
-                        return false;
-                    }
-                }
-                seen.entry(nm).or_default().push(entry);
+                names.push(self.name(key));
+                entries.push((self.op(c), self.flag(c), self.kd(c) == K::MethodDefinition));
             }
         }
-        true
+        let items: Vec<_> = names.iter().zip(entries.iter().copied()).collect();
+        !any_bad_group(&items, |run| match run {
+            [] | [_] => false,
+            [(_, (po, ps, pm)), (_, (eo, es, em))] => {
+                !(*pm
+                    && *em
+                    && ((*po == Op::Getter && *eo == Op::Setter)
+                        || (*po == Op::Setter && *eo == Op::Getter))
+                    && ps == es)
+            }
+            _ => true,
+        })
     }
 
     fn private_declared(&self, nm: &[u32]) -> bool {
@@ -1024,8 +1061,7 @@ impl<'a> Chk<'a> {
         }
         let mut declared = Self::plain(&self.lex_names_list(ks, 0, false));
         self.var_names_list(n, ks, 0, &mut declared);
-        let set: HashSet<&Vec<u32>> = declared.iter().collect();
-        local.iter().all(|l| set.contains(l))
+        contains_all_or_any(&declared, &local, true)
     }
 
     // ----- the environment of the children -----------------------------

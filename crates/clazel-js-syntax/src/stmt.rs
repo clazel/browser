@@ -63,11 +63,11 @@ impl<'a> Parser<'a> {
         let nx = self.peek()?;
         Ok(nx.is_p("[")
             || nx.is_p("{")
-            || (nx.is_name() && !crate::token::is_reserved_always(word_of(&nx.name))))
+            || (nx.is_name() && !crate::token::is_reserved_always(nx.word)))
     }
 
     /// `{ StatementList? }`, the items up to the `}` (not consumed).
-    fn parse_items_until_brace(&mut self, cx: Cx) -> R<Vec<u32>> {
+    pub(crate) fn parse_items_until_brace(&mut self, cx: Cx) -> R<Vec<u32>> {
         let mut items = Vec::new();
         while !self.t.is_p("}") {
             if self.t.eof {
@@ -79,7 +79,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `Block` (§14.2).
-    fn parse_block(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_block(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.expect_p("{")?;
         let items = self.parse_items_until_brace(cx)?;
@@ -89,7 +89,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `LexicalDeclaration` (§14.3.1).
-    fn parse_lexical(&mut self, cx: Cx, op: Op) -> R<u32> {
+    pub(crate) fn parse_lexical(&mut self, cx: Cx, op: Op) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
@@ -129,7 +129,7 @@ impl<'a> Parser<'a> {
 
     /// The body of an `if` or a labelled statement: a `Statement`, or (Annex
     /// B.3.2, B.3.3) a `FunctionDeclaration`.
-    fn parse_stmt_or_function(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_stmt_or_function(&mut self, cx: Cx) -> R<u32> {
         if self.t.is_w("function") {
             let nx = self.peek()?;
             if nx.is_p("*") {
@@ -140,7 +140,7 @@ impl<'a> Parser<'a> {
         self.parse_statement(cx)
     }
 
-    fn parse_statement_inner(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_statement_inner(&mut self, cx: Cx) -> R<u32> {
         if self.t.eof {
             return syn();
         }
@@ -213,7 +213,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `VariableStatement` (§14.3.2).
-    fn parse_var_statement(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_var_statement(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
@@ -226,7 +226,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `( Expression )`, the head of `if`, `while`, `with` and `switch`.
-    fn parse_paren_head(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_paren_head(&mut self, cx: Cx) -> R<u32> {
         self.expect_p("(")?;
         let e = self.parse_expression(cx.with_in(true))?;
         self.expect_p(")")?;
@@ -234,7 +234,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `IfStatement` (§14.6).
-    fn parse_if(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_if(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let test = self.parse_paren_head(cx)?;
@@ -257,7 +257,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `DoWhileStatement` (§14.7.2), with §12.10.1's third rule for the `;`.
-    fn parse_do(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_do(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let body = self.parse_statement(cx)?;
@@ -283,7 +283,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `WhileStatement` (§14.7.3).
-    fn parse_while(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_while(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let test = self.parse_paren_head(cx)?;
@@ -300,7 +300,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `WithStatement` (§14.11).
-    fn parse_with(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_with(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let obj = self.parse_paren_head(cx)?;
@@ -317,7 +317,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ContinueStatement` and `BreakStatement` (§14.8, §14.9).
-    fn parse_jump(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_jump(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         let kind = if self.t.is_w("continue") {
             K::ContinueStatement
@@ -335,7 +335,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ReturnStatement` (§14.10).
-    fn parse_return(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_return(&mut self, cx: Cx) -> R<u32> {
         if !cx.r {
             return syn();
         }
@@ -351,7 +351,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ThrowStatement` (§14.14).
-    fn parse_throw(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_throw(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         if self.t.nl {
@@ -363,7 +363,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `SwitchStatement` (§14.12).
-    fn parse_switch(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_switch(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let disc = self.parse_paren_head(cx)?;
@@ -404,7 +404,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `TryStatement` (§14.15).
-    fn parse_try(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_try(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let block = self.parse_block(cx)?;
@@ -451,7 +451,7 @@ impl<'a> Parser<'a> {
     // ----- for (§14.7.4, §14.7.5) --------------------------------------
 
     /// `for ( ... ) Statement` in all its forms.
-    fn parse_for(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_for(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let is_await = if self.t.is_w("await") {
@@ -586,13 +586,13 @@ impl<'a> Parser<'a> {
     }
 
     /// After a classic `for`'s initializer (not a `LexicalDeclaration`): the `;`.
-    fn parse_for_rest(&mut self, cx: Cx, start: usize, init: u32) -> R<u32> {
+    pub(crate) fn parse_for_rest(&mut self, cx: Cx, start: usize, init: u32) -> R<u32> {
         self.expect_p(";")?;
         self.parse_for_after_init(cx, start, init, true)
     }
 
     /// The test, the update and the body of a classic `for`.
-    fn parse_for_after_init(
+    pub(crate) fn parse_for_after_init(
         &mut self,
         cx: Cx,
         start: usize,
@@ -625,7 +625,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `for ( head in/of expression ) Statement`, at the `in` or `of`.
-    fn parse_for_in_of(
+    pub(crate) fn parse_for_in_of(
         &mut self,
         cx: Cx,
         start: usize,
@@ -688,7 +688,7 @@ impl<'a> Parser<'a> {
         ))
     }
 
-    fn parse_array_binding(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_array_binding(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let mut kids = Vec::new();
@@ -723,7 +723,7 @@ impl<'a> Parser<'a> {
         Ok(self.mk(K::ArrayBindingPattern, Op::None, false, start, end, kids))
     }
 
-    fn parse_object_binding(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_object_binding(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let mut kids = Vec::new();
@@ -832,7 +832,7 @@ impl<'a> Parser<'a> {
         self.nest(|p| p.parse_function_inner(cx, async_start, is_expr, deflt))
     }
 
-    fn parse_function_inner(
+    pub(crate) fn parse_function_inner(
         &mut self,
         cx: Cx,
         async_start: Option<usize>,
@@ -926,7 +926,7 @@ impl<'a> Parser<'a> {
         self.nest(|p| p.parse_class_inner(cx, is_expr, deflt))
     }
 
-    fn parse_class_inner(&mut self, cx: Cx, is_expr: bool, deflt: bool) -> R<u32> {
+    pub(crate) fn parse_class_inner(&mut self, cx: Cx, is_expr: bool, deflt: bool) -> R<u32> {
         let start = self.t.start;
         self.expect_w("class")?;
         let name = if self.t.is_name() && self.ident_ok(cx) {
@@ -960,7 +960,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ClassBody`.
-    fn parse_class_body(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_class_body(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.expect_p("{")?;
         let mut kids = Vec::new();
@@ -980,7 +980,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ClassElementName`: a `PropertyName` or a `PrivateIdentifier`.
-    fn parse_class_element_name(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_class_element_name(&mut self, cx: Cx) -> R<u32> {
         if self.t.kind == ElementKind::PrivateIdentifier && !self.t.eof {
             let (s, e) = (self.t.start, self.t.end);
             self.bump()?;
@@ -991,7 +991,7 @@ impl<'a> Parser<'a> {
     }
 
     /// One `ClassElement` that is not `;`.
-    fn parse_class_element(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_class_element(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         let mut is_static = false;
         if self.t.is_w("static") {
@@ -1078,52 +1078,4 @@ impl<'a> Parser<'a> {
             vec![name, init],
         ))
     }
-}
-
-/// The ASCII word `n` as a `&str` if it is short and ASCII, `""` otherwise.
-fn word_of(n: &[u32]) -> &'static str {
-    const RESERVED: &[&str] = &[
-        "break",
-        "case",
-        "catch",
-        "class",
-        "const",
-        "continue",
-        "debugger",
-        "default",
-        "delete",
-        "do",
-        "else",
-        "enum",
-        "export",
-        "extends",
-        "false",
-        "finally",
-        "for",
-        "function",
-        "if",
-        "import",
-        "in",
-        "instanceof",
-        "new",
-        "null",
-        "return",
-        "super",
-        "switch",
-        "this",
-        "throw",
-        "true",
-        "try",
-        "typeof",
-        "var",
-        "void",
-        "while",
-        "with",
-    ];
-    for w in RESERVED {
-        if crate::token::name_is(n, w) {
-            return w;
-        }
-    }
-    ""
 }

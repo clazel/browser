@@ -20,7 +20,7 @@ impl<'a> Parser<'a> {
     }
 
     /// An `IdentifierName` or a `StringLiteral`: a `ModuleExportName`.
-    fn parse_module_export_name(&mut self) -> R<u32> {
+    pub(crate) fn parse_module_export_name(&mut self) -> R<u32> {
         let (s, e) = (self.t.start, self.t.end);
         if self.t.is_name() {
             self.bump()?;
@@ -34,7 +34,7 @@ impl<'a> Parser<'a> {
     }
 
     /// A `StringLiteral` (the `ModuleSpecifier`).
-    fn parse_module_specifier(&mut self) -> R<u32> {
+    pub(crate) fn parse_module_specifier(&mut self) -> R<u32> {
         if self.t.kind != ElementKind::StringLiteral || self.t.eof {
             return syn();
         }
@@ -44,7 +44,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `WithClause?`: `with { ... }`, or an absent one.
-    fn parse_with_clause(&mut self) -> R<u32> {
+    pub(crate) fn parse_with_clause(&mut self) -> R<u32> {
         if !self.t.is_w("with") {
             return Ok(self.absent());
         }
@@ -72,7 +72,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ImportDeclaration` (§16.2.2).
-    fn parse_import(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_import(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         if self.t.kind == ElementKind::StringLiteral && !self.t.eof {
@@ -130,7 +130,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `NameSpaceImport` or `NamedImports`.
-    fn parse_import_named_or_ns(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_import_named_or_ns(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         if self.t.is_p("*") {
             self.bump()?;
@@ -158,7 +158,7 @@ impl<'a> Parser<'a> {
                 let end = self.en(b);
                 kids.push(self.mk(K::ImportSpecifier, Op::None, false, ss, end, vec![first, b]));
             } else {
-                if is_str || !Self::name_ok(&name_tok.name, cx) {
+                if is_str || !Self::word_ok(name_tok.word, cx) {
                     return syn();
                 }
                 let (s, e) = (self.st(first), self.en(first));
@@ -177,7 +177,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `NamedExports`: `{ ExportSpecifier, ... }`.
-    fn parse_named_exports(&mut self) -> R<u32> {
+    pub(crate) fn parse_named_exports(&mut self) -> R<u32> {
         let start = self.t.start;
         self.expect_p("{")?;
         let mut kids = Vec::new();
@@ -213,7 +213,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ExportDeclaration` (§16.2.3).
-    fn parse_export(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_export(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let mk = |p: &mut Self, op: Op, end: usize, kids: Vec<u32>| {

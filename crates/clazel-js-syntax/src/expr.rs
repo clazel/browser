@@ -46,7 +46,7 @@ impl<'a> Parser<'a> {
         self.nest(|p| p.parse_assign_inner(cx))
     }
 
-    fn parse_assign_inner(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_assign_inner(&mut self, cx: Cx) -> R<u32> {
         if cx.y && self.t.is_w("yield") {
             return self.parse_yield(cx);
         }
@@ -95,7 +95,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The assignment operator at the current token.
-    fn assign_op(&self) -> Option<Op> {
+    pub(crate) fn assign_op(&self) -> Option<Op> {
         if self.t.eof
             || !matches!(
                 self.t.kind,
@@ -126,7 +126,7 @@ impl<'a> Parser<'a> {
     }
 
     /// §15.5 `YieldExpression`.
-    fn parse_yield(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_yield(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         let kw_end = self.t.end;
         self.bump()?;
@@ -162,7 +162,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `ConditionalExpression` (§13.14).
-    fn parse_cond(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_cond(&mut self, cx: Cx) -> R<u32> {
         let test = self.parse_binary(cx, 0)?;
         if !self.t.is_p("?") {
             return Ok(test);
@@ -185,7 +185,7 @@ impl<'a> Parser<'a> {
     /// The binary operator at the current token and its precedence (§13.6 to
     /// §13.13: `??` 0, `||` 1, `&&` 2, `|` 3, `^` 4, `&` 5, equality 6,
     /// relational 7, shift 8, additive 9, multiplicative 10).
-    fn binary_op(&self, cx: Cx) -> Option<(K, Op, u8)> {
+    pub(crate) fn binary_op(&self, cx: Cx) -> Option<(K, Op, u8)> {
         if self.t.eof {
             return None;
         }
@@ -230,7 +230,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The binary operators of precedence at least `min` (precedence climbing).
-    fn parse_binary(&mut self, cx: Cx, min: u8) -> R<u32> {
+    pub(crate) fn parse_binary(&mut self, cx: Cx, min: u8) -> R<u32> {
         let mut left = if self.t.kind == ElementKind::PrivateIdentifier && !self.t.eof {
             // §13.10 `RelationalExpression : PrivateIdentifier in ShiftExpression`.
             let nx = self.peek()?;
@@ -279,7 +279,7 @@ impl<'a> Parser<'a> {
 
     /// `ExponentiationExpression` (§13.6): `UpdateExpression ** ExponentiationExpression`
     /// or a `UnaryExpression`.
-    fn parse_exp(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_exp(&mut self, cx: Cx) -> R<u32> {
         let u = self.parse_unary(cx)?;
         if !self.t.is_p("**") {
             return Ok(u);
@@ -301,7 +301,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `UnaryExpression` (§13.5), `UpdateExpression` (§13.4), `AwaitExpression`.
-    fn parse_unary(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_unary(&mut self, cx: Cx) -> R<u32> {
         if self.t.eof {
             return syn();
         }
@@ -401,7 +401,7 @@ impl<'a> Parser<'a> {
                 }
                 let call = self.mk(K::CallExpression, Op::None, false, s, en, vec![e, args]);
                 if callee_is_async {
-                    self.async_calls.insert(call);
+                    self.mark(call, crate::parser::ASYNC_CALL);
                 }
                 e = call;
             } else if self.t.kind == ElementKind::Template(TemplateKind::NoSubstitution)
@@ -418,7 +418,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `MemberExpression . IdentifierName` and `. PrivateIdentifier`.
-    fn parse_dot(&mut self, obj: u32) -> R<u32> {
+    pub(crate) fn parse_dot(&mut self, obj: u32) -> R<u32> {
         if !matches!(self.lvl(obj), 15 | 17) {
             return syn();
         }
@@ -437,7 +437,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `MemberExpression [ Expression ]`.
-    fn parse_bracket(&mut self, cx: Cx, obj: u32) -> R<u32> {
+    pub(crate) fn parse_bracket(&mut self, cx: Cx, obj: u32) -> R<u32> {
         if !matches!(self.lvl(obj), 15 | 17) {
             return syn();
         }
@@ -457,7 +457,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `MemberExpression TemplateLiteral[+Tagged]`.
-    fn parse_tagged(&mut self, cx: Cx, tag: u32) -> R<u32> {
+    pub(crate) fn parse_tagged(&mut self, cx: Cx, tag: u32) -> R<u32> {
         if !matches!(self.lvl(tag), 15 | 17) {
             return syn();
         }
@@ -467,7 +467,7 @@ impl<'a> Parser<'a> {
     }
 
     /// §13.3.9 `OptionalExpression`: the base and then its links.
-    fn parse_optional(&mut self, cx: Cx, base: u32) -> R<u32> {
+    pub(crate) fn parse_optional(&mut self, cx: Cx, base: u32) -> R<u32> {
         if !matches!(self.lvl(base), 15 | 17) {
             return syn();
         }
@@ -571,7 +571,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `new` (§13.3.5, §13.3.12).
-    fn parse_new(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_new(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         if self.t.is_p(".") {
@@ -610,7 +610,7 @@ impl<'a> Parser<'a> {
     }
 
     /// The `MemberExpression` that is the callee of `new`: no call, no `?.`.
-    fn parse_member_no_call(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_member_no_call(&mut self, cx: Cx) -> R<u32> {
         let mut e = if self.t.is_w("new") {
             self.nest(|p| p.parse_new(cx))?
         } else if self.t.is_w("super") {
@@ -648,7 +648,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `super . IdentifierName`, `super [ Expression ]` and `super Arguments` (§13.3.7).
-    fn parse_super(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_super(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         if self.t.is_p("(") {
@@ -676,7 +676,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `import ( ... )` and `import . meta` (§13.3.10, §13.3.12).
-    fn parse_import_expr(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_import_expr(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         if self.t.is_p(".") {
@@ -811,7 +811,7 @@ impl<'a> Parser<'a> {
 
     /// `( ... )`: a `ParenthesizedExpression`, or the cover of an arrow
     /// function's parameters (§13.2.9).
-    fn parse_paren(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_paren(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
@@ -876,14 +876,14 @@ impl<'a> Parser<'a> {
             children,
         );
         if cover_items.is_empty() || trailing || has_rest {
-            self.bad.insert(id);
+            self.mark(id, crate::parser::BAD);
         }
-        self.covers.insert(id, Cover { items: cover_items });
+        self.covers.push((id, Cover { items: cover_items }));
         Ok(id)
     }
 
     /// `ArrayLiteral` (§13.2.4).
-    fn parse_array(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_array(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let cxi = cx.with_in(true);
@@ -923,13 +923,13 @@ impl<'a> Parser<'a> {
         self.bump()?;
         let id = self.mk(K::ArrayLiteral, Op::None, false, start, end, kids);
         if rest_comma {
-            self.rest_comma.insert(id);
+            self.mark(id, crate::parser::REST_COMMA);
         }
         Ok(id)
     }
 
     /// `ObjectLiteral` (§13.2.5).
-    fn parse_object(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_object(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let mut kids = Vec::new();
@@ -954,7 +954,7 @@ impl<'a> Parser<'a> {
         self.bump()?;
         let id = self.mk(K::ObjectLiteral, Op::None, false, start, end, kids);
         if rest_comma {
-            self.rest_comma.insert(id);
+            self.mark(id, crate::parser::REST_COMMA);
         }
         Ok(id)
     }
@@ -997,7 +997,7 @@ impl<'a> Parser<'a> {
     }
 
     /// One `PropertyDefinition` or `MethodDefinition` of an object literal.
-    fn parse_property(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_property(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         if self.t.is_p("...") {
             self.bump()?;
@@ -1062,7 +1062,7 @@ impl<'a> Parser<'a> {
                         end,
                         vec![id, init],
                     );
-                    self.bad.insert(n);
+                    self.mark(n, crate::parser::BAD);
                     return Ok(n);
                 }
                 let end = self.en(id);
@@ -1096,7 +1096,7 @@ impl<'a> Parser<'a> {
     // ----- Arrow functions (§15.3, §15.9) ------------------------------
 
     /// `async x => ...`, at `async`.
-    fn parse_async_ident_arrow(&mut self, cx: Cx) -> R<u32> {
+    pub(crate) fn parse_async_ident_arrow(&mut self, cx: Cx) -> R<u32> {
         let start = self.t.start;
         self.bump()?;
         let p = self.parse_ident(K::BindingIdentifier, Cx { a: true, ..cx })?;
@@ -1105,7 +1105,13 @@ impl<'a> Parser<'a> {
 
     /// From `=>` on, with the parameters `params` (a `BindingIdentifier` or
     /// `FormalParameters`) already parsed; `start` is where the function starts.
-    fn parse_arrow_rest(&mut self, cx: Cx, params: u32, start: usize, is_async: bool) -> R<u32> {
+    pub(crate) fn parse_arrow_rest(
+        &mut self,
+        cx: Cx,
+        params: u32,
+        start: usize,
+        is_async: bool,
+    ) -> R<u32> {
         if !self.t.is_p("=>") || self.t.nl {
             return syn();
         }
@@ -1127,21 +1133,19 @@ impl<'a> Parser<'a> {
     }
 
     /// `lhs =>`: `lhs` is a parenthesized cover or an `async (...)` call.
-    fn parse_arrow_from_cover(&mut self, cx: Cx, lhs: u32) -> R<u32> {
+    pub(crate) fn parse_arrow_from_cover(&mut self, cx: Cx, lhs: u32) -> R<u32> {
         if self.t.nl {
             return syn();
         }
-        if self.kind(lhs) == K::ParenthesizedExpression && self.covers.contains_key(&lhs) {
-            let items = self
-                .covers
-                .get(&lhs)
-                .map(|c| c.items.clone())
-                .unwrap_or_default();
+        if self.kind(lhs) == K::ParenthesizedExpression
+            && let Some(c) = self.cover(lhs)
+        {
+            let items = c.items.clone();
             let (s, e) = (self.st(lhs), self.en(lhs));
             let params = self.cover_to_params(&items, s, e)?;
             return self.parse_arrow_rest(cx, params, s, false);
         }
-        if self.kind(lhs) == K::CallExpression && self.async_calls.contains(&lhs) {
+        if self.kind(lhs) == K::CallExpression && self.marked(lhs, crate::parser::ASYNC_CALL) {
             let callee = self.child(lhs, 0);
             let args = self.child(lhs, 1);
             let start = self.st(callee);
@@ -1171,12 +1175,12 @@ impl<'a> Parser<'a> {
     }
 
     /// Whether the `Arguments` node `args` ends with a `,` before its `)`.
-    fn args_trailing_comma(&self, args: u32) -> bool {
+    pub(crate) fn args_trailing_comma(&self, args: u32) -> bool {
         let Some(last) = self.node(args).and_then(|n| n.children.last().copied()) else {
             return false;
         };
         let e = self.en(last);
-        crate::token::lex(
+        (self.lexer)(
             self.src,
             e,
             clazel_js_lexer::spec::Goal::InputElementDiv,
@@ -1187,7 +1191,7 @@ impl<'a> Parser<'a> {
 
     /// The `FormalParameters` node of an arrow function, from the items of its
     /// cover (`span`: the `(` to the `)`).
-    fn cover_to_params(&mut self, items: &[u32], s: usize, e: usize) -> R<u32> {
+    pub(crate) fn cover_to_params(&mut self, items: &[u32], s: usize, e: usize) -> R<u32> {
         let mut out = Vec::new();
         let n = items.len();
         for (k, it) in items.iter().enumerate() {

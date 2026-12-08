@@ -27,6 +27,10 @@ pub struct Tok {
     /// For an `IdentifierName` or `PrivateIdentifier`, its code points with
     /// the escapes resolved.
     pub name: Vec<u32>,
+    /// [`word`] of [`Self::name`]: the word of [`WORDS`] the resolved name
+    /// is, escaped or not, `""` if none. The parser reads the name only
+    /// through this (whether it is reserved, `yield` or `await`).
+    pub word: &'static str,
     /// An `IdentifierName` or `PrivateIdentifier` with a `UnicodeEscapeSequence`.
     pub escaped: bool,
     /// A `NumericLiteral` that is a BigInt.
@@ -38,7 +42,7 @@ pub struct Tok {
 }
 
 /// The words the parser compares tokens with.
-const WORDS: &[&str] = &[
+pub const WORDS: &[&str] = &[
     "await",
     "break",
     "case",
@@ -101,26 +105,181 @@ const WORDS: &[&str] = &[
 ];
 
 /// The punctuators.
-const PUNCTS: &[&str] = &[
+pub const PUNCTS: &[&str] = &[
     "{", "(", ")", "[", "]", ".", "...", ";", ",", "<", ">", "<=", ">=", "==", "!=", "===", "!==",
     "+", "-", "*", "%", "**", "++", "--", "<<", ">>", ">>>", "&", "|", "^", "!", "~", "&&", "||",
     "??", "?", "?.", ":", "=", "+=", "-=", "*=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "|=",
     "^=", "&&=", "||=", "??=", "=>", "/", "/=", "}",
 ];
 
-/// The interned form of `text` among `table`, `""` if not there.
-fn intern(text: &[u32], table: &'static [&'static str]) -> &'static str {
-    for w in table {
-        if name_is(text, w) {
-            return w;
-        }
+/// The word of [`WORDS`] that `text` is, `""` if none: the entry of [`WORDS`] with
+/// those code points (`tests/parser.rs` checks every entry), written as one
+/// `match` on the code points, with no loop for a Kani harness to unwind once
+/// per word.
+pub fn word(text: &[u32]) -> &'static str {
+    match text {
+        [0x61, 0x77, 0x61, 0x69, 0x74] => "await",
+        [0x62, 0x72, 0x65, 0x61, 0x6B] => "break",
+        [0x63, 0x61, 0x73, 0x65] => "case",
+        [0x63, 0x61, 0x74, 0x63, 0x68] => "catch",
+        [0x63, 0x6C, 0x61, 0x73, 0x73] => "class",
+        [0x63, 0x6F, 0x6E, 0x73, 0x74] => "const",
+        [0x63, 0x6F, 0x6E, 0x74, 0x69, 0x6E, 0x75, 0x65] => "continue",
+        [0x64, 0x65, 0x62, 0x75, 0x67, 0x67, 0x65, 0x72] => "debugger",
+        [0x64, 0x65, 0x66, 0x61, 0x75, 0x6C, 0x74] => "default",
+        [0x64, 0x65, 0x6C, 0x65, 0x74, 0x65] => "delete",
+        [0x64, 0x6F] => "do",
+        [0x65, 0x6C, 0x73, 0x65] => "else",
+        [0x65, 0x6E, 0x75, 0x6D] => "enum",
+        [0x65, 0x78, 0x70, 0x6F, 0x72, 0x74] => "export",
+        [0x65, 0x78, 0x74, 0x65, 0x6E, 0x64, 0x73] => "extends",
+        [0x66, 0x61, 0x6C, 0x73, 0x65] => "false",
+        [0x66, 0x69, 0x6E, 0x61, 0x6C, 0x6C, 0x79] => "finally",
+        [0x66, 0x6F, 0x72] => "for",
+        [0x66, 0x75, 0x6E, 0x63, 0x74, 0x69, 0x6F, 0x6E] => "function",
+        [0x69, 0x66] => "if",
+        [0x69, 0x6D, 0x70, 0x6F, 0x72, 0x74] => "import",
+        [0x69, 0x6E] => "in",
+        [0x69, 0x6E, 0x73, 0x74, 0x61, 0x6E, 0x63, 0x65, 0x6F, 0x66] => "instanceof",
+        [0x6E, 0x65, 0x77] => "new",
+        [0x6E, 0x75, 0x6C, 0x6C] => "null",
+        [0x72, 0x65, 0x74, 0x75, 0x72, 0x6E] => "return",
+        [0x73, 0x75, 0x70, 0x65, 0x72] => "super",
+        [0x73, 0x77, 0x69, 0x74, 0x63, 0x68] => "switch",
+        [0x74, 0x68, 0x69, 0x73] => "this",
+        [0x74, 0x68, 0x72, 0x6F, 0x77] => "throw",
+        [0x74, 0x72, 0x75, 0x65] => "true",
+        [0x74, 0x72, 0x79] => "try",
+        [0x74, 0x79, 0x70, 0x65, 0x6F, 0x66] => "typeof",
+        [0x76, 0x61, 0x72] => "var",
+        [0x76, 0x6F, 0x69, 0x64] => "void",
+        [0x77, 0x68, 0x69, 0x6C, 0x65] => "while",
+        [0x77, 0x69, 0x74, 0x68] => "with",
+        [0x79, 0x69, 0x65, 0x6C, 0x64] => "yield",
+        [0x6C, 0x65, 0x74] => "let",
+        [0x73, 0x74, 0x61, 0x74, 0x69, 0x63] => "static",
+        [0x61, 0x73, 0x79, 0x6E, 0x63] => "async",
+        [0x6F, 0x66] => "of",
+        [0x67, 0x65, 0x74] => "get",
+        [0x73, 0x65, 0x74] => "set",
+        [0x66, 0x72, 0x6F, 0x6D] => "from",
+        [0x61, 0x73] => "as",
+        [0x74, 0x61, 0x72, 0x67, 0x65, 0x74] => "target",
+        [0x6D, 0x65, 0x74, 0x61] => "meta",
+        [0x69, 0x6D, 0x70, 0x6C, 0x65, 0x6D, 0x65, 0x6E, 0x74, 0x73] => "implements",
+        [0x69, 0x6E, 0x74, 0x65, 0x72, 0x66, 0x61, 0x63, 0x65] => "interface",
+        [0x70, 0x61, 0x63, 0x6B, 0x61, 0x67, 0x65] => "package",
+        [0x70, 0x72, 0x69, 0x76, 0x61, 0x74, 0x65] => "private",
+        [0x70, 0x72, 0x6F, 0x74, 0x65, 0x63, 0x74, 0x65, 0x64] => "protected",
+        [0x70, 0x75, 0x62, 0x6C, 0x69, 0x63] => "public",
+        [0x65, 0x76, 0x61, 0x6C] => "eval",
+        [0x61, 0x72, 0x67, 0x75, 0x6D, 0x65, 0x6E, 0x74, 0x73] => "arguments",
+        [
+            0x63,
+            0x6F,
+            0x6E,
+            0x73,
+            0x74,
+            0x72,
+            0x75,
+            0x63,
+            0x74,
+            0x6F,
+            0x72,
+        ] => "constructor",
+        [0x70, 0x72, 0x6F, 0x74, 0x6F, 0x74, 0x79, 0x70, 0x65] => "prototype",
+        [0x5F, 0x5F, 0x70, 0x72, 0x6F, 0x74, 0x6F, 0x5F, 0x5F] => "__proto__",
+        _ => "",
     }
-    ""
 }
 
-/// Lexes the token at `pos` with `goal`; `None` is a lexical error.
+/// The punctuator of [`PUNCTS`] that `text` is, `""` if none: the entry of
+/// [`PUNCTS`] with those code points, as one `match` (see [`word`]).
+pub fn punct(text: &[u32]) -> &'static str {
+    match text {
+        [0x7B] => "{",
+        [0x28] => "(",
+        [0x29] => ")",
+        [0x5B] => "[",
+        [0x5D] => "]",
+        [0x2E] => ".",
+        [0x2E, 0x2E, 0x2E] => "...",
+        [0x3B] => ";",
+        [0x2C] => ",",
+        [0x3C] => "<",
+        [0x3E] => ">",
+        [0x3C, 0x3D] => "<=",
+        [0x3E, 0x3D] => ">=",
+        [0x3D, 0x3D] => "==",
+        [0x21, 0x3D] => "!=",
+        [0x3D, 0x3D, 0x3D] => "===",
+        [0x21, 0x3D, 0x3D] => "!==",
+        [0x2B] => "+",
+        [0x2D] => "-",
+        [0x2A] => "*",
+        [0x25] => "%",
+        [0x2A, 0x2A] => "**",
+        [0x2B, 0x2B] => "++",
+        [0x2D, 0x2D] => "--",
+        [0x3C, 0x3C] => "<<",
+        [0x3E, 0x3E] => ">>",
+        [0x3E, 0x3E, 0x3E] => ">>>",
+        [0x26] => "&",
+        [0x7C] => "|",
+        [0x5E] => "^",
+        [0x21] => "!",
+        [0x7E] => "~",
+        [0x26, 0x26] => "&&",
+        [0x7C, 0x7C] => "||",
+        [0x3F, 0x3F] => "??",
+        [0x3F] => "?",
+        [0x3F, 0x2E] => "?.",
+        [0x3A] => ":",
+        [0x3D] => "=",
+        [0x2B, 0x3D] => "+=",
+        [0x2D, 0x3D] => "-=",
+        [0x2A, 0x3D] => "*=",
+        [0x25, 0x3D] => "%=",
+        [0x2A, 0x2A, 0x3D] => "**=",
+        [0x3C, 0x3C, 0x3D] => "<<=",
+        [0x3E, 0x3E, 0x3D] => ">>=",
+        [0x3E, 0x3E, 0x3E, 0x3D] => ">>>=",
+        [0x26, 0x3D] => "&=",
+        [0x7C, 0x3D] => "|=",
+        [0x5E, 0x3D] => "^=",
+        [0x26, 0x26, 0x3D] => "&&=",
+        [0x7C, 0x7C, 0x3D] => "||=",
+        [0x3F, 0x3F, 0x3D] => "??=",
+        [0x3D, 0x3E] => "=>",
+        [0x2F] => "/",
+        [0x2F, 0x3D] => "/=",
+        [0x7D] => "}",
+        _ => "",
+    }
+}
+
+/// How the parser reads a token: [`lex`] in the shipped parser. The Kani
+/// harnesses (`src/proofs.rs`) put in its place a function that returns any
+/// token [`lex`] can return (the lexer's proven contract, `next_token_proven`
+/// of `clazel-js-lexer`: `pos <= start < end <= src.len()`, or the end of the
+/// input at `src.len()`, or an error), so that a harness over the grammar does
+/// not run the lexer, which is proven on its own (tier 2).
+pub type LexFn = fn(&[u32], usize, Goal, bool) -> Option<Tok>;
+
+/// Lexes the token at `pos` with `goal`; `None` is a lexical error, and the
+/// answer for a `pos` past the end of `src`, which the lexer's contract
+/// excludes (`next_token` requires `pos <= src.len()`).
 pub fn lex(src: &[u32], pos: usize, goal: Goal, html: bool) -> Option<Tok> {
+    if pos > src.len() {
+        return None;
+    }
     let r = next_token(src, pos, goal, html).ok()?;
+    tok_of(src, r)
+}
+
+/// The parser's token for the lexer's result `r` on `src` (`None` if the
+/// token's span is not inside `src`, which the lexer's contract excludes).
+pub fn tok_of(src: &[u32], r: Next) -> Option<Tok> {
     match r {
         Next::Eof { newline_before } => Some(Tok {
             kind: ElementKind::WhiteSpace,
@@ -130,6 +289,7 @@ pub fn lex(src: &[u32], pos: usize, goal: Goal, html: bool) -> Option<Tok> {
             eof: true,
             s: "",
             name: Vec::new(),
+            word: "",
             escaped: false,
             bigint: false,
             legacy: false,
@@ -146,6 +306,7 @@ pub fn lex(src: &[u32], pos: usize, goal: Goal, html: bool) -> Option<Tok> {
                 eof: false,
                 s: "",
                 name: Vec::new(),
+                word: "",
                 escaped: false,
                 bigint: false,
                 legacy: false,
@@ -154,7 +315,7 @@ pub fn lex(src: &[u32], pos: usize, goal: Goal, html: bool) -> Option<Tok> {
             match el.kind {
                 ElementKind::Punctuator
                 | ElementKind::DivPunctuator
-                | ElementKind::RightBracePunctuator => tok.s = intern(text, PUNCTS),
+                | ElementKind::RightBracePunctuator => tok.s = punct(text),
                 ElementKind::IdentifierName => {
                     if let Value::Name {
                         code_points,
@@ -163,8 +324,9 @@ pub fn lex(src: &[u32], pos: usize, goal: Goal, html: bool) -> Option<Tok> {
                     {
                         tok.escaped = escaped;
                         if !escaped {
-                            tok.s = intern(text, WORDS);
+                            tok.s = word(text);
                         }
+                        tok.word = word(&code_points);
                         tok.name = code_points;
                     }
                 }
@@ -175,6 +337,7 @@ pub fn lex(src: &[u32], pos: usize, goal: Goal, html: bool) -> Option<Tok> {
                     } = el.value
                     {
                         tok.escaped = escaped;
+                        tok.word = word(&code_points);
                         tok.name = code_points;
                     }
                 }
@@ -227,7 +390,7 @@ pub(crate) fn has_legacy_escape(text: &[u32]) -> bool {
 
 /// The resolved name `n` is a `ReservedWord` other than `yield` and `await`.
 pub fn name_is_reserved_always(n: &[u32]) -> bool {
-    is_reserved_always(intern(n, WORDS))
+    is_reserved_always(word(n))
 }
 
 /// The token as the arena check ([`crate::arena_d`]) reads it.
@@ -327,7 +490,7 @@ pub fn name_is(n: &[u32], w: &str) -> bool {
 
 /// The resolved name `n` is a `ReservedWord`, `yield` and `await` included.
 pub fn name_is_reserved(n: &[u32]) -> bool {
-    let w = intern(n, WORDS);
+    let w = word(n);
     is_reserved_always(w) || w == "yield" || w == "await"
 }
 
@@ -336,7 +499,7 @@ pub fn name_is_reserved(n: &[u32]) -> bool {
 /// `private`, `protected`, `public`, `static`, `yield`.
 pub fn name_is_strict_reserved(n: &[u32]) -> bool {
     matches!(
-        intern(n, WORDS),
+        word(n),
         "implements"
             | "interface"
             | "let"
