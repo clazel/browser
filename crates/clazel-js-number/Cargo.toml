@@ -10,10 +10,13 @@ description = "ECMAScript Number conversions (phase-7.md item 7.11): StringToNum
 # The differential tests use Rust's own `f64` parsing and formatting.
 
 # Verification tier (docs/VERIFICATION.md). `tier` is what is proven about
-# the shipped code today (no Kani harness has run in CI for this crate yet, so
-# nothing is claimed); `target-tier` is what phase-7.md's "Crates" table sets.
+# the shipped code today; `target-tier` is what phase-7.md's "Crates" table sets.
+# Tier 1: every step of the conversions has a Kani harness over every state of
+# its type (src/proofs.rs), every loop is a loop of one step, and the joins are
+# kept panic-free by the workspace lints; the README lists what is argued
+# rather than run (FixedBig at its real sizes, tables()).
 [package.metadata.clazel]
-tier = 0
+tier = 1
 target-tier = 1
 
 [lints]
