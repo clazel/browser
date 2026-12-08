@@ -239,6 +239,9 @@ const CONVERTERS: &[(&str, Convert, &[&str])] = &[
         inventory::WEBREF_IDL_FILES,
     ),
     ("ucd-regexp", inventory::convert_ucd, inventory::UCD_FILES),
+    // Phase 7 item 7.11: JSONTestSuite's parsing tests, which
+    // `clazel-json`'s conformance test reads as files.
+    ("jsontestsuite", inventory::convert_jsontestsuite, &[]),
     // JIT item J.2: instruction-set sources (see isa.rs).
     ("acl2-x86isa", isa::convert_acl2_x86isa, &[]),
     ("acl2-rtl", isa::convert_acl2_rtl, &[]),
@@ -257,6 +260,7 @@ const TREE_SUITES: &[&str] = &[
     "wpt-web",
     "todomvc",
     "test262",
+    "jsontestsuite",
     "acl2-x86isa",
     "acl2-rtl",
     "sail-x86-from-acl2",

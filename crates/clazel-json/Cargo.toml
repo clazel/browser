@@ -9,13 +9,26 @@ description = "ECMA-404 JSON text to values (ECMA-262 JSON.parse), and QuoteJSON
 [dependencies]
 vstd = "=0.0.0-2026-10-04-0306"
 
-# Verification tier (docs/VERIFICATION.md). `tier` is what is proven about
-# the shipped code today; `target-tier` is what the policy requires. Tier 2
-# needs the parser and the quoter proven to meet their contracts, an
-# independent transcription (RFC 8259), certified mutations and conformance
-# tests; none is complete yet, so the crate stays at tier 0.
+# The reference engine of the differential test (tests/conformance_differential.rs),
+# never compiled into the browser; and the lexer, which reads Test262's
+# JSON.parse tests for tests/conformance_test262.rs.
+[dev-dependencies]
+clazel-js-lexer = { path = "../clazel-js-lexer", version = "=0.0.0" }
+serde_json = { version = "=1.0.154", features = ["float_roundtrip"] }
+
+# Verification tier (docs/VERIFICATION.md). `tier` is what is proven about the
+# shipped code today; `target-tier` is what the policy requires. Tier 2: the
+# parser and the quoter are proven by Verus to equal the spec on every input;
+# an independent transcription from RFC 8259 (src/independent.rs) is proven
+# equal to the spec's grammar and values (src/equivalence.rs; the quoter has
+# no second transcription); all 15 mutations are certified kills; and the
+# conformance tests run Test262's built-ins/JSON/parse
+# (tests/conformance_test262.rs), JSONTestSuite
+# (tests/conformance_jsontestsuite.rs) and a differential against serde_json
+# (tests/conformance_differential.rs). The tier stands only once CI's full
+# verification is green on the pull request that raises it.
 [package.metadata.clazel]
-tier = 0
+tier = 2
 target-tier = 2
 
 [package.metadata.verus]
