@@ -8,7 +8,7 @@ and the Unicode tables behind `\p{..}` and case folding
 with a bounded stack, a step budget and an interrupt hook; the case-folding
 tables, and the General_Category, binary-property, Script, Script_Extensions
 and properties-of-strings tables.**
-Tier 0 (target tier 1): see "What is proven".
+Tier 1 (target tier 1): see "What is proven".
 
 The Unicode 18.0.0 files the tables are generated from are vendored in
 `tests/data/ucd-regexp/` (see `SOURCE.md` there).
@@ -240,12 +240,20 @@ generator), and the string properties against the emoji files.
 | `stack_pop_returns_the_last_push` | a pop returns the last push, an empty stack nothing |
 | `stack_commit_look_keeps_only_the_undos` | a positive lookaround's commit drops the mark and the choices above it, keeps the undo entries in order, returns the mark's position |
 | `read_any_3` | reading a character at any position of any 3-unit input, either direction, either mode: the new position is inside and one or two units away, the character valid |
+| `exec_inst_chars`, `exec_inst_assertions`, `exec_inst_control` | one instruction of every kind (in three groups), any operands, from any state of a small machine (four registers holding anything, input of up to 2 units, any position, a stack of any bound up to 3 with any entries): the next position is inside the input, the stack within its bound |
+| `backtrack_any` | one backtrack (and `unwind_look`) from any stack of up to 3 entries: the resumed position is inside the input |
+| `class_matches_any` | a class of up to three ops of every kind (no `\p`, case-sensitive) against any character |
+| `take_match_any` | the captures from any registers |
+| `compile_one_term_any` | `compile` on every one-term pattern whose term is a leaf (character, `.`, `\d \s \w` and complements, a backreference, an assertion), alone or in a group, any quantifier, any of `m s u`: the program ends in `Match`, and every register, jump, class and backreference list it names exists |
 
-Not here: the matcher loop and the compiler (they build `Vec`s in loops, which
-CBMC does not finish on, as for the parser below), and that the inverse case
-table agrees with the forward one (a bisection twice over a table, with a
-growing `Vec`: over ten CPU-minutes). Those are tested: the differential, and
-`tests/tables.rs` for every code point.
+The matcher loop (`Vm::run`) is `exec_inst` and, on a failure, `backtrack`,
+in a loop whose every iteration is counted against the step budget and the
+hook and whose every push is counted against the stack bound. Not covered:
+case-insensitive and `\p{..}` leaves (the inverse case table and the property
+tables are bisections that ran past ten CPU-minutes; the forward case lookups
+are proven above), and compiling classes, modified groups and lookarounds,
+which recurse. Those are tested: the differential, and `tests/tables.rs` for
+every code point.
 
 **The parser's** (`src/parser/proofs.rs`). Each runs one step of the parser on every input up to
 a bound (a symbolic array of code units, a symbolic length, a symbolic start
@@ -268,29 +276,41 @@ the pattern.
 | `property_escape_any_4` | `\p{x}` | 4 units (one-character names), `u` and `v` |
 | `group_name_any_4` | `<name>` | 4 units below U+0080, each mode |
 | `flags_any_9` | the flag string | 9 units |
+| `term_leaf_any_4` | one Term with no `(` or `[`: assertions, `.`, characters, escapes, quantifiers | 4 units below U+0080, each mode |
+| `group_head_any_6` | a group up to its body: `(`, `(?:`, lookarounds, `(?<name>`, modifiers | 6 units below U+0080, each mode |
+| `class_ranges_step_any_4` | one item of ClassRanges | 4 units below U+0080, without `u` and with |
+| `class_set_item_any_4` | one ClassSetRange or ClassSetOperand, `\q{..}` included, no nested class | 4 units below U+0080, `v` |
+| `depth_is_bounded` | `enter`/`leave` never pass `MAX_DEPTH` | any depth |
 
-**Not done.** The whole parse, and the steps that build a vector of tree nodes
-in a loop (`class_ranges`, `class_set_expr`, `alternative`, `term`, `group`),
-did not finish under CBMC: `class_ranges` ran 5 to 14 CPU-minutes at one, two
-and three units, and the whole parse over 5 minutes at one unit and over 8 at
-two. A `Vec`'s growth and the recursive drop glue of the tree are what cost.
-Tried again on 2026-12-07 with `#[kani::solver(kissat)]`, the result
-passed to `core::mem::forget`, `parse_with` over a symbolic pattern of at
-most one unit without `u` or `v`, unwind 4: after 13 CPU-minutes CBMC was
-still unwinding the tree's drop glue on the error paths, before reaching the
-solver, and was stopped. So no harness covers the steps' composition: that each loop consumes a code
-unit or fails, and that recursion is bounded by `MAX_DEPTH`. Those are tested
+**How the whole parse is covered.** The whole parse did not finish under
+CBMC (`class_ranges` ran 5 to 14 CPU-minutes at one to three units; the whole
+parse over 5 minutes at one unit and over 8 at two; tried again with `kissat`
+and `forget`, stopped after 13). So every loop that builds a node list
+(`disjunction`, `alternative`, `class_ranges`, `class_set_expr_body`,
+`class_string_disjunction`, `group_name`) is a `Vec::push` of what one
+harnessed step returns, and each step consumes a code unit, stops at a
+delimiter without consuming, or fails: each loop runs at most once per unit.
+Recursion (group bodies, lookarounds, nested classes) goes through `enter`,
+bounded by `MAX_DEPTH`; the step harnesses exclude `(` and `[` where a step
+would recurse, and the part before the recursion has its own harness. The
+joins use `get` and checked arithmetic, as the workspace lints require. That
+the joins are right is that argument, not a Kani result; the tests run them
 (every pattern of up to three units over 33 grammar-significant units in all
-three modes, deep and wide patterns, 200 000-deep nesting), not proven. The
-duplicate-name check (`names_in_disjunction`) is in no harness either. Group
-names are checked only below U+0080: the lexer's `ID_Start` table lookup, which
-Verus proves total there, is a bisection that costs CBMC minutes.
+three modes, deep and wide patterns, 200 000-deep nesting, Test262).
+
+Not covered by a harness: the duplicate-name check (`names_in_disjunction`,
+a recursion over the tree with iterators and `BTreeSet`s, no arithmetic or
+indexing), and group names above U+007F (the lexer's `ID_Start` table lookup,
+which Verus proves total there, is a bisection that costs CBMC minutes).
 
 ## What is proven
 
-Nothing beyond the harnesses above, and none of them has had CI's full
-verification on a pull request. **The tier stays 0** until it has (CLAUDE.md
-rule 7), and the whole-parse gap and the matcher gap above are closed. The
-matcher is tested, not proven: that it implements §22.2.2† rests on the
-differential against a reference written from the same reading of the
-standard, and on the hand-written cases.
+Tier 1 (phase-7.md 7.0(a) and 7.10), and the claim stands only once CI's full
+verification of the pull request that raised it is green. It is a claim
+about the steps the harnesses above cover, each on every input within its
+bound, and about their composition by the argument above (loops of steps
+that each consume input or stop; recursion bounded by `MAX_DEPTH`; joins
+that the lints keep free of panicking operations). No harness runs the
+whole of `parse`, `compile` or `Program::exec`. That the matcher implements
+§22.2.2† rests on the differential against a reference written from the
+same reading of the standard, and on the hand-written cases.

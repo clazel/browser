@@ -131,19 +131,7 @@ impl Program {
         if start > input.len() {
             return Ok(None);
         }
-        let mut vm = Vm {
-            prog: self,
-            input,
-            regs: vec![NONE; self.regs],
-            stack: BtStack::new(limits.max_stack),
-            steps: 0,
-            max_steps: limits.max_steps.unwrap_or(u64::MAX),
-            next_tick: TICK,
-            hook: interrupt,
-            eq: Vec::new(),
-            bools: Vec::new(),
-            end: 0,
-        };
+        let mut vm = Vm::new(self, input, limits, interrupt);
         let unicode = self.unicode;
         let mut s = start;
         // Inside a surrogate pair, the character that contains the unit is the
@@ -173,11 +161,22 @@ impl Program {
     }
 }
 
-struct Vm<'a, 'h> {
+/// What [`Vm::exec_inst`] says to do next.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Flow {
+    /// Continue at this instruction and input position.
+    Go(usize, usize),
+    /// Fail: backtrack.
+    Fail,
+    /// The pattern matched; `Vm::end` holds where.
+    Matched,
+}
+
+pub(crate) struct Vm<'a, 'h> {
     prog: &'a Program,
     input: &'a [u16],
-    regs: Vec<usize>,
-    stack: BtStack,
+    pub(crate) regs: Vec<usize>,
+    pub(crate) stack: BtStack,
     steps: u64,
     max_steps: u64,
     next_tick: u64,
@@ -187,6 +186,30 @@ struct Vm<'a, 'h> {
     bools: Vec<bool>,
     /// Where the last successful run ended.
     end: usize,
+}
+
+impl<'a, 'h> Vm<'a, 'h> {
+    /// A matcher for `prog` over `input`, with no match begun.
+    pub(crate) fn new(
+        prog: &'a Program,
+        input: &'a [u16],
+        limits: &Limits,
+        hook: Option<&'h mut dyn FnMut() -> bool>,
+    ) -> Vm<'a, 'h> {
+        Vm {
+            prog,
+            input,
+            regs: vec![NONE; prog.regs],
+            stack: BtStack::new(limits.max_stack),
+            steps: 0,
+            max_steps: limits.max_steps.unwrap_or(u64::MAX),
+            next_tick: TICK,
+            hook,
+            eq: Vec::new(),
+            bools: Vec::new(),
+            end: 0,
+        }
+    }
 }
 
 /// A code point from a high and a low surrogate.
@@ -258,7 +281,7 @@ fn escape_has(kind: &EscKind, c: u32, extras: bool) -> bool {
 /// CharacterSetMatcher (§22.2.2.7.1†) for a class: whether the input
 /// character `ch` is matched. Runs the class's postfix program on a stack of
 /// booleans.
-fn class_matches(
+pub(crate) fn class_matches(
     cls: &ClassProg,
     unicode: bool,
     ch: u32,
@@ -474,7 +497,7 @@ impl Vm<'_, '_> {
 
     /// Pops the stack, undoing registers, to the nearest choice: the `pc` and
     /// position to resume at, or `None` if there is none (the match failed).
-    fn backtrack(&mut self) -> Result<Option<(usize, usize)>, MatchError> {
+    pub(crate) fn backtrack(&mut self) -> Result<Option<(usize, usize)>, MatchError> {
         let unicode = self.prog.unicode;
         loop {
             let Some(e) = self.stack.pop() else {
@@ -522,7 +545,7 @@ impl Vm<'_, '_> {
 
     /// A negative lookaround whose body matched: undo what the body did, down
     /// to and including its mark. The caller then fails.
-    fn unwind_look(&mut self) -> Result<(), MatchError> {
+    pub(crate) fn unwind_look(&mut self) -> Result<(), MatchError> {
         loop {
             let Some(e) = self.stack.pop() else {
                 return Err(MatchError::Corrupt);
@@ -539,160 +562,25 @@ impl Vm<'_, '_> {
     /// Runs the program from the beginning at input position `start`: whether
     /// it matched. On a match, the registers hold the captures and `end` the
     /// end of the whole match.
+    ///
+    /// The loop is [`Vm::exec_inst`] on the instruction at `pc`, then, on a
+    /// failure, [`Vm::backtrack`]; both are steps with harnesses on every
+    /// small state (`src/proofs.rs`). The loop ends because every step is
+    /// counted against the step budget and the hook, and every stack push
+    /// against the stack bound.
     fn run(&mut self, start: usize) -> Result<bool, MatchError> {
         let prog = self.prog;
         self.regs.fill(NONE);
         self.stack.clear();
-        let input = self.input;
         let mut pc = 0usize;
         let mut pos = start;
         loop {
             self.tick(1)?;
             let inst = prog.insts.get(pc).ok_or(MatchError::Corrupt)?;
-            let next = pc.saturating_add(1);
-            let step: Option<(usize, usize)> = match inst {
-                Inst::One(one) => self.step_one(one, pos).map(|np| (next, np)),
-                Inst::Run { one, min, max } => self.run_loop(one, *min, *max, pos, next)?,
-                Inst::LineStart { multiline } => {
-                    // §22.2.2.6.1† Assertion, `^`.
-                    let at_start = pos == 0
-                        || (*multiline
-                            && pos
-                                .checked_sub(1)
-                                .and_then(|p| input.get(p))
-                                .is_some_and(|&u| is_line_terminator(u32::from(u))));
-                    at_start.then_some((next, pos))
-                }
-                Inst::LineEnd { multiline } => {
-                    // `$`.
-                    let at_end = pos >= input.len()
-                        || (*multiline
-                            && input
-                                .get(pos)
-                                .is_some_and(|&u| is_line_terminator(u32::from(u))));
-                    at_end.then_some((next, pos))
-                }
-                Inst::WordBoundary { neg, extras } => {
-                    // `\b`, `\B`: IsWordChar(e - 1) and IsWordChar(e).
-                    let before = pos
-                        .checked_sub(1)
-                        .and_then(|p| input.get(p))
-                        .is_some_and(|&u| is_word(u32::from(u), *extras));
-                    let after = input
-                        .get(pos)
-                        .is_some_and(|&u| is_word(u32::from(u), *extras));
-                    ((before != after) != *neg).then_some((next, pos))
-                }
-                Inst::BackRef { id, ic, back } => {
-                    let groups = prog.backrefs.get(*id as usize).ok_or(MatchError::Corrupt)?;
-                    let mut cap = None;
-                    for &g in groups {
-                        let a = g.saturating_mul(2);
-                        let s = self.reg(a)?;
-                        if s != NONE {
-                            cap = Some((s, self.reg(a.saturating_add(1))?));
-                            break;
-                        }
-                    }
-                    match cap {
-                        // "If r is undefined, return c(x)."
-                        None => Some((next, pos)),
-                        Some((s, e)) => self.backref(s, e, pos, *ic, *back).map(|np| (next, np)),
-                    }
-                }
-                Inst::Split { first, second } => {
-                    self.push(Entry::Branch { pc: *second, pos })?;
-                    Some((*first as usize, pos))
-                }
-                Inst::Jmp(t) => Some((*t as usize, pos)),
-                Inst::GroupOpen { reg } => {
-                    self.set(*reg, pos)?;
-                    Some((next, pos))
-                }
-                Inst::GroupClose { cap, reg, back } => {
-                    let s = self.reg(*reg)?;
-                    let (a, b) = if *back { (pos, s) } else { (s, pos) };
-                    let r = cap.saturating_mul(2);
-                    self.set(r, a)?;
-                    self.set(r.saturating_add(1), b)?;
-                    Some((next, pos))
-                }
-                Inst::ResetCaps { first, last } => {
-                    for i in *first..=*last {
-                        let r = i.saturating_mul(2);
-                        if self.reg(r)? != NONE {
-                            self.set(r, NONE)?;
-                            self.set(r.saturating_add(1), NONE)?;
-                        }
-                    }
-                    Some((next, pos))
-                }
-                Inst::CounterInit { reg } => {
-                    self.set(*reg, 0)?;
-                    Some((next, pos))
-                }
-                Inst::SavePos { reg } => {
-                    self.set(*reg, pos)?;
-                    Some((next, pos))
-                }
-                Inst::LoopHead {
-                    counter,
-                    min,
-                    max,
-                    greedy,
-                    body,
-                    exit,
-                } => {
-                    let n = self.reg(*counter)?;
-                    if n < *min {
-                        Some((*body as usize, pos))
-                    } else if n >= *max {
-                        Some((*exit as usize, pos))
-                    } else if *greedy {
-                        self.push(Entry::Branch { pc: *exit, pos })?;
-                        Some((*body as usize, pos))
-                    } else {
-                        self.push(Entry::Branch { pc: *body, pos })?;
-                        Some((*exit as usize, pos))
-                    }
-                }
-                Inst::LoopEnd {
-                    counter,
-                    pos_reg,
-                    min,
-                    head,
-                } => {
-                    let n = self.reg(*counter)?;
-                    let began = self.reg(*pos_reg)?;
-                    if n >= *min && began == pos {
-                        None
-                    } else {
-                        self.set(*counter, n.saturating_add(1))?;
-                        Some((*head as usize, pos))
-                    }
-                }
-                Inst::LookStart { neg, end } => {
-                    self.push(Entry::LookMark {
-                        neg: *neg,
-                        pc: *end,
-                        pos,
-                    })?;
-                    Some((next, pos))
-                }
-                Inst::LookEnd { neg } => {
-                    if *neg {
-                        self.unwind_look()?;
-                        None
-                    } else {
-                        let (p, work) = self.stack.commit_look().ok_or(MatchError::Corrupt)?;
-                        self.tick(u64::try_from(work).unwrap_or(u64::MAX))?;
-                        Some((next, p))
-                    }
-                }
-                Inst::Match => {
-                    self.end = pos;
-                    return Ok(true);
-                }
+            let step = match self.exec_inst(inst, pc, pos)? {
+                Flow::Matched => return Ok(true),
+                Flow::Go(p, q) => Some((p, q)),
+                Flow::Fail => None,
             };
             match step {
                 Some((p, q)) => {
@@ -710,7 +598,171 @@ impl Vm<'_, '_> {
         }
     }
 
-    fn take_match(&self, start: usize) -> Match {
+    /// One instruction `inst`, at `pc` and input position `pos`: where to go
+    /// next, a failure (the caller backtracks), or the match.
+    pub(crate) fn exec_inst(
+        &mut self,
+        inst: &Inst,
+        pc: usize,
+        pos: usize,
+    ) -> Result<Flow, MatchError> {
+        let input = self.input;
+        let next = pc.saturating_add(1);
+        let step: Option<(usize, usize)> = match inst {
+            Inst::One(one) => self.step_one(one, pos).map(|np| (next, np)),
+            Inst::Run { one, min, max } => self.run_loop(one, *min, *max, pos, next)?,
+            Inst::LineStart { multiline } => {
+                // §22.2.2.6.1† Assertion, `^`.
+                let at_start = pos == 0
+                    || (*multiline
+                        && pos
+                            .checked_sub(1)
+                            .and_then(|p| input.get(p))
+                            .is_some_and(|&u| is_line_terminator(u32::from(u))));
+                at_start.then_some((next, pos))
+            }
+            Inst::LineEnd { multiline } => {
+                // `$`.
+                let at_end = pos >= input.len()
+                    || (*multiline
+                        && input
+                            .get(pos)
+                            .is_some_and(|&u| is_line_terminator(u32::from(u))));
+                at_end.then_some((next, pos))
+            }
+            Inst::WordBoundary { neg, extras } => {
+                // `\b`, `\B`: IsWordChar(e - 1) and IsWordChar(e).
+                let before = pos
+                    .checked_sub(1)
+                    .and_then(|p| input.get(p))
+                    .is_some_and(|&u| is_word(u32::from(u), *extras));
+                let after = input
+                    .get(pos)
+                    .is_some_and(|&u| is_word(u32::from(u), *extras));
+                ((before != after) != *neg).then_some((next, pos))
+            }
+            Inst::BackRef { id, ic, back } => {
+                let groups = self
+                    .prog
+                    .backrefs
+                    .get(*id as usize)
+                    .ok_or(MatchError::Corrupt)?;
+                let mut cap = None;
+                for &g in groups {
+                    let a = g.saturating_mul(2);
+                    let s = self.reg(a)?;
+                    if s != NONE {
+                        cap = Some((s, self.reg(a.saturating_add(1))?));
+                        break;
+                    }
+                }
+                match cap {
+                    // "If r is undefined, return c(x)."
+                    None => Some((next, pos)),
+                    Some((s, e)) => self.backref(s, e, pos, *ic, *back).map(|np| (next, np)),
+                }
+            }
+            Inst::Split { first, second } => {
+                self.push(Entry::Branch { pc: *second, pos })?;
+                Some((*first as usize, pos))
+            }
+            Inst::Jmp(t) => Some((*t as usize, pos)),
+            Inst::GroupOpen { reg } => {
+                self.set(*reg, pos)?;
+                Some((next, pos))
+            }
+            Inst::GroupClose { cap, reg, back } => {
+                let s = self.reg(*reg)?;
+                let (a, b) = if *back { (pos, s) } else { (s, pos) };
+                let r = cap.saturating_mul(2);
+                self.set(r, a)?;
+                self.set(r.saturating_add(1), b)?;
+                Some((next, pos))
+            }
+            Inst::ResetCaps { first, last } => {
+                for i in *first..=*last {
+                    let r = i.saturating_mul(2);
+                    if self.reg(r)? != NONE {
+                        self.set(r, NONE)?;
+                        self.set(r.saturating_add(1), NONE)?;
+                    }
+                }
+                Some((next, pos))
+            }
+            Inst::CounterInit { reg } => {
+                self.set(*reg, 0)?;
+                Some((next, pos))
+            }
+            Inst::SavePos { reg } => {
+                self.set(*reg, pos)?;
+                Some((next, pos))
+            }
+            Inst::LoopHead {
+                counter,
+                min,
+                max,
+                greedy,
+                body,
+                exit,
+            } => {
+                let n = self.reg(*counter)?;
+                if n < *min {
+                    Some((*body as usize, pos))
+                } else if n >= *max {
+                    Some((*exit as usize, pos))
+                } else if *greedy {
+                    self.push(Entry::Branch { pc: *exit, pos })?;
+                    Some((*body as usize, pos))
+                } else {
+                    self.push(Entry::Branch { pc: *body, pos })?;
+                    Some((*exit as usize, pos))
+                }
+            }
+            Inst::LoopEnd {
+                counter,
+                pos_reg,
+                min,
+                head,
+            } => {
+                let n = self.reg(*counter)?;
+                let began = self.reg(*pos_reg)?;
+                if n >= *min && began == pos {
+                    None
+                } else {
+                    self.set(*counter, n.saturating_add(1))?;
+                    Some((*head as usize, pos))
+                }
+            }
+            Inst::LookStart { neg, end } => {
+                self.push(Entry::LookMark {
+                    neg: *neg,
+                    pc: *end,
+                    pos,
+                })?;
+                Some((next, pos))
+            }
+            Inst::LookEnd { neg } => {
+                if *neg {
+                    self.unwind_look()?;
+                    None
+                } else {
+                    let (p, work) = self.stack.commit_look().ok_or(MatchError::Corrupt)?;
+                    self.tick(u64::try_from(work).unwrap_or(u64::MAX))?;
+                    Some((next, p))
+                }
+            }
+            Inst::Match => {
+                self.end = pos;
+                return Ok(Flow::Matched);
+            }
+        };
+        Ok(match step {
+            Some((p, q)) => Flow::Go(p, q),
+            None => Flow::Fail,
+        })
+    }
+
+    pub(crate) fn take_match(&self, start: usize) -> Match {
         let mut captures = Vec::new();
         captures.push(Some((start, self.end)));
         let n = self.prog.capture_count;

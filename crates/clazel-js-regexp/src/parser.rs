@@ -285,6 +285,28 @@ enum ClassAtomValue {
     Escape(ClassEscape),
 }
 
+/// What [`Parser::group_head`] read: the kind of group.
+enum GroupHead {
+    /// `(` or `(?<name>`, with its number.
+    Capture { index: u32, name: Option<Vec<u32>> },
+    /// `(?:`.
+    NonCapture,
+    /// `(?=`, `(?!`, `(?<=`, `(?<!`.
+    Look { behind: bool, negative: bool },
+    /// `(?ims-ims:`.
+    Modified { add: Modifiers, remove: Modifiers },
+}
+
+/// What one step of ClassRanges read ([`Parser::class_ranges_step`]).
+enum RangesStep {
+    /// A ClassAtom.
+    One(ClassItem),
+    /// ClassAtom `-` ClassAtom.
+    Range(u32, u32),
+    /// Two atoms, one an escape, with a `-` between that is a character.
+    DashBetween(ClassItem, ClassItem),
+}
+
 /// Where a run of decimal digits is: its value (saturated) and its slice.
 struct Digits {
     end: usize,
@@ -589,26 +611,26 @@ impl Parser<'_> {
 
     // ---- Groups and lookarounds (§22.2.1†, Atom and Assertion) ----
 
+    /// Atom :: `(` GroupSpecifier? Disjunction `)`, the lookarounds, and
+    /// the modified group: [`Parser::group_head`] (harness `group_head_any_6`),
+    /// the body (a Disjunction, one level deeper, bounded by [`MAX_DEPTH`]),
+    /// and the quantifier where one is allowed.
     fn group(&mut self) -> R<Term> {
-        self.adv(1);
-        if !self.eat(b'?') {
-            // `( Disjunction )`
-            let index = self.open_capture()?;
-            let body = self.group_body()?;
-            let q = self.quantifier()?;
-            return Ok(Self::atom_term(
-                Atom::Group(Group {
-                    index: Some(index),
-                    name: None,
-                    body,
-                }),
-                q,
-            ));
-        }
-        match ascii(self.unit(0)) {
-            Some(b':') => {
-                self.adv(1);
-                let body = self.group_body()?;
+        let head = self.group_head()?;
+        let body = self.group_body()?;
+        match head {
+            GroupHead::Capture { index, name } => {
+                let q = self.quantifier()?;
+                Ok(Self::atom_term(
+                    Atom::Group(Group {
+                        index: Some(index),
+                        name,
+                        body,
+                    }),
+                    q,
+                ))
+            }
+            GroupHead::NonCapture => {
                 let q = self.quantifier()?;
                 Ok(Self::atom_term(
                     Atom::Group(Group {
@@ -619,35 +641,59 @@ impl Parser<'_> {
                     q,
                 ))
             }
-            Some(c @ (b'=' | b'!')) => {
-                self.adv(1);
-                let body = self.group_body()?;
+            GroupHead::Look { behind, negative } => {
                 // §B.1.2† QuantifiableAssertion: lookaheads, without `u`/`v`.
-                let quantifier = if self.unicode {
+                let quantifier = if behind || self.unicode {
                     None
                 } else {
                     self.quantifier()?
                 };
                 Ok(Term {
                     kind: TermKind::Look(Look {
-                        behind: false,
-                        negative: c == b'!',
+                        behind,
+                        negative,
                         body,
                     }),
                     quantifier,
                 })
             }
+            GroupHead::Modified { add, remove } => {
+                let q = self.quantifier()?;
+                Ok(Self::atom_term(
+                    Atom::Modified(ModifiedGroup { add, remove, body }),
+                    q,
+                ))
+            }
+        }
+    }
+
+    /// The part of a group before its body, at the `(`: what kind of group
+    /// it is, with a capturing group counted (and its name recorded).
+    fn group_head(&mut self) -> R<GroupHead> {
+        self.adv(1);
+        if !self.eat(b'?') {
+            // `( Disjunction )`
+            let index = self.open_capture()?;
+            return Ok(GroupHead::Capture { index, name: None });
+        }
+        match ascii(self.unit(0)) {
+            Some(b':') => {
+                self.adv(1);
+                Ok(GroupHead::NonCapture)
+            }
+            Some(c @ (b'=' | b'!')) => {
+                self.adv(1);
+                Ok(GroupHead::Look {
+                    behind: false,
+                    negative: c == b'!',
+                })
+            }
             Some(b'<') if self.is(1, b'=') || self.is(1, b'!') => {
                 let negative = self.is(1, b'!');
                 self.adv(2);
-                let body = self.group_body()?;
-                Ok(Term {
-                    kind: TermKind::Look(Look {
-                        behind: true,
-                        negative,
-                        body,
-                    }),
-                    quantifier: None,
+                Ok(GroupHead::Look {
+                    behind: true,
+                    negative,
                 })
             }
             Some(b'<') => {
@@ -655,26 +701,15 @@ impl Parser<'_> {
                 let name = self.group_name()?;
                 let index = self.open_capture()?;
                 self.group_names.push((name.clone(), index));
-                let body = self.group_body()?;
-                let q = self.quantifier()?;
-                Ok(Self::atom_term(
-                    Atom::Group(Group {
-                        index: Some(index),
-                        name: Some(name),
-                        body,
-                    }),
-                    q,
-                ))
+                Ok(GroupHead::Capture {
+                    index,
+                    name: Some(name),
+                })
             }
             _ => {
                 // ( ? RegularExpressionModifiers : Disjunction ) and its `-` form.
                 let (add, remove) = self.modifiers()?;
-                let body = self.group_body()?;
-                let q = self.quantifier()?;
-                Ok(Self::atom_term(
-                    Atom::Modified(ModifiedGroup { add, remove, body }),
-                    q,
-                ))
+                Ok(GroupHead::Modified { add, remove })
             }
         }
     }
@@ -1138,41 +1173,59 @@ impl Parser<'_> {
         Ok(CharacterClass { negated, contents })
     }
 
-    /// ClassRanges (without `v`), up to the `]`, which it leaves.
+    /// ClassRanges (without `v`), up to the `]`, which it leaves: a loop of
+    /// [`Parser::class_ranges_step`], each of which consumes at least one
+    /// code unit or fails or stops (the harness `class_ranges_step_any_4`).
     fn class_ranges(&mut self) -> R<Vec<ClassItem>> {
         let mut items = Vec::new();
-        loop {
-            match self.unit(0) {
-                None => return self.fail(ErrorKind::UnterminatedClass),
-                Some(u) if u == u16::from(b']') => return Ok(items),
-                Some(_) => {}
-            }
-            let a = self.class_atom()?;
-            // ClassAtom `-` ClassAtom, unless the `-` is last.
-            if self.is(0, b'-') && self.unit(1).is_some() && !self.is(1, b']') {
-                self.adv(1);
-                let b = self.class_atom()?;
-                match (a, b) {
-                    (ClassAtomValue::Char(x), ClassAtomValue::Char(y)) => {
-                        if x > y {
-                            return self.fail(ErrorKind::RangeOutOfOrder);
-                        }
-                        items.push(ClassItem::Range(x, y));
-                    }
-                    (a, b) => {
-                        if self.unicode {
-                            return self.fail(ErrorKind::ClassEscapeInRange);
-                        }
-                        // §B.1.2† NonemptyClassRanges: the `-` is a character.
-                        items.push(Self::class_item(a));
-                        items.push(ClassItem::Char(u32::from(b'-')));
-                        items.push(Self::class_item(b));
-                    }
+        while let Some(step) = self.class_ranges_step()? {
+            match step {
+                RangesStep::One(a) => items.push(a),
+                RangesStep::Range(x, y) => items.push(ClassItem::Range(x, y)),
+                RangesStep::DashBetween(a, b) => {
+                    items.push(a);
+                    items.push(ClassItem::Char(u32::from(b'-')));
+                    items.push(b);
                 }
-            } else {
-                items.push(Self::class_item(a));
             }
         }
+        Ok(items)
+    }
+
+    /// One item of ClassRanges: `None` at the `]`, else a ClassAtom, a
+    /// ClassAtom `-` ClassAtom range, or (§B.1.2†, without `u`) an escape
+    /// and a `-` that are characters.
+    fn class_ranges_step(&mut self) -> R<Option<RangesStep>> {
+        match self.unit(0) {
+            None => return self.fail(ErrorKind::UnterminatedClass),
+            Some(u) if u == u16::from(b']') => return Ok(None),
+            Some(_) => {}
+        }
+        let a = self.class_atom()?;
+        // ClassAtom `-` ClassAtom, unless the `-` is last.
+        if self.is(0, b'-') && self.unit(1).is_some() && !self.is(1, b']') {
+            self.adv(1);
+            let b = self.class_atom()?;
+            return match (a, b) {
+                (ClassAtomValue::Char(x), ClassAtomValue::Char(y)) => {
+                    if x > y {
+                        return self.fail(ErrorKind::RangeOutOfOrder);
+                    }
+                    Ok(Some(RangesStep::Range(x, y)))
+                }
+                (a, b) => {
+                    if self.unicode {
+                        return self.fail(ErrorKind::ClassEscapeInRange);
+                    }
+                    // §B.1.2† NonemptyClassRanges: the `-` is a character.
+                    Ok(Some(RangesStep::DashBetween(
+                        Self::class_item(a),
+                        Self::class_item(b),
+                    )))
+                }
+            };
+        }
+        Ok(Some(RangesStep::One(Self::class_item(a))))
     }
 
     fn class_item(a: ClassAtomValue) -> ClassItem {

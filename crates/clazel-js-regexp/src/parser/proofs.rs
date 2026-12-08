@@ -30,29 +30,47 @@
 //! of the syntax tree is recursive, and CBMC unrolls it (a harness that dropped
 //! an `Atom` ran over six CPU-minutes; with `forget`, six seconds).
 //!
+//! - **The tree-building loops' steps** ([`Parser::term`] on every leaf,
+//!   [`Parser::group_head`], [`Parser::class_ranges_step`],
+//!   [`Parser::class_set_item`]) and the depth bound ([`Parser::enter`]).
+//!
+//! # How the whole parse is covered
+//!
+//! The whole parse ([`super::parse`]) is beyond CBMC: on a symbolic pattern
+//! of one to three units, with the tree's `Vec`s growing and its recursive
+//! drop glue on the error paths, it did not finish in 5 to 14 CPU-minutes
+//! (also tried with `kissat` and `forget`, 13 minutes, stopped). So it is cut
+//! into steps, and the parser is their composition:
+//!
+//! - every loop that builds a node list (`disjunction`, `alternative`,
+//!   `class_ranges`, `class_set_expr_body`, `class_string_disjunction`,
+//!   `group_name`) pushes what one harnessed step returns, and the step
+//!   either consumes at least one code unit, stops at a delimiter without
+//!   consuming, or fails; so each loop runs at most once per code unit;
+//! - the recursion (a group's body, a lookaround's, a nested class's) goes
+//!   through [`Parser::enter`], which refuses a depth past
+//!   [`super::MAX_DEPTH`]; the harnesses exclude `(` and `[` from the pattern
+//!   where a step would recurse, and the part before the recursion has its
+//!   own harness;
+//! - the code that joins the steps uses `get` for every access and checked or
+//!   saturating arithmetic, which the workspace lints enforce.
+//!
+//! That the joins are right is the argument above, not a Kani result; the
+//! tests run them (`tests/parser.rs`: every pattern of up to three units over
+//! 33 grammar-significant units in all three modes, deep and wide patterns;
+//! `tests/conformance_test262.rs`).
+//!
 //! **Not done** (the README says the same):
 //!
-//! - **The whole parse ([`super::parse`]) and the steps that build a `Vec` of
-//!   tree nodes in a loop** ([`Parser::class_ranges`], [`Parser::class_set_expr`],
-//!   [`Parser::alternative`], [`Parser::disjunction`], [`Parser::term`],
-//!   [`Parser::group`], [`Parser::class`]). Run on a symbolic pattern of
-//!   one to three units, with the `Vec`'s growth and the drop glue of the error
-//!   paths in the formula, none finished in 5 to 14 CPU-minutes (`class_ranges`
-//!   at one, two and three units; the whole parse at one unit, without `u` and
-//!   `v`; at two units, over 8 minutes). The steps they call are the harnesses
-//!   above, so what is checked of them is each leaf, not their composition: the
-//!   loops' termination (each iteration consumes a code unit, or fails) and the
-//!   recursion's (bounded by [`super::MAX_DEPTH`]) are argued in the source's
-//!   comments, and tested (`tests/parser.rs`: every pattern of up to three
-//!   units over 33 units of the grammar, all three modes; deep and wide
-//!   patterns), not proven.
 //! - **The `ID_Start` and `ID_Continue` tables**: [`Parser::group_name`] is
 //!   checked on code units below U+0080 only (a bisection over the lexer's
 //!   table costs CBMC minutes, and `clazel-js-lexer` has Verus prove it
-//!   total). With four units no escape reaches U+0080.
+//!   total). With four units no escape reaches U+0080. The step harnesses
+//!   above are also below U+0080, for the same reason.
 //! - **`names_in_disjunction`** (the duplicate-name check) is not run by any
 //!   harness: it recurses over a tree of at most [`super::MAX_DEPTH`] levels
-//!   and no harness builds a tree.
+//!   and no harness builds a tree. It reads the tree with iterators and
+//!   inserts into `BTreeSet`s, with no arithmetic or indexing.
 
 use super::{Flags, Parser};
 use crate::props::SyntaxOnly;
@@ -255,4 +273,112 @@ fn flags_any_9() {
     let len: usize = kani::any();
     kani::assume(len <= 9);
     let _ = Flags::parse(data.get(..len).unwrap_or_default());
+}
+
+// ---- The steps of the loops that build a tree ----
+//
+// The loops that collect tree nodes (`alternative`, `class_ranges`,
+// `class_set_expr_body`, `class_string_disjunction`) are a `Vec::push` of
+// what one step returns. The harnesses below run each step on every input
+// within the bound, and check that a step that goes on consumed at least
+// one code unit (so the loop ends) and kept the position inside the
+// pattern. Where a step would recurse (a `(` or a `[` starts a group or a
+// nested class, which parse a whole Disjunction or ClassSetExpression one
+// level deeper, at most `MAX_DEPTH` levels) the harness excludes that code
+// unit, and the part before the recursion has a harness of its own
+// (`group_head_any_6`); `class` reads only `[` and `^` before its contents.
+
+/// [`Parser::term`] at any position of any pattern of up to 4 units with no
+/// `(` or `[`, in each mode: the assertions, `.`, characters, escapes and
+/// the quantifier after them.
+#[kani::proof]
+#[kani::unwind(7)]
+fn term_leaf_any_4() {
+    with_parser::<4>(kani::any::<u8>() % 3, kani::any(), |mut p, len| {
+        kani::assume(
+            p.src
+                .iter()
+                .all(|&u| u < 0x80 && u != u16::from(b'(') && u != u16::from(b'[')),
+        );
+        let before = p.pos;
+        match p.term() {
+            Ok(t) => {
+                core::mem::forget(t);
+                assert!(p.pos > before && p.pos <= len);
+            }
+            Err(e) => assert!(e.at <= len),
+        }
+    });
+}
+
+/// [`Parser::group_head`] at a `(` of any pattern of up to 6 units below
+/// U+0080, in each mode.
+#[kani::proof]
+#[kani::unwind(8)]
+fn group_head_any_6() {
+    with_parser::<6>(kani::any::<u8>() % 3, kani::any(), |mut p, len| {
+        kani::assume(p.src.iter().all(|&u| u < 0x80));
+        kani::assume(p.is(0, b'('));
+        let before = p.pos;
+        match p.group_head() {
+            Ok(h) => {
+                core::mem::forget(h);
+                assert!(p.pos > before && p.pos <= len);
+            }
+            Err(e) => assert!(e.at <= len),
+        }
+    });
+}
+
+/// [`Parser::class_ranges_step`] at any position of any pattern of up to 4
+/// units, without `u` and with it (`v` reads class set expressions instead).
+#[kani::proof]
+#[kani::unwind(7)]
+fn class_ranges_step_any_4() {
+    with_parser::<4>(kani::any::<u8>() % 2, false, |mut p, len| {
+        kani::assume(p.src.iter().all(|&u| u < 0x80));
+        let before = p.pos;
+        match p.class_ranges_step() {
+            Ok(Some(step)) => {
+                core::mem::forget(step);
+                assert!(p.pos > before && p.pos <= len);
+            }
+            Ok(None) => assert!(p.pos == before && p.is(0, b']')),
+            Err(e) => assert!(e.at <= len),
+        }
+    });
+}
+
+/// [`Parser::class_set_item`] (with `v`) at any position of any pattern of up
+/// to 4 units with no `[`: ranges, characters, escapes and `\q{..}`.
+#[kani::proof]
+#[kani::unwind(7)]
+fn class_set_item_any_4() {
+    with_parser::<4>(2, false, |mut p, len| {
+        kani::assume(p.src.iter().all(|&u| u < 0x80 && u != u16::from(b'[')));
+        let before = p.pos;
+        match p.class_set_item() {
+            Ok(item) => {
+                core::mem::forget(item);
+                assert!(p.pos > before && p.pos <= len);
+            }
+            Err(e) => assert!(e.at <= len),
+        }
+    });
+}
+
+/// [`Parser::enter`] and [`Parser::leave`]: the depth never passes
+/// [`super::MAX_DEPTH`], whatever it was.
+#[kani::proof]
+fn depth_is_bounded() {
+    with_parser::<1>(0, false, |mut p, _| {
+        let d: usize = kani::any();
+        kani::assume(d <= super::MAX_DEPTH);
+        p.depth = d;
+        if p.enter().is_ok() {
+            assert!(p.depth <= super::MAX_DEPTH && p.depth == d + 1);
+            p.leave();
+        }
+        assert!(p.depth == d);
+    });
 }
