@@ -104,7 +104,7 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
   `scripted_*.dat` tree-construction cases (2 pass, 4 listed: they need
   item 7.12's DOM methods); and 21 vendored WPT `execution-timing/` pages
   run with a stand-in for `testharness.js` and `testlib.js` (the engine
-  cannot run `testharness.js` yet): 17 pass, 4 listed.
+  cannot run `testharness.js` yet): 18 pass, 3 listed.
 
 - **`page`**: the platform objects of a page exposed to script through
   `clazel-webidl`'s generated bindings (item 7.12). `Page` is the
