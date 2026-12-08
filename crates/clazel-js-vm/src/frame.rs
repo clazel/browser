@@ -177,6 +177,13 @@ impl Region {
         Ok(())
     }
 
+    /// The `len` slots from `start`, to hand to a compiled tier
+    /// ([`crate::interp::Tier`]); `None` if they are not all in the region.
+    pub fn window_mut(&mut self, start: usize, len: usize) -> Option<&mut [Value]> {
+        let end = start.checked_add(len)?;
+        self.slots.get_mut(start..end)
+    }
+
     /// The slot at `i`.
     ///
     /// # Errors
