@@ -232,7 +232,7 @@
 3 0 0 - dom/nodes/getElementsByClassName-empty-set.html
 0 0 0 - dom/nodes/getElementsByClassName-whitespace-class-names.html
 12 2 0 - dom/nodes/insert-adjacent.html
-0 0 0 needs_/resources/testdriver.js dom/nodes/insertBefore-iframe-crash.html
+0 0 0 needs_/resources/testdriver-actions.js dom/nodes/insertBefore-iframe-crash.html
 0 2 0 - dom/nodes/live-collections-batched-mutations.window.js
 1 4 0 - dom/nodes/name-validation.html
 0 23 1 - dom/nodes/namespaced-attribute-mutations.html
