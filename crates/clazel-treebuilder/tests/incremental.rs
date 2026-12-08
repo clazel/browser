@@ -114,9 +114,10 @@ fn a_script_created_parser_waits_for_close() {
 /// Newlines in written text are normalized (§13.2.3.5), CR LF to LF.
 #[test]
 fn written_text_is_preprocessed() {
-    let mut p = Incremental::new(Vec::new(), true, false, &u32s("<pre>"), false);
-    assert!(matches!(next(&mut p), Pause::InsertionPoint));
+    let mut p = Incremental::new(Vec::new(), true, false, &[], false);
     p.set_insertion_point_to_next();
+    assert!(p.insert(&u32s("<pre>")));
+    assert!(matches!(next(&mut p), Pause::InsertionPoint));
     assert!(p.insert(&u32s("a\r\nb\rc")));
     p.close();
     p.set_insertion_point(None);
@@ -209,4 +210,76 @@ fn a_document_that_breaks_the_invariant_is_refused() {
     let Err((lent, arena)) = refused else { return };
     assert!(!lent.stopped());
     assert!(arena.len() > 1);
+}
+
+/// A document's response arriving in pieces (item 7.17): each piece is
+/// appended to the end of the input stream, a tag or a character reference
+/// split between two pieces is read whole (the tokenizer stops `LOOKAHEAD`
+/// characters short of the end until the input is closed), and the parser
+/// stops only after the explicit "EOF" character.
+#[test]
+fn a_response_in_pieces_is_parsed_as_it_arrives() {
+    let pieces = ["<p>a &not", "in; b <scr", "ipt>x</script>", " c"];
+    let mut p = Incremental::new(Vec::new(), true, false, &[], false);
+    let mut scripts = 0;
+    for piece in pieces {
+        assert!(p.append(&u32s(piece)));
+        loop {
+            let pause = p.pump(&NoEnc);
+            assert!(!matches!(pause, Pause::Stopped), "stopped before the end");
+            match pause {
+                Pause::InsertionPoint | Pause::Stopped => break,
+                Pause::Actions(a) => {
+                    scripts = a
+                        .iter()
+                        .filter(|x| matches!(x, ExecAction::ScriptReady(_)))
+                        .count()
+                        .saturating_add(scripts);
+                }
+            }
+        }
+        assert!(!p.stopped());
+    }
+    // Everything has arrived, but the end is not known yet: the script has
+    // not been reached (it is within `LOOKAHEAD` of the end).
+    assert_eq!(scripts, 0);
+    p.close();
+    assert!(
+        !p.append(&u32s("late")),
+        "nothing is appended after the end"
+    );
+    loop {
+        let pause = p.pump(&NoEnc);
+        assert!(
+            !matches!(pause, Pause::InsertionPoint),
+            "a closed input does not wait"
+        );
+        match pause {
+            Pause::Stopped | Pause::InsertionPoint => break,
+            Pause::Actions(a) => {
+                scripts = a
+                    .iter()
+                    .filter(|x| matches!(x, ExecAction::ScriptReady(_)))
+                    .count()
+                    .saturating_add(scripts);
+            }
+        }
+    }
+    assert_eq!(scripts, 1);
+    assert_eq!(
+        tree(&p),
+        "| <html>\n|   <head>\n|   <body>\n|     <p>\n|       \"a \u{2209} b \"\n|       <script>\n|         \"x\"\n|       \" c\"\n"
+    );
+}
+
+/// A long response: the parser reaches a script as soon as `LOOKAHEAD`
+/// characters have arrived after it, before the response ends.
+#[test]
+fn a_script_runs_before_the_response_ends() {
+    let mut p = Incremental::new(Vec::new(), true, false, &[], false);
+    assert!(p.append(&u32s("<script>x</script>")));
+    assert!(matches!(next(&mut p), Pause::InsertionPoint));
+    assert!(p.append(&u32s(&"y".repeat(64))));
+    assert!(matches!(next(&mut p), Pause::Actions(_)));
+    assert!(!p.stopped());
 }
