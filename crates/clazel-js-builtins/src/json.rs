@@ -24,7 +24,6 @@
 //!   parse-with-source proposal) is not passed.
 
 use crate::util::{arg, js_string, method, number, to_integer_or_infinity};
-use clazel_js_heap::shape::Attrs;
 use clazel_js_heap::string::{JsString, Key};
 use clazel_js_heap::value::{Decoded, Value};
 use clazel_js_vm::heap::ObjKind;
@@ -188,16 +187,6 @@ fn build(vm: &mut Vm, j: &Json) -> Result<Value, Abrupt> {
     }
 }
 
-/// EnumerableOwnProperties ( O, key ), §7.3.23†, as a list of keys.
-fn enumerable_keys(vm: &Vm, o: Value) -> Vec<Key> {
-    vm.heap()
-        .own_properties(o)
-        .into_iter()
-        .filter(|(_, a, _)| a.0 & Attrs::ENUMERABLE != 0)
-        .map(|(k, _, _)| k)
-        .collect()
-}
-
 /// InternalizeJSONProperty ( holder, name, reviver ), §25.5.1.1†:
 /// 1. Let val be ? Get(holder, name).
 /// 2. If val is an Object, then
@@ -218,7 +207,7 @@ fn internalize(vm: &mut Vm, holder: Value, name: Key, reviver: Value) -> Result<
     vm.charge_step()?;
     let val = vm.get_value(holder, name)?;
     if vm.heap().is_object(val) {
-        let keys: Vec<Key> = if vm.is_array(val) {
+        let keys: Vec<Key> = if vm.is_array_checked(val)? {
             let lk = key_of(vm, &"length".encode_utf16().collect::<Vec<_>>())?;
             let lv = vm.get_value(val, lk)?;
             let len = to_integer_or_infinity(vm, lv)?.clamp(0.0, 9_007_199_254_740_991.0);
@@ -231,7 +220,7 @@ fn internalize(vm: &mut Vm, holder: Value, name: Key, reviver: Value) -> Result<
             }
             ks
         } else {
-            enumerable_keys(vm, val)
+            crate::object::enumerable_own_keys(vm, val)?
         };
         for p in keys {
             let new_element = internalize(vm, val, p, reviver)?;
@@ -324,7 +313,7 @@ fn stringify(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt>
     if vm.heap().is_object(replacer) {
         if vm.heap().is_callable(replacer) {
             state.replacer = replacer;
-        } else if vm.is_array(replacer) {
+        } else if vm.is_array_checked(replacer)? {
             let lk = key_of(vm, &"length".encode_utf16().collect::<Vec<_>>())?;
             let lv = vm.get_value(replacer, lk)?;
             let len = to_integer_or_infinity(vm, lv)?.clamp(0.0, 9_007_199_254_740_991.0);
@@ -459,7 +448,7 @@ fn serialize_property(
         }));
     }
     if vm.heap().is_object(value) && !vm.heap().is_callable(value) {
-        return if vm.is_array(value) {
+        return if vm.is_array_checked(value)? {
             serialize_array(vm, state, value).map(Some)
         } else {
             serialize_object(vm, state, value).map(Some)
@@ -524,7 +513,7 @@ fn serialize_object(vm: &mut Vm, state: &mut State, value: Value) -> Result<Vec<
     state.indent.extend_from_slice(&state.gap.clone());
     let keys: Vec<Key> = match &state.property_list {
         Some(l) => l.clone(),
-        None => enumerable_keys(vm, value),
+        None => crate::object::enumerable_own_keys(vm, value)?,
     };
     let mut partial: Vec<Vec<u16>> = Vec::new();
     for p in keys {

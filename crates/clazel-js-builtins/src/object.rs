@@ -232,7 +232,10 @@ fn keys(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     new_array_like(vm, &items)
 }
 
-fn enumerable_own_keys(
+/// EnumerableOwnProperties ( O, key ), §7.3.23† (the String keys of
+/// `[[OwnPropertyKeys]]` whose `[[GetOwnProperty]]` is enumerable), shared
+/// with `JSON` (InternalizeJSONProperty and SerializeJSONObject).
+pub(crate) fn enumerable_own_keys(
     vm: &mut Vm,
     obj: Value,
 ) -> Result<Vec<clazel_js_heap::string::Key>, Abrupt> {
