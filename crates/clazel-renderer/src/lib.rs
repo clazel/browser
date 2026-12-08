@@ -343,6 +343,7 @@ impl<L: Write> Graphics<'_, L> {
         if !p.settle() {
             return Ok(());
         }
+        self.send_requests()?;
         self.send_title()?;
         self.paint()
     }
@@ -362,34 +363,59 @@ impl<L: Write> Graphics<'_, L> {
             // Scripts that ran while the sheets were awaited changed the
             // document: its sources are collected again first.
             p.settle();
+            self.send_requests()?;
             self.send_title()?;
             self.paint()?;
         }
         Ok(())
     }
 
-    /// A committed document: the previous page, its lists and its sheets
-    /// are gone; the new one's `FetchStyle`s are sent, its scripts run and
-    /// it is painted.
-    fn commit(&mut self, url: &[u8], content_type: &[u8], body: &[u8]) -> Result<(), RunError> {
+    /// Sends the `FetchStyle`s the current page asks for (HTML's
+    /// render-blocking style sheets: the page is painted once every one is
+    /// answered).
+    fn send_requests(&mut self) -> Result<(), RunError> {
+        let Some(p) = self.current.as_mut() else {
+            return Ok(());
+        };
+        for (request, url) in p.requests() {
+            lock(&self.link).send(&Msg::FetchStyle { request, url })?;
+        }
+        Ok(())
+    }
+
+    /// A committed document (`Commit`, kind 0): the previous page, its lists
+    /// and its sheets are gone; the new one takes the `Body` frames as they
+    /// arrive (item 7.17: parsed, and its scripts run, as the bytes come).
+    fn commit(&mut self, url: &[u8], content_type: &[u8]) {
         drop(self.current.take());
         self.sheets.clear();
         let env = page::ScriptEnv {
             link: Arc::clone(&self.link),
             clock: (self.make_clock)(),
         };
-        let mut p = page::Page::load_scripted(url, content_type, body, self.view, env);
-        // HTML's render-blocking style sheets: a `FetchStyle` each;
-        // the page is painted once every one is answered.
-        for (request, url) in p.requests() {
-            lock(&self.link).send(&Msg::FetchStyle { request, url })?;
-        }
-        p.start_scripts()?;
-        self.current = Some(p);
-        // The first settle collects what the scripts changed.
-        if let Some(p) = self.current.as_mut() {
+        self.current = Some(page::Page::begin(url, content_type, self.view, Some(env)));
+    }
+
+    /// A `Body` frame of the current document: parsed so far, and the
+    /// sheets it now links fetched.
+    fn body(&mut self, bytes: &[u8]) -> Result<(), RunError> {
+        let Some(p) = self.current.as_mut().filter(|p| p.loading()) else {
+            return Err(RunError::Protocol("Body without a Commit"));
+        };
+        if p.body(bytes)? {
             p.settle();
         }
+        self.send_requests()
+    }
+
+    /// `BodyEnd`: the rest is parsed, and the page is painted once its
+    /// sheets are in.
+    fn body_end(&mut self) -> Result<(), RunError> {
+        let Some(p) = self.current.as_mut().filter(|p| p.loading()) else {
+            return Err(RunError::Protocol("BodyEnd without a Commit"));
+        };
+        p.end()?;
+        self.send_requests()?;
         self.send_title()?;
         self.paint()
     }
@@ -402,18 +428,17 @@ impl<L: Write> Graphics<'_, L> {
                 url,
                 content_type,
                 kind,
-            } => {
-                let body = read_body(&self.link)?;
-                match kind {
-                    1 => {
-                        let clock = (self.make_clock)();
-                        return run_user_script(&self.link, &url, &body, clock).map(Some);
-                    }
-                    0 => {}
-                    _ => return Err(RunError::Protocol("unknown document kind")),
+            } => match kind {
+                1 => {
+                    let body = read_body(&self.link)?;
+                    let clock = (self.make_clock)();
+                    return run_user_script(&self.link, &url, &body, clock).map(Some);
                 }
-                self.commit(&url, &content_type, &body)?;
-            }
+                0 => self.commit(&url, &content_type),
+                _ => return Err(RunError::Protocol("unknown document kind")),
+            },
+            Msg::Body { bytes } => self.body(&bytes)?,
+            Msg::BodyEnd => self.body_end()?,
             Msg::Error { .. } => {}
             Msg::StyleResponse {
                 request,
@@ -483,6 +508,7 @@ impl<L: Write> Graphics<'_, L> {
                 if let Some(p) = self.current.as_mut() {
                     p.settle();
                 }
+                self.send_requests()?;
                 self.paint()?;
             }
             Msg::Input {
