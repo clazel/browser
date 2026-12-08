@@ -505,6 +505,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "clazel-js-shell"
+version = "0.0.0"
+dependencies = [
+ "clazel-js",
+ "clazel-js-builtins",
+ "clazel-js-heap",
+ "clazel-js-syntax",
+ "clazel-js-vm",
+]
+
+[[package]]
 name = "clazel-js-syntax"
 version = "0.0.0"
 dependencies = [

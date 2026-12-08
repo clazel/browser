@@ -54,8 +54,8 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 
 /// A test's row in the generated table.
-struct Case {
-    path: &'static str,
+pub(crate) struct Case {
+    pub(crate) path: &'static str,
     flags: &'static [&'static str],
     features: &'static [&'static str],
     includes: &'static [&'static str],
@@ -70,6 +70,15 @@ enum Expect {
 }
 
 include!("../../clazel-js-lexer/tests/generated/test262.rs");
+
+/// Every row of the table. This runner is also a module of
+/// `clazel-js-shell`'s `tests/same_as_browser.rs`, which runs it beside the
+/// shell's runner and checks that the two give the same results (phase-7.md
+/// exit criterion 8); that is why this, [`Case`]'s `path`, [`Outcome`],
+/// [`run_one`], [`runs`] and [`not_run`] are `pub(crate)`.
+pub(crate) fn cases() -> &'static [Case] {
+    TEST262
+}
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../clazel-js-lexer/tests/data/test262/test")
@@ -350,7 +359,7 @@ fn install_harness(vm: &mut Vm, case: &Case) -> Result<(), Abrupt> {
 // -----------------------------------------------------------------------
 
 /// What happened to one run of a test.
-enum Outcome {
+pub(crate) enum Outcome {
     Pass,
     /// An expected failure, with its category.
     Xfail(String),
@@ -379,7 +388,7 @@ fn thrown(vm: &mut Vm, v: Value) -> (Option<String>, Option<String>) {
 }
 
 /// Runs one source in a new VM and classifies the result.
-fn run_one(case: &Case, src: &[u32], goal: SourceGoal) -> Outcome {
+pub(crate) fn run_one(case: &Case, src: &[u32], goal: SourceGoal) -> Outcome {
     let Ok(ast) = parse(src, goal) else {
         return Outcome::Fail("does not parse".into());
     };
@@ -529,7 +538,7 @@ fn bump(m: &mut BTreeMap<String, usize>, k: String) {
 }
 
 /// The runs of a test: its goal and whether to prefix a Use Strict Directive.
-fn runs(case: &Case) -> Vec<(SourceGoal, bool)> {
+pub(crate) fn runs(case: &Case) -> Vec<(SourceGoal, bool)> {
     let has = |f: &str| case.flags.contains(&f);
     if has("raw") || has("noStrict") {
         vec![(SourceGoal::Script, false)]
@@ -793,7 +802,7 @@ const FUNCTION_PROTOTYPE_GAPS: &[(&str, &str)] = &[
 ];
 
 /// Classifies a test that is not run, or `None` if it should be.
-fn not_run(case: &Case) -> Option<String> {
+pub(crate) fn not_run(case: &Case) -> Option<String> {
     if let Some((_, why)) = KNOWN_GAPS
         .iter()
         .chain(FUNCTION_PROTOTYPE_GAPS)
@@ -850,7 +859,7 @@ fn test262_through_the_interpreter() -> Result<(), String> {
             }
         }
     };
-    for case in TEST262 {
+    for case in cases() {
         if let Some(reason) = not_run(case) {
             xfail = xfail.saturating_add(1);
             tally(case.path, 1);
