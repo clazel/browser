@@ -1175,7 +1175,7 @@ impl Parser<'_> {
 
     /// ClassRanges (without `v`), up to the `]`, which it leaves: a loop of
     /// [`Parser::class_ranges_step`], each of which consumes at least one
-    /// code unit or fails or stops (the harness `class_ranges_step_any_4`).
+    /// code unit or fails or stops (each `class_atom` consumes a unit: the harness `class_atom_any_4`).
     fn class_ranges(&mut self) -> R<Vec<ClassItem>> {
         let mut items = Vec::new();
         while let Some(step) = self.class_ranges_step()? {
@@ -1206,26 +1206,32 @@ impl Parser<'_> {
         if self.is(0, b'-') && self.unit(1).is_some() && !self.is(1, b']') {
             self.adv(1);
             let b = self.class_atom()?;
-            return match (a, b) {
-                (ClassAtomValue::Char(x), ClassAtomValue::Char(y)) => {
-                    if x > y {
-                        return self.fail(ErrorKind::RangeOutOfOrder);
-                    }
-                    Ok(Some(RangesStep::Range(x, y)))
-                }
-                (a, b) => {
-                    if self.unicode {
-                        return self.fail(ErrorKind::ClassEscapeInRange);
-                    }
-                    // §B.1.2† NonemptyClassRanges: the `-` is a character.
-                    Ok(Some(RangesStep::DashBetween(
-                        Self::class_item(a),
-                        Self::class_item(b),
-                    )))
-                }
-            };
+            return self.class_range(a, b).map(Some);
         }
         Ok(Some(RangesStep::One(Self::class_item(a))))
+    }
+
+    /// ClassAtom `-` ClassAtom, once both atoms are read: a range, or (§B.1.2†,
+    /// without `u`) when either is a class escape, the two items and a `-`.
+    fn class_range(&self, a: ClassAtomValue, b: ClassAtomValue) -> R<RangesStep> {
+        match (a, b) {
+            (ClassAtomValue::Char(x), ClassAtomValue::Char(y)) => {
+                if x > y {
+                    return self.fail(ErrorKind::RangeOutOfOrder);
+                }
+                Ok(RangesStep::Range(x, y))
+            }
+            (a, b) => {
+                if self.unicode {
+                    return self.fail(ErrorKind::ClassEscapeInRange);
+                }
+                // §B.1.2† NonemptyClassRanges: the `-` is a character.
+                Ok(RangesStep::DashBetween(
+                    Self::class_item(a),
+                    Self::class_item(b),
+                ))
+            }
+        }
     }
 
     fn class_item(a: ClassAtomValue) -> ClassItem {
@@ -1343,18 +1349,23 @@ impl Parser<'_> {
             && self.is(0, b'-')
             && !self.is(1, b'-')
         {
-            // ClassSetRange :: ClassSetCharacter `-` ClassSetCharacter
-            self.adv(1);
-            if self.is(0, b'\\') && self.class_escape_follows(1) {
-                return self.fail(ErrorKind::ClassEscapeInRange);
-            }
-            let b = self.class_set_character()?;
-            if a > b {
-                return self.fail(ErrorKind::RangeOutOfOrder);
-            }
-            return Ok(ClassSetItem::Range(a, b));
+            return self.class_set_range(a);
         }
         Ok(ClassSetItem::Operand(operand))
+    }
+
+    /// ClassSetRange :: ClassSetCharacter `-` ClassSetCharacter, after the
+    /// first character `a`, at the `-`.
+    fn class_set_range(&mut self, a: u32) -> R<ClassSetItem> {
+        self.adv(1);
+        if self.is(0, b'\\') && self.class_escape_follows(1) {
+            return self.fail(ErrorKind::ClassEscapeInRange);
+        }
+        let b = self.class_set_character()?;
+        if a > b {
+            return self.fail(ErrorKind::RangeOutOfOrder);
+        }
+        Ok(ClassSetItem::Range(a, b))
     }
 
     /// Whether the code unit `off` ahead starts a CharacterClassEscape.

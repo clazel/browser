@@ -31,8 +31,9 @@
 //! an `Atom` ran over six CPU-minutes; with `forget`, six seconds).
 //!
 //! - **The tree-building loops' steps** ([`Parser::term`] on every leaf,
-//!   [`Parser::group_head`], [`Parser::class_ranges_step`],
-//!   [`Parser::class_set_item`]) and the depth bound ([`Parser::enter`]).
+//!   [`Parser::group_head`], [`Parser::class_atom`], [`Parser::class_range`],
+//!   [`Parser::class_set_operand`], [`Parser::class_set_range`]) and the
+//!   depth bound ([`Parser::enter`]).
 //!
 //! # How the whole parse is covered
 //!
@@ -72,7 +73,8 @@
 //!   and no harness builds a tree. It reads the tree with iterators and
 //!   inserts into `BTreeSet`s, with no arithmetic or indexing.
 
-use super::{Flags, Parser};
+use super::{ClassAtomValue, Flags, Parser, RangesStep};
+use crate::ast::ClassEscape;
 use crate::props::SyntaxOnly;
 
 /// A parser at any position of any pattern of at most `N` units, in the mode
@@ -330,36 +332,88 @@ fn group_head_any_6() {
     });
 }
 
-/// [`Parser::class_ranges_step`] at any position of any pattern of up to 4
-/// units, without `u` and with it (`v` reads class set expressions instead).
+/// [`Parser::class_atom`], the reads of [`Parser::class_ranges_step`], at
+/// any position of any pattern of up to 4 units, without `u` and with it
+/// (`v` reads class set expressions instead). `\p` and `\P` are left out:
+/// [`Parser::property_escape`] has its own harness (`property_escape_any_4`),
+/// and its table lookups in the same formula ran past twenty minutes.
 #[kani::proof]
 #[kani::unwind(7)]
-fn class_ranges_step_any_4() {
+fn class_atom_any_4() {
     with_parser::<4>(kani::any::<u8>() % 2, false, |mut p, len| {
-        kani::assume(p.src.iter().all(|&u| u < 0x80));
+        kani::assume(
+            p.src
+                .iter()
+                .all(|&u| u < 0x80 && u != u16::from(b'p') && u != u16::from(b'P')),
+        );
+        kani::assume(p.unit(0).is_some());
         let before = p.pos;
-        match p.class_ranges_step() {
-            Ok(Some(step)) => {
-                core::mem::forget(step);
-                assert!(p.pos > before && p.pos <= len);
-            }
-            Ok(None) => assert!(p.pos == before && p.is(0, b']')),
+        match p.class_atom() {
+            Ok(_) => assert!(p.pos > before && p.pos <= len),
             Err(e) => assert!(e.at <= len),
         }
     });
 }
 
-/// [`Parser::class_set_item`] (with `v`) at any position of any pattern of up
-/// to 4 units with no `[`: ranges, characters, escapes and `\q{..}`.
+/// [`Parser::class_range`], the rest of [`Parser::class_ranges_step`]: any
+/// two atoms, with and without `u`. A range is never out of order.
 #[kani::proof]
-#[kani::unwind(7)]
-fn class_set_item_any_4() {
-    with_parser::<4>(2, false, |mut p, len| {
-        kani::assume(p.src.iter().all(|&u| u < 0x80 && u != u16::from(b'[')));
+fn class_range_any() {
+    with_parser::<1>(kani::any::<u8>() % 2, false, |p, _| {
+        let atom = || {
+            if kani::any() {
+                ClassAtomValue::Char(kani::any())
+            } else {
+                ClassAtomValue::Escape(ClassEscape::Digit)
+            }
+        };
+        if let Ok(RangesStep::Range(x, y)) = p.class_range(atom(), atom()) {
+            assert!(x <= y);
+        }
+    });
+}
+
+/// [`Parser::class_set_operand`], the read of [`Parser::class_set_item`]
+/// (with `v`), at any position of any pattern of up to 3 units with no `[`
+/// (a nested class recurses) and no `\\p` or `\\P` (as for
+/// `class_atom_any_4`): characters, escapes and `\\q{..}`.
+#[kani::proof]
+#[kani::unwind(6)]
+fn class_set_operand_any_3() {
+    with_parser::<3>(2, false, |mut p, len| {
+        kani::assume(p.src.iter().all(|&u| {
+            u < 0x80 && u != u16::from(b'[') && u != u16::from(b'p') && u != u16::from(b'P')
+        }));
         let before = p.pos;
-        match p.class_set_item() {
+        match p.class_set_operand() {
             Ok(item) => {
                 core::mem::forget(item);
+                assert!(p.pos > before && p.pos <= len);
+            }
+            Err(e) => assert!(e.at <= len),
+        }
+    });
+}
+
+/// [`Parser::class_set_range`], the rest of [`Parser::class_set_item`]: from
+/// a `-` of any pattern of up to 3 units (no `\\p`, `\\P`), after any first
+/// character. A range is never out of order.
+#[kani::proof]
+#[kani::unwind(6)]
+fn class_set_range_any_3() {
+    with_parser::<3>(2, false, |mut p, len| {
+        kani::assume(
+            p.src
+                .iter()
+                .all(|&u| u < 0x80 && u != u16::from(b'p') && u != u16::from(b'P')),
+        );
+        kani::assume(p.is(0, b'-'));
+        let before = p.pos;
+        match p.class_set_range(kani::any()) {
+            Ok(item) => {
+                if let super::ClassSetItem::Range(a, b) = item {
+                    assert!(a <= b);
+                }
                 assert!(p.pos > before && p.pos <= len);
             }
             Err(e) => assert!(e.at <= len),

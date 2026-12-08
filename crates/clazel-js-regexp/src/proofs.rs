@@ -240,14 +240,16 @@ fn any_one() -> One {
 /// Any instruction, every kind, with any operands (registers and targets
 /// below 4, counts below 4, so that the operands sometimes name nothing).
 /// The instructions of group `g`: 0 reads characters (`One`, `Run`), 1 the
-/// assertions and the backreference, 2 the control and register ones.
+/// assertions and the backreference, 2 jumps, splits and the register ones,
+/// 3 loops, lookarounds and `Match`.
 fn any_inst(g: u8) -> Inst {
     let r = || kani::any::<u32>() % 5;
     let n = || kani::any::<usize>() % 4;
     let k = match g {
         0 => kani::any::<u8>() % 2,
         1 => 2 + kani::any::<u8>() % 4,
-        _ => 6 + kani::any::<u8>() % 12,
+        2 => 6 + kani::any::<u8>() % 7,
+        _ => 13 + kani::any::<u8>() % 5,
     };
     match k {
         0 => Inst::One(any_one()),
@@ -384,6 +386,9 @@ fn arbitrary_state(vm: &mut Vm<'_, '_>, len: usize) {
     for r in vm.regs.iter_mut() {
         *r = kani::any();
     }
+    // Room for every push of one step, so the `Vec`'s growth is not modelled
+    // (`BtStack::push` checks the bound before it pushes).
+    vm.stack.reserve(4);
     let k: usize = kani::any();
     kani::assume(k <= 2);
     for _ in 0..k {
@@ -435,11 +440,18 @@ fn exec_inst_assertions() {
     exec_inst_group(1);
 }
 
-/// Jumps, splits, groups, counters, loops and lookarounds.
+/// Jumps, splits, groups, capture resets and counters.
 #[kani::proof]
 #[kani::unwind(6)]
 fn exec_inst_control() {
     exec_inst_group(2);
+}
+
+/// Loop heads and ends, lookaround starts and ends, and `Match`.
+#[kani::proof]
+#[kani::unwind(6)]
+fn exec_inst_loops() {
+    exec_inst_group(3);
 }
 
 /// One backtrack from any stack of up to three entries (positions inside the

@@ -240,7 +240,7 @@ generator), and the string properties against the emoji files.
 | `stack_pop_returns_the_last_push` | a pop returns the last push, an empty stack nothing |
 | `stack_commit_look_keeps_only_the_undos` | a positive lookaround's commit drops the mark and the choices above it, keeps the undo entries in order, returns the mark's position |
 | `read_any_3` | reading a character at any position of any 3-unit input, either direction, either mode: the new position is inside and one or two units away, the character valid |
-| `exec_inst_chars`, `exec_inst_assertions`, `exec_inst_control` | one instruction of every kind (in three groups), any operands, from any state of a small machine (four registers holding anything, input of up to 2 units, any position, a stack of any bound up to 3 with any entries): the next position is inside the input, the stack within its bound |
+| `exec_inst_chars`, `exec_inst_assertions`, `exec_inst_control`, `exec_inst_loops` | one instruction of every kind (in four groups), any operands, from any state of a small machine (four registers holding anything, input of up to 2 units, any position, a stack of any bound up to 3 with any entries): the next position is inside the input, the stack within its bound |
 | `backtrack_any` | one backtrack (and `unwind_look`) from any stack of up to 3 entries: the resumed position is inside the input |
 | `class_matches_any` | a class of up to three ops of every kind (no `\p`, case-sensitive) against any character |
 | `take_match_any` | the captures from any registers |
@@ -278,8 +278,10 @@ the pattern.
 | `flags_any_9` | the flag string | 9 units |
 | `term_leaf_any_4` | one Term with no `(` or `[`: assertions, `.`, characters, escapes, quantifiers | 4 units below U+0080, each mode |
 | `group_head_any_6` | a group up to its body: `(`, `(?:`, lookarounds, `(?<name>`, modifiers | 6 units below U+0080, each mode |
-| `class_ranges_step_any_4` | one item of ClassRanges | 4 units below U+0080, without `u` and with |
-| `class_set_item_any_4` | one ClassSetRange or ClassSetOperand, `\q{..}` included, no nested class | 4 units below U+0080, `v` |
+| `class_atom_any_4` | one ClassAtom, the read of ClassRanges' step; no `\p`/`\P` (see `property_escape_any_4`) | 4 units below U+0080, without `u` and with |
+| `class_range_any` | the rest of the step: two atoms into a range or `a-b` | any atoms, with and without `u` |
+| `class_set_operand_any_3` | one ClassSetOperand, `\q{..}` included, no nested class, no `\p`/`\P` | 3 units below U+0080, `v` |
+| `class_set_range_any_3` | the rest of a ClassSetRange, from its `-`: never out of order | 3 units below U+0080, `v`, any first character |
 | `depth_is_bounded` | `enter`/`leave` never pass `MAX_DEPTH` | any depth |
 
 **How the whole parse is covered.** The whole parse did not finish under

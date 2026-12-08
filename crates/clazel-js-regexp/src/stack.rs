@@ -73,6 +73,13 @@ impl BtStack {
         }
     }
 
+    /// Room for `n` entries without growing: the harnesses reserve it so
+    /// that CBMC does not model the `Vec`'s reallocation.
+    #[cfg(kani)]
+    pub(crate) fn reserve(&mut self, n: usize) {
+        self.items.reserve(n);
+    }
+
     /// The number of entries (the harnesses' view of the bound).
     #[cfg(kani)]
     pub(crate) fn len(&self) -> usize {
