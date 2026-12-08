@@ -475,6 +475,14 @@ impl Host for Page {
         }
     }
 
+    /// DOM §4.3† "queue a mutation observer microtask", queued in the middle
+    /// of a tree change (`mutation::queue_mutation_record`).
+    fn take_queued_jobs(&mut self) -> Vec<Handle> {
+        self.take_mutation_observer_microtask()
+            .into_iter()
+            .collect()
+    }
+
     fn random_u64(&mut self) -> u64 {
         // xorshift64*: Math.random needs no more (ECMA-262 asks for no
         // unpredictability), and rule 8 keeps entropy sources out.

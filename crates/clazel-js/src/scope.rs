@@ -281,16 +281,46 @@ impl<'s> Scope<'s> {
         }
     }
 
-    /// Takes the oldest job of the engine's own queue.
-    pub(crate) fn pop_job(&mut self) -> Option<crate::host::Job> {
-        self.state_mut().ok()?.jobs.pop_front()
-    }
-
-    /// Queues a job on the engine's own queue.
+    /// Queues a job on the engine's own queue: the VM's, which its promise
+    /// reactions join too (HostEnqueuePromiseJob), so that the jobs an
+    /// embedder queues and the ones promises queue run in one order.
     pub(crate) fn push_job(&mut self, job: crate::host::Job) -> Result<()> {
         self.check_deferred()?;
-        self.state_mut()?.jobs.push_back(job);
+        let function = self.local(job.as_handle())?;
+        let callee = self.val(function)?;
+        self.vm.enqueue_job(callee, Vec::new());
         Ok(())
+    }
+
+    /// Queues a call of `function` with `arguments` on the engine's queue.
+    pub(crate) fn push_call(&mut self, function: Local<'_>, arguments: &[Local<'_>]) -> Result<()> {
+        self.check_deferred()?;
+        let callee = self.val(function)?;
+        let mut args = Vec::with_capacity(arguments.len());
+        for a in arguments {
+            args.push(self.val(*a)?);
+        }
+        self.vm.enqueue_job(callee, args);
+        Ok(())
+    }
+
+    /// How many jobs wait on the engine's queue: promise reactions and the
+    /// jobs queued with [`Scope::queue_job`]. A host that caps its microtask
+    /// queue (HTML leaves the cap to the user agent) reads it here.
+    #[must_use]
+    pub fn pending_jobs(&self) -> usize {
+        self.vm.pending_jobs()
+    }
+
+    /// Runs the oldest job of the engine's queue: `Ok(false)` if there was
+    /// none, `Ok(true)` if it ran, and its exception if it threw (the jobs
+    /// after it stay queued).
+    pub(crate) fn run_one_job(&mut self) -> Result<bool> {
+        self.check_deferred()?;
+        match self.vm.run_one_job() {
+            None => Ok(false),
+            Some(r) => self.run(r).map(|()| true),
+        }
     }
 }
 

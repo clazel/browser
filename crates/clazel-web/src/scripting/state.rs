@@ -304,6 +304,8 @@ pub(crate) struct PageState {
     pub(crate) dispatched: usize,
     /// Events are being dispatched (`bound::flush_events` does not nest).
     pub(crate) flushing: bool,
+    /// HTML §8.1.7† "performing a microtask checkpoint".
+    pub(crate) performing_microtask_checkpoint: bool,
 }
 
 /// A parsed document's script elements, reached in order as a parser would
@@ -371,6 +373,7 @@ impl PageState {
             next_animation: 1,
             dispatched: 0,
             flushing: false,
+            performing_microtask_checkpoint: false,
         }
     }
 }

@@ -32,9 +32,11 @@
 //! - **Rendering.** `requestAnimationFrame` callbacks run in
 //!   [`Page::update_the_rendering`], which the embedder calls when it is
 //!   about to paint; style and layout are the embedder's.
-//! - **One checkpoint.** The microtask checkpoint runs the engine's jobs
-//!   (promise jobs) and then the loop's microtasks (`queueMicrotask`) until
-//!   there are none of either.
+//! - **One microtask queue.** HTML's event loop has one microtask queue;
+//!   here it is the engine's job queue, which holds the promise reactions,
+//!   `queueMicrotask`'s callbacks and the mutation observer microtask
+//!   (`Host::take_queued_jobs`) in the order they were queued. The
+//!   checkpoint runs it until it is empty, reporting what a job throws.
 //! - **Handlers are strings or functions.** A string handler is compiled
 //!   and run as a classic script when its timer fires.
 //! - **Events** the page fires ([`FiredEvent`]) are dispatched to the
@@ -54,7 +56,7 @@ use super::element::report;
 use super::state::{Bindings, Doc, EventTarget, PageState, Walk, state};
 use super::time::{Clock, performance_now_ms};
 use super::{Page, Readiness};
-use crate::event_loop::{CallbackId, EventLoop, Host as LoopHostTrait, TimerCall};
+use crate::event_loop::{CallbackId, EventLoop, Host as LoopHostTrait, LimitError, TimerCall};
 use crate::events::TargetId;
 use crate::page::{self, PageHooks};
 
@@ -336,30 +338,6 @@ impl LoopHostTrait for LoopHost<'_> {
     }
 }
 
-/// The host of a checkpoint that a script's end starts, inside a scope.
-struct MicroHost<'a, 's> {
-    scope: &'a mut Scope<'s>,
-    error: Option<Error>,
-}
-
-impl LoopHostTrait for MicroHost<'_, '_> {
-    fn run_task(&mut self, _event_loop: &mut EventLoop, _callback: CallbackId) {}
-
-    fn run_microtask(&mut self, event_loop: &mut EventLoop, callback: CallbackId) {
-        if self.error.is_some() {
-            return;
-        }
-        let r = with_loop(self.scope, event_loop, |scope| {
-            run_registered(scope, callback.0, true)
-        });
-        if let Err(e) = r {
-            self.error = Some(e);
-        }
-    }
-
-    fn run_timer(&mut self, _event_loop: &mut EventLoop, _call: TimerCall) {}
-}
-
 /// Runs the callback registered as `id`; `once` drops it first.
 fn run_registered(scope: &mut Scope<'_>, id: u64, once: bool) -> Result<()> {
     let st = state(scope)?;
@@ -412,35 +390,42 @@ fn run_callback(scope: &mut Scope<'_>, cb: Callback, extra: Option<f64>) -> Resu
     super::element::clean_up_after_running_script(scope)
 }
 
-/// HTML §8.1.4.? "perform a microtask checkpoint": the engine's jobs, then
-/// the loop's microtasks, until there are none of either. The page's
-/// `running` count must be zero (the caller checks).
+/// HTML §8.1.7.3† "perform a microtask checkpoint": "1. If the event loop's
+/// performing a microtask checkpoint is true, then return. 2. Set ... to
+/// true. 3. While the event loop's microtask queue is not empty: 1. Let
+/// oldestMicrotask be the result of dequeuing from the event loop's
+/// microtask queue. 2. Set the event loop's currently running task to
+/// oldestMicrotask. 3. Run oldestMicrotask. ... 4. Set the event loop's
+/// currently running task back to null. ... 8. Set the event loop's
+/// performing a microtask checkpoint to false." The queue is the engine's
+/// (module docs, "One microtask queue"); a job that throws is reported
+/// (`queueMicrotask`'s "report the exception"; a promise job's exception
+/// cannot escape it, its reaction catches it) and the next one runs. Steps
+/// 4 to 6 (rejected promises notification, IndexedDB, ClearKeptObjects) are
+/// not modelled. The page's `running` count must be zero (the caller
+/// checks).
 pub(crate) fn microtask_checkpoint(scope: &mut Scope<'_>) -> Result<()> {
-    for _ in 0..1_000_000u32 {
-        loop {
-            match scope.run_jobs() {
-                Ok(_) => break,
-                Err(e @ (Error::Terminated | Error::OutOfMemory)) => return Err(e),
-                Err(e) => report(scope, "", e)?,
+    // 1. and 2.
+    let st = state(scope)?;
+    if st.performing_microtask_checkpoint {
+        return Ok(());
+    }
+    st.performing_microtask_checkpoint = true;
+    // 3.
+    let r = loop {
+        match scope.run_jobs() {
+            Ok(_) => break Ok(()),
+            Err(e @ (Error::Terminated | Error::OutOfMemory)) => break Err(e),
+            Err(e) => {
+                if let Err(e) = report(scope, "", e) {
+                    break Err(e);
+                }
             }
         }
-        let st = state(scope)?;
-        if st.event_loop.microtask_count() == 0 || st.event_loop.performing_microtask_checkpoint() {
-            return Ok(());
-        }
-        let mut lp = core::mem::take(&mut st.event_loop);
-        let mut host = MicroHost {
-            scope: &mut *scope,
-            error: None,
-        };
-        lp.perform_microtask_checkpoint(&mut host);
-        let error = host.error.take();
-        state(scope)?.event_loop = lp;
-        if let Some(e) = error {
-            return Err(e);
-        }
-    }
-    Ok(())
+    };
+    // 8.
+    state(scope)?.performing_microtask_checkpoint = false;
+    r
 }
 
 // ---- Events -----------------------------------------------------------------
@@ -656,21 +641,18 @@ fn install(scope: &mut Scope<'_>, realm: &Realm) -> Result<()> {
                 "queueMicrotask's argument is not a function",
             ));
         }
-        let function = scope.persist(callback);
-        let st = state(scope)?;
-        let cid = st.next_callback;
-        st.next_callback = st.next_callback.saturating_add(1);
-        st.callbacks.insert(
-            cid,
-            Callback::Function {
-                function,
-                args: Vec::new(),
-            },
-        );
-        if let Err(e) = st.event_loop.queue_microtask(CallbackId(cid)) {
-            st.callbacks.remove(&cid);
+        // HTML §8.1.7.1† "queue a microtask" on the event loop's one
+        // microtask queue: the engine's job queue, where promise reactions
+        // and mutation observer microtasks are too. "Invoke callback ... If
+        // this throws an exception, report the exception": the checkpoint
+        // reports what a job throws. The queue's length is capped (7.19,
+        // `Limits::max_microtasks`), as the event loop's own queue is.
+        let max = state(scope)?.event_loop.limits().max_microtasks;
+        if scope.pending_jobs() >= max {
+            let e = LimitError::TooManyMicrotasks;
             return Err(scope.throw_error(ErrorKind::RangeError, &e.to_string()));
         }
+        scope.queue_job(callback, &[])?;
         Ok(scope.undefined())
     })?;
     scope.define_method(global, "requestAnimationFrame", 1, |scope, args| {

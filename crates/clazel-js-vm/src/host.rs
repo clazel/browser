@@ -288,6 +288,24 @@ impl Vm {
         Ok(())
     }
 
+    /// Runs the oldest queued job, if any, and gives its result: `None` when
+    /// the queue is empty. A job that throws gives `Some(Err(Throw))` and the
+    /// jobs after it stay queued, so an embedder can report each exception
+    /// where it happened (HTML's "report an exception" for a promise job)
+    /// and go on. A set terminator leaves the job queued and gives
+    /// [`Abrupt::Terminated`].
+    pub fn run_one_job(&mut self) -> Option<Result<(), Abrupt>> {
+        let job = self.host.jobs.pop_front()?;
+        if self.terminator.is_set() {
+            self.host.jobs.push_front(job);
+            return Some(Err(Abrupt::Terminated));
+        }
+        Some(
+            self.call(job.callee, Value::UNDEFINED, &job.args)
+                .map(|_| ()),
+        )
+    }
+
     /// The exceptions that escaped jobs since the last call, oldest first.
     pub fn take_job_errors(&mut self) -> Vec<Value> {
         std::mem::take(&mut self.host.job_errors)

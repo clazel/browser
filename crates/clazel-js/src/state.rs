@@ -33,14 +33,14 @@
 //! [`Scope::err`] gives it back unchanged at the first Rust caller.
 
 use std::any::Any;
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use clazel_js_heap::value::Value;
 use clazel_js_vm::interp::{Abrupt, Vm};
 
 use crate::error::{Error, Exception};
-use crate::host::{Host, Job};
+use crate::host::Host;
 use crate::native::{Args, HostObject, NativeFn};
 use crate::runtime::Limits;
 use crate::scope::Scope;
@@ -68,8 +68,6 @@ pub(crate) struct State {
     pub(crate) script_host_defined: HashMap<u32, Box<dyn Any + Send>>,
     /// Whether `create_realm` has handed out the VM's one realm.
     pub(crate) realm_made: bool,
-    /// The engine's own job queue (see `Scope::enqueue_job_internal`).
-    pub(crate) jobs: VecDeque<Job>,
     /// How many closures are running now.
     pub(crate) native_depth: u32,
     /// The error an infallible constructor could not report; the next
@@ -148,7 +146,6 @@ impl State {
             realm_host_defined: None,
             script_host_defined: HashMap::new(),
             realm_made: false,
-            jobs: VecDeque::new(),
             native_depth: 0,
             deferred: None,
             pending: None,
@@ -239,8 +236,18 @@ pub(crate) fn trampoline(vm: &mut Vm, this: Value, args: &[Value]) -> Result<Val
     };
 
     drop(f);
+    // The jobs the host queued without a scope (`Host::take_queued_jobs`).
+    let mut queued = Vec::new();
     if let Some(state) = vm.embedder_mut::<State>() {
         state.native_depth = state.native_depth.saturating_sub(1);
+        for job in state.host.take_queued_jobs() {
+            if Arc::ptr_eq(job.token(), &state.token) {
+                queued.push(job.value());
+            }
+        }
+    }
+    for callee in queued {
+        vm.enqueue_job(callee, Vec::new());
     }
     match result {
         Ok((value, rt)) if rt == runtime => Ok(value),

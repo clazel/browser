@@ -362,6 +362,25 @@ fn microtasks_run_when_a_script_ends_and_before_the_next_task() -> Test {
 #[test]
 #[cfg_attr(
     miri,
+    ignore = "queues a million microtasks on a page with every generated WebIDL interface installed"
+)]
+fn queue_microtask_is_capped() -> Test {
+    // queueMicrotask joins the engine's job queue (one microtask queue with
+    // promise reactions), and 7.19's `Limits::max_microtasks` (1,048,576 by
+    // default) still caps it: the call past the cap throws a RangeError.
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>var r = '', n = 0; function f() {}\
+         try { for (;;) { queueMicrotask(f); n++; } }\
+         catch (e) { r = (e instanceof RangeError) + ' ' + n; }</script>",
+    )?;
+    h.page.run()?;
+    assert_eq!(h.r()?, "true 1048576");
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
     ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time per test (292 s before attribute functions were made lazily and shape lookups indexed), most of it binding installation; a_page_with_the_bindings_runs_a_script stays"
 )]
 fn animation_frames_run_when_the_page_renders() -> Test {
