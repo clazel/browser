@@ -91,14 +91,24 @@ return an error, so they record it and the next fallible call returns it.
 ## The boundary
 
 - Engine crates depend on no browser crate. `cargo xtask check` enforces it
-  with the `ENGINE` list in `xtask/src/status.rs`, which holds this crate.
+  with the `ENGINE` list in `xtask/src/status.rs`, which holds this crate, the
+  other `clazel-js*` crates, `clazel-json` and jit.md's crates.
 - `clazel-js` depends on the engine's `clazel-js-vm`, `clazel-js-builtins`,
   `clazel-js-syntax` and `clazel-js-heap` and no other crate. No type of
   theirs is in its public API: a `Local` is private data over the heap's value.
 - The browser uses only this public API. A binding that needs something the API
-  lacks gets it added here, not a private path.
-- The Test262 runner (`clazel-js-shell`, a later item) is a second embedder and
-  builds `$262` from public calls alone.
+  lacks gets it added here, not a private path. `cargo xtask check` enforces it
+  too: a crate outside `ENGINE` may name, in any of its dependency tables, no
+  engine crate but this one and the engine's Primitives (`ENGINE_PUBLIC`:
+  `clazel-json` and jit.md's instruction-set layer and validators), so
+  `clazel-webidl` and `clazel-web` reach the engine through `clazel_js::` paths
+  alone, and Rust's privacy does the rest.
+- `clazel-js-shell` is the second embedder. It runs Test262 with its own `Host`
+  and builds `$262` from public calls alone, and its shipped code names this
+  crate only (`EMBEDDERS` in the same file). Its `tests/same_as_browser.rs`
+  runs it beside the browser's runner (`clazel-js-builtins`'
+  `tests/conformance_builtins.rs`) and checks that every test lands in the
+  same class, with two runtimes on two threads at once.
 
 ## A `Runtime`
 
@@ -328,6 +338,16 @@ and tested here, because it is only an atomic flag. The browser keeps 7.0(g)'s
 policy (it ends a stuck renderer, on the user's word) and may use this later to
 keep the tab. jit.md adds no interaction beyond "JIT code checks the same flag at
 the same points".
+
+`tests/terminator.rs` is phase-7.md exit criterion 8's interpreter half: a
+`Terminator` set from another thread stops endless loops of each kind (plain,
+labelled, in a function, in a callback a built-in calls, in a generator, in an
+async function, in a promise job), `catch` and `finally` do not run, the
+runtime runs again after `clear`, and a second runtime on another thread keeps
+running meanwhile. **Follow-up (JIT half):** the same test for JIT code waits
+for the JIT back ends (open pull request #311, `claude/jit-backends`): once
+JIT code runs through this API, each loop of that file runs again with the JIT
+on and must end in `Error::Terminated` the same way.
 
 **Executable memory** is the embedder's choice (jit.md J.0(b)). `JitMode` gains a
 variant that carries a `CodeMapper` when `clazel-jit` exists. Until then it is
