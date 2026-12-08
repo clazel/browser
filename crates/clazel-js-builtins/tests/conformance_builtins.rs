@@ -42,16 +42,25 @@
 //! does next.
 //!
 //! The counts are in units of tests, not runs.
+//!
+//! **The JIT** (jit.md exit criterion 4): `CLAZEL_JIT=on` or `always` runs
+//! the suite with `clazel-jit`'s baseline JIT installed (after the tiering
+//! thresholds, or every function at its first op); unset or `off` is the
+//! interpreter alone. [`test262_with_the_jit_matches_the_interpreter`] runs
+//! every test three ways, off, on and forced on, and fails if any test's
+//! outcome differs, naming it.
 
+use clazel_jit::jitrt::{Jit, Mode};
 use clazel_js_heap::value::{Decoded, Value};
 use clazel_js_syntax::exec::parse;
 use clazel_js_syntax::spec::SourceGoal;
 use clazel_js_vm::bytecode::Program;
 use clazel_js_vm::compile::{CompileError, compile_script};
-use clazel_js_vm::interp::{Abrupt, Config, Vm};
+use clazel_js_vm::interp::{Abrupt, Config, Tier, TierFrame, Vm};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A test's row in the generated table.
 struct Case {
@@ -77,6 +86,41 @@ fn root() -> PathBuf {
 
 /// The most steps (back-edges and calls) one test run may take.
 const BUDGET: u64 = 2_000_000;
+
+/// What the JITs of all runs did, summed when each VM is dropped.
+static JIT_ENTRIES: AtomicU64 = AtomicU64::new(0);
+/// Functions compiled, summed likewise.
+static JIT_COMPILED: AtomicU64 = AtomicU64::new(0);
+/// Runs discarded or blobs refused by the validator, summed likewise.
+static JIT_FAULTS: AtomicU64 = AtomicU64::new(0);
+
+/// The JIT, counting into the statics above when its VM drops it.
+#[derive(Debug)]
+struct Counted(Jit);
+
+impl Tier for Counted {
+    fn run(&mut self, at: TierFrame<'_>) -> Option<u32> {
+        self.0.run(at)
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        let st = self.0.stats();
+        JIT_ENTRIES.fetch_add(st.entries, Ordering::Relaxed);
+        JIT_COMPILED.fetch_add(st.compiled, Ordering::Relaxed);
+        JIT_FAULTS.fetch_add(st.faults.saturating_add(st.invalid), Ordering::Relaxed);
+    }
+}
+
+/// The JIT mode of `CLAZEL_JIT`: `on`, `always`, or the interpreter alone.
+fn jit_from_env() -> Option<Mode> {
+    match std::env::var("CLAZEL_JIT").as_deref() {
+        Ok("on") => Some(Mode::On),
+        Ok("always") => Some(Mode::Always),
+        _ => None,
+    }
+}
 
 // -----------------------------------------------------------------------
 // The native harness
@@ -350,6 +394,7 @@ fn install_harness(vm: &mut Vm, case: &Case) -> Result<(), Abrupt> {
 // -----------------------------------------------------------------------
 
 /// What happened to one run of a test.
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Outcome {
     Pass,
     /// An expected failure, with its category.
@@ -379,7 +424,7 @@ fn thrown(vm: &mut Vm, v: Value) -> (Option<String>, Option<String>) {
 }
 
 /// Runs one source in a new VM and classifies the result.
-fn run_one(case: &Case, src: &[u32], goal: SourceGoal) -> Outcome {
+fn run_one(case: &Case, src: &[u32], goal: SourceGoal, jit: Option<Mode>) -> Outcome {
     let Ok(ast) = parse(src, goal) else {
         return Outcome::Fail("does not parse".into());
     };
@@ -393,6 +438,9 @@ fn run_one(case: &Case, src: &[u32], goal: SourceGoal) -> Outcome {
     let Ok(mut vm) = Vm::new(Config::default()) else {
         return Outcome::Fail("could not make a VM".into());
     };
+    if let Some(m) = jit {
+        vm.set_tier(Some(Box::new(Counted(Jit::new(m)))));
+    }
     if let Err(e) = clazel_js_builtins::install(&mut vm) {
         return Outcome::Fail(format!("install: {e:?}"));
     }
@@ -820,6 +868,86 @@ fn not_run(case: &Case) -> Option<String> {
         .map(|i| format!("includes {i} (needs built-ins of later groups of 7.9)"))
 }
 
+/// One test's outcome, the worst over the runs it asks for.
+fn case_outcome(case: &Case, jit: Option<Mode>) -> Result<Outcome, String> {
+    if let Some(reason) = not_run(case) {
+        return Ok(Outcome::Xfail(reason));
+    }
+    let text = std::fs::read_to_string(root().join(case.path))
+        .map_err(|e| format!("{}: {e}", case.path))?;
+    let body: Vec<u32> = text.chars().map(u32::from).collect();
+    let mut worst = Outcome::Pass;
+    for (goal, strict) in runs(case) {
+        let mut src: Vec<u32> = Vec::new();
+        if strict {
+            src.extend("\"use strict\";\n".chars().map(u32::from));
+        }
+        src.extend(body.iter().copied());
+        let out = run_one(case, &src, goal, jit);
+        let mode = if strict { "strict" } else { "sloppy" };
+        worst = match (worst, out) {
+            (Outcome::Fail(m), _) => Outcome::Fail(m),
+            (_, Outcome::Fail(m)) => Outcome::Fail(format!("{mode}: {m}")),
+            (Outcome::Xfail(m), _) => Outcome::Xfail(m),
+            (_, Outcome::Xfail(m)) => Outcome::Xfail(m),
+            (Outcome::Pass, Outcome::Pass) => Outcome::Pass,
+        };
+    }
+    Ok(worst)
+}
+
+/// jit.md exit criterion 4: every test has the same outcome with the JIT
+/// off, on and forced on.
+#[test]
+#[cfg_attr(miri, ignore = "reads files and maps executable memory")]
+fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
+    let (mut same, mut pass) = (0usize, 0usize);
+    let mut differ: Vec<String> = Vec::new();
+    for case in TEST262 {
+        let off = case_outcome(case, None)?;
+        let on = case_outcome(case, Some(Mode::On))?;
+        let always = case_outcome(case, Some(Mode::Always))?;
+        if off == on && off == always {
+            same = same.saturating_add(1);
+            if off == Outcome::Pass {
+                pass = pass.saturating_add(1);
+            }
+        } else {
+            differ.push(format!(
+                "{}\n    off:    {off:?}\n    on:     {on:?}\n    always: {always:?}",
+                case.path
+            ));
+        }
+    }
+    // A unit of this suite is a test whose outcome is the same three ways:
+    // `pass` counts those, `fail` those that differ (xtask/src/conformance.rs).
+    println!(
+        "clazel-conformance: suite=\"Test262 outcome the same with the JIT off, on and forced on\" pass={same} xfail=0 fail={} total={}",
+        differ.len(),
+        TEST262.len()
+    );
+    println!("of which pass in every mode: {pass}");
+    let (entries, compiled, faults) = (
+        JIT_ENTRIES.load(Ordering::Relaxed),
+        JIT_COMPILED.load(Ordering::Relaxed),
+        JIT_FAULTS.load(Ordering::Relaxed),
+    );
+    println!(
+        "  the JIT compiled {compiled} functions and entered compiled code {entries} times; faults {faults}"
+    );
+    for d in &differ {
+        println!("  DIFFER {d}");
+    }
+    assert!(
+        differ.is_empty(),
+        "{} tests differ with the JIT",
+        differ.len()
+    );
+    assert!(entries > 0, "compiled code never ran");
+    assert_eq!(faults, 0, "a compiled run was discarded or a blob refused");
+    Ok(())
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "reads files; Miri runs the other tests")]
 fn test262_through_the_interpreter() -> Result<(), String> {
@@ -850,34 +978,9 @@ fn test262_through_the_interpreter() -> Result<(), String> {
             }
         }
     };
+    let jit = jit_from_env();
     for case in TEST262 {
-        if let Some(reason) = not_run(case) {
-            xfail = xfail.saturating_add(1);
-            tally(case.path, 1);
-            bump(&mut categories, reason);
-            continue;
-        }
-        let text = std::fs::read_to_string(root().join(case.path))
-            .map_err(|e| format!("{}: {e}", case.path))?;
-        let body: Vec<u32> = text.chars().map(u32::from).collect();
-        let mut worst = Outcome::Pass;
-        for (goal, strict) in runs(case) {
-            let mut src: Vec<u32> = Vec::new();
-            if strict {
-                src.extend("\"use strict\";\n".chars().map(u32::from));
-            }
-            src.extend(body.iter().copied());
-            let out = run_one(case, &src, goal);
-            let mode = if strict { "strict" } else { "sloppy" };
-            worst = match (worst, out) {
-                (Outcome::Fail(m), _) => Outcome::Fail(m),
-                (_, Outcome::Fail(m)) => Outcome::Fail(format!("{mode}: {m}")),
-                (Outcome::Xfail(m), _) => Outcome::Xfail(m),
-                (_, Outcome::Xfail(m)) => Outcome::Xfail(m),
-                (Outcome::Pass, Outcome::Pass) => Outcome::Pass,
-            };
-        }
-        match worst {
+        match case_outcome(case, jit)? {
             Outcome::Pass => {
                 pass = pass.saturating_add(1);
                 tally(case.path, 0);
