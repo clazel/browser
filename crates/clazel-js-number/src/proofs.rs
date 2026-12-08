@@ -6,6 +6,30 @@
 //! operation is a failed assertion), and never index out of bounds; and,
 //! where an oracle is cheap, that the answer is right.
 //!
+//! # How the whole is covered: steps, and loops of steps
+//!
+//! A harness over a whole conversion does not finish in CBMC (the loops run
+//! once per bit, digit or limb of a big integer: `divrem` on one limb did
+//! not finish in 12 minutes, Ryū's `d2d_with` in 400 s). So the code is cut
+//! into **steps**, and every loop is a loop of one step, written so that:
+//!
+//! - each step has a harness over **every state** of the right type (any
+//!   limbs, any counters, any flags), not only the states a short run
+//!   reaches; so the step is total wherever the loop is, after any number of
+//!   iterations;
+//! - where a loop's termination rests on its step, the harness checks the
+//!   step's measure falls (`shorten_steps_are_total_and_decrease`); the other
+//!   loops are over an iterator or a counter that falls by a constant;
+//! - what joins the steps (the code between the loops) is straight-line code
+//!   with checked or saturating arithmetic and `get` for every access, which
+//!   the workspace lints (`arithmetic_side_effects`, `indexing_slicing`,
+//!   `unwrap_used`, `panic`) enforce at compile time.
+//!
+//! The joins themselves are not run by Kani: that is the argument above, and
+//! the differential tests run them (`tests/differential.rs`, every `f32`
+//! widened, 300 000 random doubles, 400 000 random decimal strings;
+//! `tests/bigint.rs`; `tests/fixed.rs`).
+//!
 //! # `FixedBig<N>`, the array-backed big integer of the Number conversions
 //!
 //! `FixedBig<N>` (`fixed.rs`) holds `N` limbs in an array and the count in
@@ -34,20 +58,19 @@
 //!   the remainder below the divisor;
 //! - `shl` (any shift of a `u64`, equal to the `u128` shift when it is below
 //!   64) and `shr` (any shift of a `u128`, with the sticky bit); both total
-//!   on any three limbs and any shift.
+//!   on any three limbs and any shift;
+//! - `divrem_step`, the step of `divrem`'s long division, on any remainder,
+//!   divisor, quotient limbs, bit and bit index: total, invariant kept, and a
+//!   remainder below the divisor stays below it without loss when the
+//!   divisor has a spare bit (the loop invariant that makes `divrem` exact);
+//! - `pow10_word` and `pow5_word`, the last factor of `mul_pow10`, `mul_pow5`
+//!   and `div_pow5`, equal to `10^k` and `5^k` (the rest of those loops is
+//!   `mul_small` or `div_small` by a constant, with the counter falling by
+//!   19 or 27); `to_decimal` is `div_small` and `push_u64` in loops.
 //!
-//! Kani found one real bug here: `add_small` with a carry out of the top limb
-//! left a zero top limb (invariant broken, only when the value did not fit).
-//! Fixed by trimming.
-//!
-//! **Not proven by Kani**: `divrem` (its loop runs once per bit of the
-//! dividend; one limb with a free dividend did not finish in 12 minutes, and
-//! one limb with a dividend under 2^12 did not in 8), `mul_pow10`,
-//! `mul_pow5`, `div_pow5` (each is a loop whose counter falls by saturating
-//! subtraction around `mul_small`/`div_small`, but at `N` = 2 with `k` up to
-//! 40 the multiplications did not finish in 7 minutes), `to_decimal`. They are
-//! checked by `tests/fixed.rs` (`divrem`, against `u128`) and the
-//! differential tests.
+//! Kani found two real bugs here, both only when a value no longer fits:
+//! `add_small` and `shl1_or` (the shift of `divrem_step`) with a carry out of
+//! the top limb left a zero top limb (invariant broken). Fixed by trimming.
 //!
 //! # StringToNumber
 //!
@@ -60,60 +83,68 @@
 //!
 //! - `string_to_number_bytes::<2>` with a table that has no Eisel-Lemire
 //!   entry: total on every byte string of up to 3 bytes over a 12-byte
-//!   alphabet (digits 0, 1, 9; both signs; `.`; `e`; space; `x`; `I`; the
-//!   bytes `E2` and `80`). That covers whitespace trimming, signs, the radix
-//!   prefix, `Infinity`'s first letter, `scan_decimal` and Clinger's fast
-//!   path. A three-byte literal never reaches the exact path (`decimal_exact`
-//!   needs a decimal exponent beyond 22 or more than 15 significant digits),
-//!   so that path is not covered by this harness.
-//! - Also: `round_to_f64` (every `q`, `exp2`, `sticky`), `eisel_lemire` (every
+//!   alphabet. That covers whitespace trimming, signs, the radix prefix,
+//!   `Infinity`'s first letter, `scan_decimal` and Clinger's fast path.
+//! - `round_to_f64` (every `q`, `exp2`, `sticky`), `eisel_lemire` (every
 //!   `w`, `q` and every table entry with its top bit set), `scan_decimal` on
 //!   every byte string of up to 5 bytes, `leading_digits` on every 3 + 3 digit
 //!   literal with any exponent, and `radix_value` on every 3-byte string in
 //!   each radix.
+//! - The exact path `decimal_exact_in` is a loop of `exact_digit_step`
+//!   (total on any big integer and any counters), then `mul_pow10` and
+//!   `round_big` (total on any three limbs), or `pow10`, `shl`, `divrem` and
+//!   `round_quotient` (total on any quotient, remainder and scale).
 //!
-//! **Not proven by Kani**: `decimal_exact` (the exact fallback): a harness for
-//! one digit times `10^exp`, `exp` in 0..=400 on two limbs, did not finish in
-//! 12 minutes; neither did 0..=40 nor 0..=18. Negative exponents also need
-//! `divrem`. So `string_to_number` is **not** proven panic-free overall.
-//! `tables()` (the powers-of-five tables, built once from `FixedBig` by
-//! loops over about 700 entries) is not proven either. A CBMC timeout is
-//! reported by Kani as FAILED, not as a counterexample; none of the harnesses
-//! that were dropped produced a counterexample.
+//! Not proven: `tables()` builds the powers-of-five tables once, by loops
+//! over about 700 entries of `pow5`, `shl`, `shr`, `div_pow5` and
+//! `add_small` at 32 limbs; those operations are proven at small `N`, the
+//! entries are checked by the differential tests, and the loops are over
+//! fixed ranges.
 //!
 //! # Number to string, `toFixed`, `toExponential`, `toPrecision`
 //!
-//! Proven: `mul_shift` (every 57-bit `m`, 125-bit `mul` and shift),
-//! `log10_pow2`, `log10_pow5` and `pow5bits`.
-//!
-//! **Not proven by Kani**: `number_to_string`, `to_fixed`, `to_exponential`,
-//! `to_precision`, `scaled_round`, `exponent_digits`, `layout_decimal`
-//! (`String` building), and Ryu's `d2d_with` as a whole (written and stopped
-//! after more than 400 s). A harness for `scaled_round` at two limbs with
-//! `divrem` replaced by a stub that returns any value (Kani's unstable
-//! stubbing, which `cargo kani -p` does not enable) did not finish in 6
-//! minutes. The differential tests (`tests/differential.rs`: every `f32`
-//! widened, 300,000 random doubles, `toFixed`/`toExponential`/`toPrecision`
-//! against Rust's `{:.*}` and `{:.*e}`, with overflow checks on) exercise them;
-//! that is evidence, not proof.
+//! - Ryū (`shortest`): `mul_shift` (every 57-bit `m`, 125-bit `mul` and
+//!   shift), `log10_pow2`, `log10_pow5`, `pow5bits`, `pow5_factor` (any
+//!   word); steps 1 to 3 (`d2d_interval`) for every finite double's fields
+//!   and any table entry below 2^125, in two harnesses by the sign of the
+//!   binary exponent; and every step of step 4 (`trailing_step`,
+//!   `vm_zero_step`, `general_first_step`, `general_step`, the two
+//!   roundings) from any state, each continuing step making `vp` or `vm`
+//!   smaller.
+//! - `push_u64` is `decimal_digit` (any word: the digit and the rest are
+//!   exact) at most 20 times and `push_padded` (any buffer, count and width
+//!   up to 25).
+//! - The layouts: `layout_decimal` (Number::toString steps 5 to 12),
+//!   `fixed_point` (`toFixed` step 10), `exponential_layout` (`toExponential`
+//!   steps 11 to 13) and `precision_layout` (`toPrecision` steps 10.c to 13),
+//!   on every digit string of one to three digits, any sign, any `f` up to 4
+//!   and any `i64` exponent. Each is cut before its exponent (`*_parts`):
+//!   the exponent is then `e`, a sign and `push_u64` (above), because
+//!   `push_u64`'s 20 symbolic divisions in the same formula ran past ten
+//!   minutes.
+//! - `scaled_round` and `exponent_digits` are joins: `shl`, `mul_pow10`,
+//!   `add_assign`, `divrem` and `cmp_big` in straight-line code and an
+//!   eight-step loop.
 //!
 //! # BigInt (`js_bigint`, the `Vec`-backed `bigint::Big`)
 //!
 //! Proven: `digit_value` and `digit_char` (total, below 36, mutually inverse,
 //! exactly the ASCII alphanumerics), `chunk_power` (the largest power of each
 //! radix 2 to 36 in a `u64`), `Big`'s `mul_small` and `div_small` total on any
-//! two limbs, `cmp_big` is `u128` order and `bit_len`/`bit` match `u128`, and
-//! one-limb `mul_small` then `add_small` against `u128` arithmetic.
-//! `Big::add_small` against `u128` addition. BigInt magnitudes are unbounded,
-//! so `Big` stays `Vec`-backed, and Kani cannot grow a `Vec` symbolically:
-//! `parse_magnitude`, `magnitude_digits`, `string_to_bigint`,
-//! `bigint_literal_value` and `BigInt::to_string_radix` are **not** proven;
-//! `tests/bigint.rs` exercises them against an independent reference.
-//! One-limb `div_small` against `u64` division and `push_chunk` (a 64-step
-//! loop of `u64` division) were stopped after more than 3 minutes.
-//!
-//! So `clazel-js-number` stays at tier 0: no public conversion is proven free
-//! of panics and overflow.
+//! two limbs, `cmp_big` is `u128` order and `bit_len`/`bit` match `u128`,
+//! one-limb `mul_small` then `add_small` against `u128` arithmetic, and
+//! `Big::add_small` against `u128` addition. The steps of the conversions:
+//! `chunk_value` (any chunk of up to 4 bytes in any radix: the digits' value
+//! and `radix^len`), `low_digit` (any word in any radix: a digit of the
+//! radix, and the rest smaller) and `bits_digit` (any digit of any two-limb
+//! magnitude in radix 2 to 32). `parse_magnitude` is a loop of
+//! `chunk_value`, `mul_small` and `add_small`; `magnitude_digits` of
+//! `bits_digit`, or of `div_small` and `push_chunk` (a loop of `low_digit`
+//! over a 64-byte buffer). BigInt magnitudes are unbounded, so `Big` stays
+//! `Vec`-backed; that the same code is total on more limbs is the argument
+//! above, and `tests/bigint.rs` runs it against an independent reference.
+//! `string_to_bigint` now trims bytes (`string_to_bigint_bytes`), as
+//! StringToNumber does.
 
 use crate::bigint::Big;
 use crate::fixed::FixedBig;
@@ -523,4 +554,301 @@ fn string_to_number_bytes_three_bytes_is_total() {
         ));
     }
     let _ = string_to_number_bytes::<2>(&bytes[..n], &no_tables());
+}
+
+// ---- The loop steps of the exact paths: each on every state ----
+//
+// Every loop of `FixedBig`, of the exact parse and of Ryū's step 4 is a
+// step function called until it says stop. These harnesses run each step
+// once from *every* state (not only the states a bounded run reaches), so
+// any number of steps is total; where the loop's termination rests on the
+// step, the harness also checks the step's measure falls.
+
+#[kani::proof]
+#[kani::unwind(21)]
+fn pow10_word_is_exact() {
+    let k: u32 = kani::any();
+    let p = crate::fixed::pow10_word(k);
+    if k <= 19 {
+        assert!(Some(p) == 10u64.checked_pow(k));
+    } else {
+        assert!(p == u64::MAX);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(29)]
+fn pow5_word_is_exact() {
+    let k: u32 = kani::any();
+    let p = crate::fixed::pow5_word(k);
+    if k <= 27 {
+        assert!(Some(p) == 5u64.checked_pow(k));
+    } else {
+        assert!(p == u64::MAX);
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn divrem_step_is_total() {
+    // Any running remainder, divisor, quotient limbs, bit and index.
+    let mut rem = B2::from_limbs(kani::any());
+    let den = B2::from_limbs(kani::any());
+    let mut quo: [u64; 2] = kani::any();
+    let bit: bool = kani::any();
+    let i: u64 = kani::any();
+    let below = rem.cmp_big(&den) == std::cmp::Ordering::Less;
+    B2::divrem_step(&mut rem, &mut quo, bit, &den, i);
+    assert!(rem.invariant());
+    // The loop invariant of the long division: a remainder below the
+    // divisor stays below it, and fits, when the divisor has a spare bit.
+    if below && den.bit_len() < 128 {
+        assert!(rem.cmp_big(&den) == std::cmp::Ordering::Less);
+        assert!(!rem.lost());
+    }
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn exact_digit_step_is_total() {
+    let mut acc = crate::parse::ExactDigits::<2> {
+        big: B2::from_limbs(kani::any()),
+        taken: kani::any(),
+        dropped: kani::any(),
+        sticky: kani::any(),
+    };
+    let c: u8 = kani::any();
+    kani::assume(c.is_ascii_digit());
+    let before = acc.taken;
+    crate::parse::exact_digit_step(&mut acc, c);
+    assert!(acc.big.invariant());
+    assert!(acc.taken == before || acc.taken == before.saturating_add(1));
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn round_big_is_total() {
+    let big = B3::from_limbs(kani::any());
+    let v = crate::parse::round_big(&big);
+    assert!(!v.is_nan() && v.is_sign_positive());
+}
+
+#[kani::proof]
+#[kani::unwind(5)]
+fn round_quotient_is_total() {
+    let quo = B2::from_limbs(kani::any());
+    let rem = B2::from_limbs(kani::any());
+    let s: i64 = kani::any();
+    let v = crate::parse::round_quotient(&quo, &rem, s);
+    assert!(!v.is_nan() && v.is_sign_positive());
+}
+
+// ---- Ryū (`shortest`): steps 1 to 3, and each step of step 4 ----
+
+#[kani::proof]
+#[kani::unwind(30)]
+fn pow5_factor_is_total() {
+    let v: u64 = kani::any();
+    let c = crate::shortest::pow5_factor(v);
+    // 5^28 > 2^64, so a word has at most 27 factors of five.
+    assert!((0..=27).contains(&c));
+}
+
+/// Steps 1 to 3 for a double with a nonnegative binary exponent (the
+/// biased exponent field at least 1077), any table entry below 2^125.
+#[kani::proof]
+#[kani::unwind(30)]
+fn d2d_interval_positive_exponent_is_total() {
+    let mantissa: u64 = kani::any();
+    let exponent: u32 = kani::any();
+    kani::assume(mantissa < 1 << 52 && (1077..2047).contains(&exponent));
+    let entry: u128 = kani::any();
+    kani::assume(entry < 1 << 125);
+    let iv = crate::shortest::d2d_interval(mantissa, exponent, |_| entry, |_| entry);
+    assert!(iv.e10 >= 0);
+}
+
+/// Steps 1 to 3 for a double with a negative binary exponent (subnormals
+/// included), any table entry below 2^125.
+#[kani::proof]
+#[kani::unwind(30)]
+fn d2d_interval_negative_exponent_is_total() {
+    let mantissa: u64 = kani::any();
+    let exponent: u32 = kani::any();
+    kani::assume(mantissa < 1 << 52 && exponent < 1077);
+    let entry: u128 = kani::any();
+    kani::assume(entry < 1 << 125);
+    let iv = crate::shortest::d2d_interval(mantissa, exponent, |_| entry, |_| entry);
+    assert!(iv.e10 <= 0);
+}
+
+fn any_shorten() -> crate::shortest::Shorten {
+    crate::shortest::Shorten {
+        vr: kani::any(),
+        vp: kani::any(),
+        vm: kani::any(),
+        removed: kani::any(),
+        last_removed: kani::any(),
+        vm_trailing: kani::any(),
+        vr_trailing: kani::any(),
+        round_up: kani::any(),
+    }
+}
+
+/// Every step of Ryū's step 4, once from any state: total, and a step that
+/// continues makes `vp` (or `vm`) strictly smaller, so each loop ends.
+#[kani::proof]
+fn shorten_steps_are_total_and_decrease() {
+    use crate::shortest::{
+        general_first_step, general_round, general_step, trailing_round, trailing_step,
+        vm_zero_step,
+    };
+    let st = any_shorten();
+    let mut a = st;
+    if trailing_step(&mut a) {
+        assert!(a.vp < st.vp);
+    } else {
+        assert!(a == st);
+    }
+    let mut b = st;
+    if vm_zero_step(&mut b) {
+        assert!(b.vm < st.vm);
+    } else {
+        assert!(b == st);
+    }
+    let mut c = st;
+    general_first_step(&mut c);
+    assert!(c.vp <= st.vp);
+    let mut d = st;
+    if general_step(&mut d) {
+        assert!(d.vp < st.vp);
+    } else {
+        assert!(d == st);
+    }
+    let _ = trailing_round(&st, kani::any());
+    let _ = general_round(&st);
+}
+
+// ---- Laying out digits (`format`), on short digit strings ----
+
+/// Up to three ASCII digits (at least one), as a `&str` over `buf`.
+fn digits_3(buf: &[u8; 3]) -> &str {
+    let n: usize = kani::any();
+    kani::assume((1..=3).contains(&n));
+    for b in buf {
+        kani::assume(b.is_ascii_digit());
+    }
+    std::str::from_utf8(buf.get(..n).unwrap_or(b"0")).unwrap_or("0")
+}
+
+#[kani::proof]
+fn decimal_digit_is_exact() {
+    let n: u64 = kani::any();
+    let (c, rest) = crate::bigint::decimal_digit(n);
+    assert!(c.is_ascii_digit());
+    assert!(u64::from(c - b'0') + rest * 10 == n);
+}
+
+/// `push_u64`'s output step: any buffer, any count of digits used, and any
+/// width up to 25 (callers pass 0 and 19).
+#[kani::proof]
+#[kani::unwind(27)]
+fn push_padded_is_total() {
+    let buf: [u8; 20] = kani::any();
+    for b in &buf {
+        kani::assume(b.is_ascii_digit());
+    }
+    let used: usize = kani::any();
+    kani::assume((1..=20).contains(&used));
+    let width: usize = kani::any();
+    kani::assume(width <= 25);
+    let mut s = String::new();
+    crate::bigint::push_padded(&mut s, &buf, used, width);
+    assert!(s.len() == used.max(width));
+}
+
+#[kani::proof]
+#[kani::unwind(24)]
+fn layout_decimal_is_total() {
+    let buf: [u8; 3] = kani::any();
+    let digits = digits_3(&buf);
+    let n: i64 = kani::any();
+    let neg: bool = kani::any();
+    let (s, e) = crate::format::layout_decimal_parts(neg, digits, n);
+    assert!(!s.is_empty());
+    let _ = e;
+}
+
+#[kani::proof]
+#[kani::unwind(8)]
+fn fixed_point_is_total() {
+    let buf: [u8; 3] = kani::any();
+    let m = digits_3(&buf);
+    let f: usize = kani::any();
+    kani::assume(f <= 4);
+    let s = crate::format::fixed_point(m, f);
+    assert!(!s.is_empty());
+}
+
+#[kani::proof]
+#[kani::unwind(22)]
+fn exponential_layout_is_total() {
+    let buf: [u8; 3] = kani::any();
+    let m = digits_3(&buf);
+    let e: i64 = kani::any();
+    let (s, x) = crate::format::exponential_layout_parts(kani::any(), m, e, kani::any());
+    assert!(!s.is_empty() && x == Some(e));
+}
+
+#[kani::proof]
+#[kani::unwind(22)]
+fn precision_layout_is_total() {
+    let buf: [u8; 3] = kani::any();
+    let m = digits_3(&buf);
+    let p: i64 = kani::any();
+    kani::assume((1..=100).contains(&p));
+    let e: i64 = kani::any();
+    let (s, _) = crate::format::precision_layout_parts(kani::any(), m, e, p);
+    assert!(!s.is_empty());
+}
+
+// ---- BigInt: the per-digit and per-chunk steps ----
+
+#[kani::proof]
+fn low_digit_is_total() {
+    let n: u64 = kani::any();
+    let r: u64 = kani::any();
+    kani::assume((2..=36).contains(&r));
+    let (c, rest) = crate::js_bigint::low_digit(n, r);
+    // A digit character of the radix, and the rest smaller (so
+    // `push_chunk`'s loop, which stops at zero, makes progress). That the
+    // digit is `n % r` is not asserted: a second symbolic 64-bit division
+    // took CBMC over five minutes.
+    assert!(digit_value(c).is_some_and(|d| u64::from(d) < r));
+    assert!(n == 0 || rest < n);
+}
+
+#[kani::proof]
+#[kani::unwind(7)]
+fn bits_digit_is_total() {
+    let x: u128 = kani::any();
+    let i: u64 = kani::any();
+    let bits: u64 = kani::any();
+    kani::assume((1..=5).contains(&bits));
+    let c = crate::js_bigint::bits_digit(&Big::from_u128(x), i, bits);
+    assert!(digit_value(c).is_some_and(|d| d < 1 << bits));
+}
+
+#[kani::proof]
+#[kani::unwind(6)]
+fn chunk_value_is_total() {
+    let buf: [u8; 4] = kani::any();
+    let n: usize = kani::any();
+    kani::assume(n <= 4);
+    let radix: u32 = kani::any();
+    kani::assume((2..=36).contains(&radix));
+    if let Some((acc, mult)) = crate::js_bigint::chunk_value(&buf[..n], radix) {
+        // Four digits of radix at most 36 are below 36^4.
+        assert!(acc < mult && mult <= 36 * 36 * 36 * 36);
+    }
 }

@@ -53,6 +53,28 @@ const TEN_19: u64 = 10_000_000_000_000_000_000;
 /// `5^27`, the largest power of five in a `u64`.
 const FIVE_27: u64 = 7_450_580_596_923_828_125;
 
+/// `10^k` for `k <= 19`, the multiplier [`FixedBig::mul_pow10`] ends with
+/// (saturating at `u64::MAX` above that, which no caller passes).
+#[must_use]
+pub fn pow10_word(k: u32) -> u64 {
+    let mut p: u64 = 1;
+    for _ in 0..k.min(20) {
+        p = p.saturating_mul(10);
+    }
+    p
+}
+
+/// `5^k` for `k <= 27`, the factor [`FixedBig::mul_pow5`] and
+/// [`FixedBig::div_pow5`] end with (saturating above that).
+#[must_use]
+pub fn pow5_word(k: u32) -> u64 {
+    let mut p: u64 = 1;
+    for _ in 0..k.min(28) {
+        p = p.saturating_mul(5);
+    }
+    p
+}
+
 /// A mask of the low `bits` bits.
 fn low_mask(bits: u32) -> u64 {
     1u64.checked_shl(bits)
@@ -249,47 +271,38 @@ impl<const N: usize> FixedBig<N> {
         rem as u64
     }
 
-    /// `self *= 10^k`.
+    /// `self *= 10^k`: a loop of [`Self::mul_small`] by `10^19`, then one by
+    /// [`pow10_word`] of the rest. Each step is total on every value (the
+    /// harnesses `fixed_mul_small_is_total`, `pow10_word_is_exact`), and the
+    /// loop counter falls by 19 each time, so the loop is too.
     pub fn mul_pow10(&mut self, k: u32) {
         let mut k = k;
         while k >= 19 {
             self.mul_small(TEN_19);
             k = k.saturating_sub(19);
         }
-        let mut p: u64 = 1;
-        for _ in 0..k {
-            p = p.saturating_mul(10);
-        }
-        self.mul_small(p);
+        self.mul_small(pow10_word(k));
     }
 
-    /// `self *= 5^k`.
+    /// `self *= 5^k`, as [`Self::mul_pow10`] with `5^27` and [`pow5_word`].
     pub fn mul_pow5(&mut self, k: u32) {
         let mut k = k;
         while k >= 27 {
             self.mul_small(FIVE_27);
             k = k.saturating_sub(27);
         }
-        let mut p: u64 = 1;
-        for _ in 0..k {
-            p = p.saturating_mul(5);
-        }
-        self.mul_small(p);
+        self.mul_small(pow5_word(k));
     }
 
     /// `self = floor(self / 5^k)`: floor division composes, so this divides
-    /// by `5^27` as often as it fits, then by the rest.
+    /// by `5^27` as often as it fits, then by the rest ([`pow5_word`]).
     pub fn div_pow5(&mut self, k: u32) {
         let mut k = k;
         while k >= 27 {
             let _ = self.div_small(FIVE_27);
             k = k.saturating_sub(27);
         }
-        let mut p: u64 = 1;
-        for _ in 0..k {
-            p = p.saturating_mul(5);
-        }
-        let _ = self.div_small(p);
+        let _ = self.div_small(pow5_word(k));
     }
 
     /// Store `v` as limb `i` of a result under construction (`lost` if the
@@ -342,6 +355,9 @@ impl<const N: usize> FixedBig<N> {
         if carry != 0 {
             self.push(carry);
         }
+        // A carry that did not fit can leave the top limb zero (found by
+        // Kani, `divrem_step_is_total`; only when the value no longer fits).
+        self.trim();
     }
 
     /// `self >> bits`, and whether any bit shifted out was set.
@@ -439,6 +455,10 @@ impl<const N: usize> FixedBig<N> {
 
     /// Quotient and remainder of `num / den`, by binary long division.
     /// Division by zero returns `(0, num)`.
+    ///
+    /// The loop is [`Self::divrem_step`] once per bit of `num`, from the top;
+    /// the step is total on every state (the harness `divrem_step_is_total`),
+    /// so the loop is.
     #[must_use]
     pub fn divrem(num: &Self, den: &Self) -> (Self, Self) {
         if den.is_zero() {
@@ -450,14 +470,7 @@ impl<const N: usize> FixedBig<N> {
         let mut i = nbits;
         while i > 0 {
             i = i.saturating_sub(1);
-            rem.shl1_or(num.bit(i));
-            if rem.cmp_big(den) != Ordering::Less {
-                rem.sub_assign(den);
-                let limb = usize::try_from(i / 64).unwrap_or(usize::MAX);
-                if let Some(q) = quo.limbs.get_mut(limb) {
-                    *q |= 1u64 << (i % 64);
-                }
-            }
+            Self::divrem_step(&mut rem, &mut quo.limbs, num.bit(i), den, i);
         }
         // `nbits <= 64 * N`, so the quotient has at most `ceil(nbits / 64)`
         // limbs, all of which exist.
@@ -469,7 +482,25 @@ impl<const N: usize> FixedBig<N> {
         (quo, rem)
     }
 
-    /// The decimal digits, most significant first (`"0"` for zero).
+    /// One step of [`Self::divrem`]'s long division, for bit `i` of the
+    /// dividend, whose value is `bit`: bring the bit down into the running
+    /// remainder, and if the remainder is at least `den`, subtract `den` and
+    /// set bit `i` of the quotient's limbs.
+    pub(crate) fn divrem_step(rem: &mut Self, quo: &mut [u64; N], bit: bool, den: &Self, i: u64) {
+        rem.shl1_or(bit);
+        if rem.cmp_big(den) != Ordering::Less {
+            rem.sub_assign(den);
+            let limb = usize::try_from(i / 64).unwrap_or(usize::MAX);
+            if let Some(q) = quo.get_mut(limb) {
+                *q |= 1u64 << (i % 64);
+            }
+        }
+    }
+
+    /// The decimal digits, most significant first (`"0"` for zero): chunks
+    /// of 19 digits by [`Self::div_small`] (total on every value), each
+    /// printed by [`crate::bigint::push_u64`] (total on every word and
+    /// width). Each division makes the value smaller, so the loop ends.
     #[must_use]
     pub fn to_decimal(&self) -> String {
         if self.is_zero() {

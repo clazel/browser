@@ -21,18 +21,35 @@ pub struct Big {
 
 /// Append the decimal digits of `v`, padded with zeros on the left to at
 /// least `width` digits (`v = 0` prints one digit when `width` is 0).
+///
+/// [`decimal_digit`] once per slot of a 20-byte buffer (a `u64` has at most
+/// 20 digits), stopping when nothing is left, then [`push_padded`].
 pub fn push_u64(s: &mut String, v: u64, width: usize) {
     let mut buf = [b'0'; 20];
     let mut n = v;
     let mut used = 0usize;
     for slot in buf.iter_mut().rev() {
-        *slot = b'0'.wrapping_add((n % 10) as u8);
-        n /= 10;
+        let (c, rest) = decimal_digit(n);
+        *slot = c;
+        n = rest;
         used = used.saturating_add(1);
         if n == 0 {
             break;
         }
     }
+    push_padded(s, &buf, used, width);
+}
+
+/// The last decimal digit of `n` as a character, and the rest: `n % 10`
+/// and `n / 10`.
+#[must_use]
+pub fn decimal_digit(n: u64) -> (u8, u64) {
+    (b'0'.wrapping_add((n % 10) as u8), n / 10)
+}
+
+/// Append the last `used` digits of `buf`, padded with zeros on the left to
+/// at least `width` digits.
+pub fn push_padded(s: &mut String, buf: &[u8; 20], used: usize, width: usize) {
     let digits = used.max(width).min(20);
     for _ in 0..width.saturating_sub(20) {
         s.push('0');
