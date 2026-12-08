@@ -20,6 +20,7 @@
 //! [`super::Page::run`]) continues from there. The speculative HTML parser
 //! is not modelled.
 
+use clazel_dom::exec::Arena;
 use clazel_encoding::labels::exec::from_number;
 use clazel_html::sniff::exec::change_the_encoding;
 use clazel_js::{Result, Scope};
@@ -28,7 +29,7 @@ use clazel_treebuilder::exec::types::ExecAction;
 
 use super::element::{clean_up_after_running_script, execute, fire, prepare_from_parser};
 use super::encodings::Encodings;
-use super::state::{Doc, EndPhase, EventTarget, PageState, Readiness, state};
+use super::state::{Doc, EndPhase, EventTarget, PageState, Readiness, Report, state};
 
 /// Why a run of the tokenizer returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,16 +59,19 @@ pub(crate) fn run_tokenizer(scope: &mut Scope<'_>) -> Result<Run> {
         if st.blocked_on.is_some() {
             return Ok(Run::Blocked);
         }
-        let Some(parser) = st.doc.parser() else {
+        if st.doc.parser().is_none() {
             match walk(scope)? {
                 Some(run) => return Ok(run),
                 None => continue,
             }
+        }
+        let Some(pause) = pump(scope)? else {
+            return Ok(Run::Stopped);
         };
-        match parser.pump(&Encodings) {
+        match pause {
             Pause::InsertionPoint => return Ok(Run::InsertionPoint),
             Pause::Stopped => {
-                begin_the_end(st);
+                begin_the_end(state(scope)?);
                 return Ok(Run::Stopped);
             }
             Pause::Actions(actions) => {
@@ -83,6 +87,54 @@ pub(crate) fn run_tokenizer(scope: &mut Scope<'_>) -> Result<Run> {
             }
         }
     }
+}
+
+/// One run of the tokenizer and the tree construction stage
+/// (`clazel-treebuilder`'s `Incremental::pump`), with the tree taken back
+/// from the page for its length and lent to it again after: the parser's
+/// `Lent::give_back` takes it only if it passes the run-time test of what
+/// the parse state's invariants say of the document, which the page's
+/// scripts may have changed in any way the DOM allows. `None` if there is
+/// no active parser, or if the tree was refused: the parser is then aborted
+/// (`abort_parser`) with a report, and the page keeps its tree. A bound
+/// page's new elements get their `on*` content attributes' handlers.
+fn pump(scope: &mut Scope<'_>) -> Result<Option<Pause>> {
+    let page = scope.host_mut::<crate::page::Page>()?;
+    let from = page.arena.len();
+    let crate::page::Page { arena, script, .. } = page;
+    let Some(st) = script.as_deref_mut() else {
+        return Ok(None);
+    };
+    let Doc::Parsing(lent) = core::mem::replace(&mut st.doc, Doc::Done) else {
+        return Ok(None);
+    };
+    let tree = core::mem::replace(arena, Arena::new(Vec::new()));
+    let pause = match lent.give_back(tree) {
+        Ok(mut parser) => {
+            let pause = parser.pump(&Encodings);
+            let (lent, tree) = parser.lend();
+            *arena = tree;
+            st.doc = Doc::Parsing(Box::new(lent));
+            pause
+        }
+        Err((lent, tree)) => {
+            *arena = tree;
+            st.doc = Doc::Parsing(lent);
+            st.reports.push(Report::Engine {
+                script: "the HTML parser".to_owned(),
+                error: "a script left the document in a state the parser cannot go on from \
+                        (an attribute with a namespace on an HTML element, or a broken tree): \
+                        parsing stops"
+                    .to_owned(),
+            });
+            abort_parser(st);
+            return Ok(None);
+        }
+    };
+    if st.bound {
+        crate::page::handlers::scan_from(page, from);
+    }
+    Ok(Some(pause))
 }
 
 /// A document that was parsed before its scripts ran (`Page::for_document`):
@@ -357,13 +409,9 @@ fn update_readiness(st: &mut PageState, readiness: Readiness) {
     fire(st, EventTarget::Document, "readystatechange");
 }
 
-/// The parser is done with: the document keeps the tree.
+/// The parser is done with: the page keeps the tree it was lent.
 fn finish_parser(st: &mut PageState) {
-    let doc = core::mem::replace(&mut st.doc, Doc::Done);
-    if let Doc::Parsing(p) = doc {
-        // The tree goes to the page (`state` moves it).
-        st.finished = Some(p.into_parser().arena);
-    }
+    st.doc = Doc::Done;
     st.script_created = false;
 }
 

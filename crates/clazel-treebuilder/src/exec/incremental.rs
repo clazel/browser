@@ -66,6 +66,20 @@
 //!   start of the next are two newlines, not one.
 //! - **The explicit "EOF" character** is at the end of the input stream:
 //!   `document.close` puts it there, and nothing else inserts one.
+//!
+//! **Lending the document.** Scripts run between two pumps change the
+//! document through bindings that are not proven. [`Incremental::lend`]
+//! hands the document out and keeps the rest as a [`Lent`] (whose insertion
+//! point and input stream `document.write` may still edit), and
+//! [`Lent::give_back`] takes a document back only if it passes
+//! `doc_check::doc_fits_exec`, the run-time test of what the parse state's
+//! invariants say of the document, so the proven step goes on from a state
+//! that satisfies its precondition (`contract::incremental_give_back_ensures`).
+//! A refused document stays with its caller. What is lost (listed): the
+//! theorems about the states the step reaches from the initial parser
+//! (`host::theorems::theorem_reachable_host_acyclic` among them) say
+//! nothing of a parser that took back a document scripts changed; its
+//! invariants, the step's contracts and the pump's are what still hold.
 
 use super::driver::{reversed, token_of, tokenizer_state};
 #[allow(unused_imports)]
@@ -73,6 +87,7 @@ use super::spec::*;
 use super::stack::in_foreign_content_exec;
 use super::step::{new_parser_exec, step};
 use super::types::*;
+use clazel_dom::exec::Arena;
 use clazel_html::tokenizer::buffer::{ExecToken as Tok, ExecTokenizer};
 use clazel_html::tokenizer::machine::{preprocess_exec, step_exec};
 use clazel_html::tokenizer::spec::State;
@@ -160,6 +175,13 @@ impl Incremental {
     pub closed spec fn inv(&self) -> bool {
         &&& parser_inv(self.parser@)
         &&& reachable_inv(self.parser@)
+        &&& self.rest_inv()
+    }
+
+    /// The part of [`Incremental::inv`] that does not read the parser: the
+    /// exec tokenizer stands for a spec one whose position is within the
+    /// input, and the insertion point is too. A [`Lent`] parser keeps it.
+    pub closed spec fn rest_inv(&self) -> bool {
         &&& clazel_html::tokenizer::contract::abstracts(self.g@, self.tokenizer@)
         &&& clazel_html::tokenizer::contract::wf(self.input@, self.g@)
         &&& match self.insertion_point {
@@ -246,6 +268,18 @@ impl Incremental {
             final(self).inv(),
             final(self)@ == old(self)@,
     {
+        self.set_insertion_point_raw(ip);
+    }
+
+    /// [`Incremental::set_insertion_point`], of a parser whose document may
+    /// be lent.
+    fn set_insertion_point_raw(&mut self, ip: Option<usize>)
+        requires
+            old(self).rest_inv(),
+        ensures
+            final(self).rest_inv(),
+            final(self).parser == old(self).parser,
+    {
         self.insertion_point = match ip {
             Some(i) => {
                 if i <= self.input.len() {
@@ -269,6 +303,18 @@ impl Incremental {
             final(self).inv(),
             final(self)@ == old(self)@,
     {
+        self.set_insertion_point_to_next_raw();
+    }
+
+    /// [`Incremental::set_insertion_point_to_next`], of a parser whose
+    /// document may be lent.
+    fn set_insertion_point_to_next_raw(&mut self)
+        requires
+            old(self).rest_inv(),
+        ensures
+            final(self).rest_inv(),
+            final(self).parser == old(self).parser,
+    {
         self.insertion_point = Some(self.tokenizer.pos);
     }
 
@@ -280,6 +326,17 @@ impl Incremental {
         ensures
             final(self).inv(),
             final(self)@ == old(self)@,
+    {
+        self.closed = true;
+    }
+
+    /// [`Incremental::close`], of a parser whose document may be lent.
+    fn close_raw(&mut self)
+        requires
+            old(self).rest_inv(),
+        ensures
+            final(self).rest_inv(),
+            final(self).parser == old(self).parser,
     {
         self.closed = true;
     }
@@ -296,6 +353,17 @@ impl Incremental {
         ensures
             final(self).inv(),
             final(self)@ == old(self)@,
+    {
+        self.insert_raw(text)
+    }
+
+    /// [`Incremental::insert`], of a parser whose document may be lent.
+    fn insert_raw(&mut self, text: &[u32]) -> (r: bool)
+        requires
+            old(self).rest_inv(),
+        ensures
+            final(self).rest_inv(),
+            final(self).parser == old(self).parser,
     {
         let ip = match self.insertion_point {
             Some(ip) => ip,
@@ -323,6 +391,23 @@ impl Incremental {
         self.input.append(&mut rest);
         self.insertion_point = Some(end);
         true
+    }
+
+    /// Lends the document out (to a page's scripts, Phase 7 item 7.15)
+    /// and keeps the rest of the parser, as a [`Lent`], until
+    /// [`Lent::give_back`] (`contract::incremental_lend_ensures`).
+    pub fn lend(self) -> (r: (Lent, Arena))
+        requires
+            self.inv(),
+        ensures
+            r.0.inv(),
+            crate::contract::incremental_lend_ensures(self@, r.0@, r.1@),
+    {
+        let ghost doc = self@.doc;
+        let mut inner = self;
+        let mut arena = Arena::new(Vec::new());
+        core::mem::swap(&mut arena, &mut inner.parser.arena);
+        (Lent { inner, doc: Ghost(doc) }, arena)
     }
 
     /// One tokenizer step (one state's rules, §13.2.5†), its tokens queued.
@@ -472,6 +557,126 @@ impl Incremental {
                 assert(actions_view(actions@) =~= Seq::<Action>::empty());
             }
         }
+    }
+}
+
+/// An [`Incremental`] parser whose document is lent out
+/// ([`Incremental::lend`]): what the tree builder keeps while a page's
+/// scripts have the document. The insertion point and the input stream can
+/// be edited as in an [`Incremental`] (`document.write`, `document.close`);
+/// the parser takes no step until [`Lent::give_back`].
+pub struct Lent {
+    /// The parser, with an empty placeholder in place of its document.
+    inner: Incremental,
+    /// The document as it was lent.
+    doc: Ghost<Document>,
+}
+
+impl View for Lent {
+    type V = Parser;
+
+    /// The parser as it was lent, its document included.
+    closed spec fn view(&self) -> Parser {
+        Parser { doc: self.doc@, ..self.inner.parser@ }
+    }
+}
+
+impl Lent {
+    /// What every method keeps: [`Incremental::inv`] of the parser as it
+    /// was lent.
+    pub closed spec fn inv(&self) -> bool {
+        &&& parser_inv(self@)
+        &&& reachable_inv(self@)
+        &&& self.inner.rest_inv()
+    }
+
+    /// Takes the document back after the scripts that had it ran, if it
+    /// passes `doc_check::doc_fits_exec`, the run-time test of what the
+    /// parse state's invariants say of it (`contract::incremental_give_back_ensures`).
+    /// Refused, the parser stays lent and the document is handed back
+    /// unchanged.
+    pub fn give_back(self, arena: Arena) -> (r: Result<Incremental, (Box<Lent>, Arena)>)
+        requires
+            self.inv(),
+        ensures
+            match r {
+                Ok(p) => p.inv() && crate::contract::incremental_give_back_ensures(self@, arena@, true, p@),
+                Err((l, a)) => l.inv() && l@ == self@ && a@ == arena@,
+            },
+    {
+        if !super::doc_check::doc_fits_exec(&arena, &self.inner.parser) {
+            return Err((Box::new(self), arena));
+        }
+        let ghost lent = self@;
+        let Lent { inner: mut taken, doc: _lent_doc } = self;
+        taken.parser.arena = arena;
+        proof {
+            super::doc_check::lemma_doc_swap(lent, arena@);
+            assert(taken.parser@ == Parser { doc: arena@, ..lent });
+        }
+        Ok(taken)
+    }
+
+    /// Whether the parser has stopped.
+    pub fn stopped(&self) -> (r: bool)
+        ensures
+            r == self@.stopped,
+    {
+        self.inner.parser.stopped
+    }
+
+    /// [`Incremental::insertion_point`].
+    pub fn insertion_point(&self) -> Option<usize> {
+        self.inner.insertion_point
+    }
+
+    /// [`Incremental::is_closed`].
+    pub fn is_closed(&self) -> bool {
+        self.inner.closed
+    }
+
+    /// [`Incremental::set_insertion_point`].
+    pub fn set_insertion_point(&mut self, ip: Option<usize>)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@,
+    {
+        self.inner.set_insertion_point_raw(ip);
+    }
+
+    /// [`Incremental::set_insertion_point_to_next`].
+    pub fn set_insertion_point_to_next(&mut self)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@,
+    {
+        self.inner.set_insertion_point_to_next_raw();
+    }
+
+    /// [`Incremental::close`].
+    pub fn close(&mut self)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@,
+    {
+        self.inner.close_raw();
+    }
+
+    /// [`Incremental::insert`].
+    pub fn insert(&mut self, text: &[u32]) -> (r: bool)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            final(self)@ == old(self)@,
+    {
+        self.inner.insert_raw(text)
     }
 }
 

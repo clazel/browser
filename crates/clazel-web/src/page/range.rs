@@ -216,7 +216,7 @@ fn clone_char_data(scope: &mut Scope<'_>, n: usize, data: &[u16]) -> Result<usiz
 fn append_to(scope: &mut Scope<'_>, node: usize, parent: usize) -> Result<()> {
     match page(scope)?.insert_node(node, parent, None) {
         Some(e) => Err(dom_error_of(scope, e)),
-        None => Ok(()),
+        None => crate::scripting::element::run_connected(scope),
     }
 }
 
@@ -831,6 +831,7 @@ impl RangeImpl for Page {
         if let Some(e) = page(scope)?.insert_node(n, parent, reference) {
             return Err(dom_error_of(scope, e));
         }
+        crate::scripting::element::run_connected(scope)?;
         // 13. "If range is collapsed, then set range's end to (parent,
         // newOffset)."
         let mut now = range_of(scope, this)?;
@@ -899,6 +900,7 @@ impl RangeImpl for Page {
         // newParent."
         if !page(scope)?.arena.children(np).is_empty() {
             page(scope)?.replace_all_with(None, np);
+            crate::scripting::element::run_connected(scope)?;
         }
         // 5. "Insert newParent into this."
         <Page as RangeImpl>::insert_node(scope, this, new_parent)?;
@@ -1026,7 +1028,10 @@ impl RangeImpl for Page {
         };
         let html = units_to_points(&string);
         match parse_fragment(&mut page(scope)?.arena, context, &html) {
-            Some(f) => Ok(Page::node_key(f)),
+            Some(f) => {
+                crate::scripting::element::mark_fragment_scripts(scope, f, true);
+                Ok(Page::node_key(f))
+            }
             None => Err(dom_error(
                 scope,
                 DomErrorName::NotSupportedError,

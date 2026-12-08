@@ -126,3 +126,87 @@ fn written_text_is_preprocessed() {
         "| <html>\n|   <head>\n|   <body>\n|     <pre>\n|       \"a\nb\nc\"\n"
     );
 }
+
+/// The document lent to a "script" between two pumps and taken back: what
+/// the script inserted stays, and the parser goes on inserting into the
+/// element it left open (`<p>`, which the script moved out of the body).
+#[test]
+fn a_lent_document_is_taken_back_with_the_scripts_changes() {
+    use clazel_dom::exec::ExecKind;
+    let mut p = Incremental::new(
+        Vec::new(),
+        true,
+        false,
+        &u32s("<p>a<script>x</script>b"),
+        true,
+    );
+    assert!(matches!(next(&mut p), Pause::Actions(_)));
+    let (mut lent, mut arena) = p.lend();
+    lent.set_insertion_point_to_next();
+    // The "script": a comment appended to the document, and the open `<p>`
+    // moved into a new detached `div`.
+    let c = arena
+        .create(ExecKind::Comment { data: u32s("s") })
+        .unwrap_or_default();
+    arena.append(0, c);
+    let div = arena
+        .create(ExecKind::Element {
+            namespace: Some(clazel_dom::spec::Namespace::Html),
+            prefix: None,
+            local_name: u32s("div"),
+            attributes: Vec::new(),
+            template_contents: None,
+            form_owner: None,
+        })
+        .unwrap_or_default();
+    let body = arena.children(1).get(1).copied().unwrap_or_default();
+    let para = arena.children(body).first().copied().unwrap_or_default();
+    arena.append(div, para);
+    let taken = lent.give_back(arena);
+    assert!(
+        taken.is_ok(),
+        "a document the DOM's operations changed is taken back"
+    );
+    let Ok(mut p) = taken else { return };
+    p.set_insertion_point(None);
+    assert!(matches!(next(&mut p), Pause::Stopped));
+    assert_eq!(tree(&p), "| <html>\n|   <head>\n|   <body>\n| <!-- s -->\n");
+    assert_eq!(
+        dump::dump_children(&p.parser().arena, div),
+        "| <p>\n|   \"a\"\n|   <script>\n|     \"x\"\n|   \"b\"\n"
+    );
+}
+
+/// A document the parse state does not fit is refused, and handed back with
+/// the parser still lent: here an attribute with a namespace on an HTML
+/// element, which the parser never makes.
+#[test]
+fn a_document_that_breaks_the_invariant_is_refused() {
+    use clazel_dom::exec::ExecAttr;
+    let mut p = Incremental::new(
+        Vec::new(),
+        true,
+        false,
+        &u32s("<p>a<script>x</script>b"),
+        true,
+    );
+    assert!(matches!(next(&mut p), Pause::Actions(_)));
+    let (lent, mut arena) = p.lend();
+    arena.append_attribute(
+        1,
+        ExecAttr {
+            namespace: Some(clazel_dom::spec::Namespace::XLink),
+            prefix: Some(u32s("xlink")),
+            local_name: u32s("href"),
+            value: u32s("x"),
+        },
+    );
+    let refused = lent.give_back(arena);
+    assert!(
+        refused.is_err(),
+        "an HTML element with a namespaced attribute is refused"
+    );
+    let Err((lent, arena)) = refused else { return };
+    assert!(!lent.stopped());
+    assert!(arena.len() > 1);
+}

@@ -388,7 +388,7 @@ pub(crate) fn host_load_imported_module(
         _ => None,
     };
     let base = base
-        .or_else(|| dom::document_base_url(st.doc.arena(document)).map(|u| dom::serialize(&u)))
+        .or_else(|| dom::document_base_url(document).map(|u| dom::serialize(&u)))
         .unwrap_or_default();
     // 8. "Let url be the result of resolving a module specifier given
     //    referencingScript and moduleRequest.[[Specifier]], catching any
