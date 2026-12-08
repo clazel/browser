@@ -745,6 +745,9 @@ const SUSPEND_DIRS: [&str; 17] = [
     "built-ins/AsyncGeneratorFunction",
 ];
 
+/// The reason of the `JSON.parse` tests that pass a reviver a `context`.
+const JSON_PARSE_WITH_SOURCE: &str = "JSON.parse source text access (feature `json-parse-with-source`, standard in Test262's features.txt): the built-in reviver is called with two arguments, not the third `context` argument with `source`";
+
 /// Tests that run and give a different result for a known reason, each with
 /// its reason: expected failures.
 const KNOWN_GAPS: &[(&str, &str)] = &[
@@ -763,6 +766,26 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
     (
         "language/statements/generators/restricted-properties.js",
         "%Function.prototype% is an ordinary object without the `caller` and `arguments` accessors of AddRestrictedFunctionProperties (§10.2.4†), a listed difference of the built-ins",
+    ),
+    (
+        "built-ins/JSON/parse/reviver-call-args-after-forward-modification.js",
+        JSON_PARSE_WITH_SOURCE,
+    ),
+    (
+        "built-ins/JSON/parse/reviver-context-source-array-literal.js",
+        JSON_PARSE_WITH_SOURCE,
+    ),
+    (
+        "built-ins/JSON/parse/reviver-context-source-object-literal.js",
+        JSON_PARSE_WITH_SOURCE,
+    ),
+    (
+        "built-ins/JSON/parse/reviver-context-source-primitive-literal.js",
+        JSON_PARSE_WITH_SOURCE,
+    ),
+    (
+        "built-ins/JSON/parse/reviver-forward-modifies-object.js",
+        JSON_PARSE_WITH_SOURCE,
     ),
 ];
 

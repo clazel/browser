@@ -55,6 +55,9 @@ pub const TODOMVC_ROOTS: &[&str] = &[
     "app-spec.md",
 ];
 
+/// JSONTestSuite's parsing tests (`y_`, `n_` and `i_` files).
+pub const JSONTESTSUITE_ROOTS: &[&str] = &["test_parsing"];
+
 /// The WebIDL files, one per standard, extracted by Reffy into w3c/webref.
 pub const WEBREF_IDL_FILES: &[&str] = &[
     "cssom.idl",
@@ -247,6 +250,18 @@ pub fn convert_todomvc(dir: &Path) -> Result<String, String> {
         "todomvc",
         "inventory",
         "TodoMVC's vanilla, React and Vue implementations, served by item 7.20's fixtures.",
+        &files,
+    )
+}
+
+/// `jsontestsuite`: the parsing tests, as an inventory. They are bytes, not
+/// all UTF-8, and the test reads them itself; nothing here parses them.
+pub fn convert_jsontestsuite(dir: &Path) -> Result<String, String> {
+    let files = inventory(dir, JSONTESTSUITE_ROOTS)?;
+    render(
+        "jsontestsuite",
+        "inventory",
+        "JSONTestSuite's test_parsing/ files, read by clazel-json's conformance test (phase-7.md item 7.11).",
         &files,
     )
 }

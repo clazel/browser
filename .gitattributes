@@ -4,3 +4,6 @@
 
 # Test262 tests use CR, CRLF, U+2028 and lone line terminators on purpose: store them as they are.
 crates/clazel-js-lexer/tests/data/test262/** -text
+
+# JSONTestSuite's files are bytes (some not UTF-8, some UTF-16, some with CR): store them as they are.
+crates/clazel-json/tests/data/jsontestsuite/test_parsing/** -text

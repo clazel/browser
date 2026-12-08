@@ -11,22 +11,26 @@ vstd = "=0.0.0-2026-10-04-0306"
 
 # Verification tier (docs/VERIFICATION.md). `tier` is what is proven about the
 # shipped code today; `target-tier` is what the policy requires, since this
-# lexes scripts a page chose (phase-7.md 7.0(a)). Tier 0: the spec and the
-# contracts are written (item 7.2, first half, CLAUDE.md rule 3), and the
+# lexes scripts a page chose (phase-7.md 7.0(a)). Tier 2: the spec and the
+# contracts came first (item 7.2, first half, CLAUDE.md rule 3), and the
 # implementation (src/exec.rs) is proven total, panic-free, to tile its
 # input and to meet src/contract.rs for every source text, position, goal
 # symbol and Annex B mode (`next_input_element` and `next_token`, which
 # implement `JsLexer` as `ExecLexer`), by Verus with no escape hatch. The
 # spec's ID_Start and ID_Continue above U+007F are the generated Unicode
 # 18.0.0 table, with no axiom, and the lookups are proven to be them. The
-# tier-2 evidence around the spec exists in part: an independent
-# transcription of part of the grammar proven equal to the spec
-# (src/independent.rs, src/equivalence.rs), 28 certified mutation kills
-# (mutations.json) and Test262 conformance suites
-# (tests/conformance_test262.rs). The tier stays 0 until CI's full
-# verification passes on the pull request that raises it (CLAUDE.md rule 7).
+# evidence that the spec is the standard (CLAUDE.md rule 7): an independent
+# transcription (src/independent.rs, proven equal in src/equivalence.rs) of
+# white space, line terminators, comments, numeric literals, identifier names,
+# reserved words and punctuators (string, template and regular expression
+# literals and the HTML-like comments are not in it, and it says so); every
+# mutation in mutations.json a certified kill; Test262's lexical tests
+# (tests/conformance_test262.rs); and V8's verdicts on every short string
+# literal, identifier name, numeric literal and template
+# (tests/conformance_v8.rs). The tier stands only once CI's full verification
+# is green on the pull request that raises it.
 [package.metadata.clazel]
-tier = 0
+tier = 2
 target-tier = 2
 
 [package.metadata.verus]
