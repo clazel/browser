@@ -215,4 +215,15 @@ pub open spec fn incremental_give_back_ensures(lent: Parser, doc: Document, take
     }
 }
 
+/// Contract for `exec::incremental::Incremental::append` (and
+/// `exec::incremental::Lent::append`), which adds the bytes of a document's
+/// response that arrived, decoded, to the end of the input stream (HTML
+/// §13.2.3†: the network's characters arrive in the input stream as the
+/// document is parsed, Phase 7 item 7.17). The parser is not stepped: it is
+/// the parser before. Which characters the tokenizer then reads is the
+/// driver's (`pump`), as for `document.write`'s `insert`.
+pub open spec fn incremental_append_ensures(before: Parser, after: Parser) -> bool {
+    after == before
+}
+
 } // verus!
