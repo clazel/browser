@@ -3499,6 +3499,39 @@ impl HTMLCollectionImpl for Page {
             })
             .map(key))
     }
+
+    /// DOM §4.2.10.2† "supported property names": "1. Let result be an empty
+    /// list. 2. For each element represented by the collection, in tree
+    /// order: if element has an ID which is not in result, append element's
+    /// ID to result; if element is in the HTML namespace and has a name
+    /// attribute whose value is neither the empty string nor is in result,
+    /// append element's name attribute value to result. 3. Return result."
+    fn supported_property_names<'s>(
+        scope: &mut Scope<'s>,
+        this: ObjectKey,
+    ) -> Result<Vec<DomString>> {
+        let items = items_of(scope, this)?;
+        let arena = &page(scope)?.arena;
+        let mut result: Vec<Vec<u32>> = Vec::new();
+        for e in items {
+            // An element's ID is its id attribute's value when that is not
+            // the empty string (DOM §4.9†).
+            if let Some(id) = attribute_value(arena, e, &str_points("id"))
+                && !id.is_empty()
+                && !result.contains(&id)
+            {
+                result.push(id);
+            }
+            if is_html_element(arena, e)
+                && let Some(name) = attribute_value(arena, e, &str_points("name"))
+                && !name.is_empty()
+                && !result.contains(&name)
+            {
+                result.push(name);
+            }
+        }
+        Ok(result.iter().map(|n| points_to_units(n)).collect())
+    }
 }
 
 // ---------------------------------------------------------------------------

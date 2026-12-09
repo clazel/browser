@@ -208,10 +208,12 @@ impl Vm {
 
     /// `OrdinaryGetOwnProperty` (§10.1.5.1†) as a complete descriptor: a data
     /// descriptor, or for an accessor property its `[[Get]]` and `[[Set]]`.
+    /// (`[[GetOwnProperty]]` of any object is
+    /// [`Vm::own_property_descriptor`], in `crate::exotic`.)
     ///
     /// # Errors
     /// [`Abrupt::Internal`] if the heap is corrupt.
-    pub fn own_property_descriptor(
+    pub fn ordinary_own_property_descriptor(
         &mut self,
         obj: Value,
         key: Key,
@@ -358,7 +360,7 @@ impl Vm {
             }
             b
         };
-        let Some(current) = self.own_property_descriptor(obj, key)? else {
+        let Some(current) = self.ordinary_own_property_descriptor(obj, key)? else {
             // Step 2.a: "If extensible is false, return false."
             if !self.heap.is_extensible(obj) {
                 return Ok(false);
@@ -437,6 +439,9 @@ impl Vm {
     /// # Errors
     /// [`Abrupt::Internal`] if `obj` is not an object.
     pub fn prevent_extensions(&mut self, obj: Value) -> Result<bool, Abrupt> {
+        if let Some(crate::heap::ObjKind::Proxy { .. }) = self.kind_of(obj) {
+            return self.proxy_prevent_extensions(obj);
+        }
         self.heap
             .obj_mut(obj)
             .ok_or(Abrupt::Internal("preventExtensions of a non-object"))?
@@ -449,13 +454,19 @@ impl Vm {
     ///    return true. 3. Let extensible be O.[[Extensible]]. 4. If extensible
     ///    is false, return false. 5. Let p be V. 6. Let done be false. 7. Repeat,
     ///    while done is false, a. If p is null, set done to true. b. Else if
-    ///    SameValue(p, O) is true, return false. c. Else, (a Proxy ends the
-    ///    walk: there is none yet) set p to p.[[Prototype]]. 8. Set
-    ///    O.[[Prototype]] to V. 9. Return true.
+    ///    SameValue(p, O) is true, return false. c. Else, i. If
+    ///    p.[[GetPrototypeOf]] is not the ordinary object internal method
+    ///    defined in 10.1.1, set done to true. ii. Else, set p to
+    ///    p.[[Prototype]]. 8. Set O.[[Prototype]] to V. 9. Return true.
+    ///
+    /// A Proxy's is §10.5.2†.
     ///
     /// # Errors
     /// [`Abrupt::Internal`] if `obj` is not an object.
     pub fn set_prototype_of(&mut self, obj: Value, proto: Value) -> Result<bool, Abrupt> {
+        if let Some(crate::heap::ObjKind::Proxy { .. }) = self.kind_of(obj) {
+            return self.proxy_set_prototype_of(obj, proto);
+        }
         let current = self
             .heap
             .proto_of(obj)
@@ -481,12 +492,17 @@ impl Vm {
             if p == obj {
                 return Ok(false);
             }
+            if let Some(crate::heap::ObjKind::Proxy { .. }) = self.kind_of(p) {
+                self.heap.set_proto(obj, proto)?;
+                return Ok(true);
+            }
             p = self.heap.proto_of(p).unwrap_or(Value::NULL);
         }
         Err(Abrupt::Internal("prototype chain too long"))
     }
 
-    /// `[[DefineOwnProperty]]` (P, Desc) of an object: for an Array exotic
+    /// `[[DefineOwnProperty]]` (P, Desc) of an object: the exotic objects of
+    /// `crate::exotic` (Proxy, String, the embedder's), for an Array exotic
     /// object §10.4.2.1†, else `OrdinaryDefineOwnProperty` (§10.1.6.1†).
     /// 1. If P is "length", return ? ArraySetLength(A, Desc).
     /// 2. Else if P is an array index, then
@@ -512,6 +528,11 @@ impl Vm {
         key: Key,
         desc: &PropDesc,
     ) -> Result<bool, Abrupt> {
+        if self.heap.is_exotic(obj)
+            && let Some(done) = self.exotic_define_own_property(obj, key, desc)?
+        {
+            return Ok(done);
+        }
         if !self.heap.is_array_object(obj) {
             return self.ordinary_define_own_property(obj, key, desc);
         }
@@ -789,6 +810,19 @@ impl Vm {
     /// # Errors
     /// [`Abrupt::OutOfMemory`].
     pub fn delete_property(&mut self, o: Value, k: Key) -> Result<bool, Abrupt> {
+        if self.heap.is_exotic(o) {
+            if let Some(done) = self.exotic_delete(o, k)? {
+                return Ok(done);
+            }
+            return match self.own_property_descriptor(o, k)? {
+                None => Ok(true),
+                Some(d) if d.configurable == Some(true) => {
+                    self.heap.remove_properties(o, &[k])?;
+                    Ok(true)
+                }
+                Some(_) => Ok(false),
+            };
+        }
         let Some((attrs, _)) = self.get_own_property(o, k)? else {
             return Ok(true);
         };
@@ -824,26 +858,13 @@ impl Vm {
             return Ok(());
         }
         let from = self.to_object(source)?;
-        let mut keys: Vec<Key> = self
-            .heap
-            .own_properties(from)
-            .into_iter()
-            .map(|(k, _, _)| k)
-            .collect();
-        keys.extend(
-            self.heap
-                .own_symbol_properties(from)
-                .into_iter()
-                .map(|(k, _, _)| k),
-        );
+        let keys = self.own_property_keys(from)?;
         for k in keys {
             self.charge_step()?;
             if excluded.contains(&k) {
                 continue;
             }
-            let enumerable = self
-                .get_own_property(from, k)?
-                .is_some_and(|(a, _)| a.0 & Attrs::ENUMERABLE != 0);
+            let enumerable = self.is_enumerable_own_property(from, k)? == Some(true);
             if enumerable {
                 let v = self.get_value(from, k)?;
                 self.create_data_property_or_throw(target, k, v)?;

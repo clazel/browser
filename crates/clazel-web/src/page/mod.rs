@@ -54,8 +54,8 @@ use std::collections::HashMap;
 
 use clazel_dom::exec::Arena;
 use clazel_js::{
-    Config, ErrorKind, Handle, Host, LoadPayload, Local, ModuleRequest, Realm, RealmOptions,
-    Referrer, RejectionOperation, Result, Runtime, Scope,
+    Config, ErrorKind, Handle, Host, LoadPayload, Local, Module, ModuleRequest, Realm,
+    RealmOptions, Referrer, RejectionOperation, Result, Runtime, Scope,
 };
 use clazel_url::url::parse::basic_url_parser;
 use clazel_url::url::record::ParsedUrl;
@@ -460,6 +460,15 @@ impl Host for Page {
             Some(st) => st.load_imported_module(arena, scope, referrer, request, payload),
             None => Err(clazel_js::Error::NotImplemented("module loading")),
         }
+    }
+
+    /// HTML §8.1.5.? HostGetImportMetaProperties: `url` and `resolve`.
+    fn get_import_meta_properties<'s>(
+        &mut self,
+        scope: &mut Scope<'s>,
+        module: &Module,
+    ) -> Result<Vec<(String, Local<'s>)>> {
+        crate::scripting::import_meta_properties(scope, module)
     }
 
     /// HTML §8.1.5.? HostPromiseRejectionTracker, for a page with script

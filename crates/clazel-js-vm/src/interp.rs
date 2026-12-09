@@ -505,6 +505,11 @@ pub struct Vm {
     /// Makes the functions of a lazy accessor pair, see
     /// [`Vm::set_lazy_accessor_maker`].
     pub(crate) lazy_accessor_maker: Option<LazyAccessorMaker>,
+    /// The embedder's internal methods of its exotic objects, see
+    /// [`Vm::set_exotic_hook`].
+    pub(crate) exotic_hook: Option<crate::exotic::ExoticHook>,
+    /// The module records, see [`crate::link`].
+    pub(crate) modules: crate::link::Modules,
     /// The embedder's answers about the clock and the time zone, see
     /// [`Vm::set_world_hook`].
     pub(crate) world_hook: Option<WorldHook>,
@@ -603,6 +608,8 @@ impl Vm {
             atoms,
             embedder: None,
             lazy_accessor_maker: None,
+            exotic_hook: None,
+            modules: crate::link::Modules::default(),
             world_hook: None,
             host: crate::host::HostState::default(),
             tier: None,
@@ -884,6 +891,7 @@ impl Vm {
                 all.extend_from_slice(args);
                 self.call(b.target, b.this, &all)
             }
+            Some(ObjKind::Proxy { .. }) => self.proxy_call(callee, this, args),
             Some(ObjKind::Closure { code, .. }) => {
                 let saved = (self.fp, self.pc, self.cur, self.top);
                 let entered = self.enter_closure(callee, code, this, args, None, KIND_PLAIN);
@@ -1317,6 +1325,12 @@ impl Vm {
                 self.w(dst, v)?;
                 Ok(false)
             }
+            Some(ObjKind::Proxy { call: true, .. }) => {
+                self.charge()?;
+                let v = self.proxy_call(f, t, &vals)?;
+                self.w(dst, v)?;
+                Ok(false)
+            }
             _ => {
                 let t = self.type_of(f);
                 let t = self.string_text(t).unwrap_or_default();
@@ -1607,7 +1621,7 @@ impl Vm {
                     );
                 }
                 let key = self.coerce_property_key(k)?;
-                let found = self.heap.find(o, key)?.is_some();
+                let found = self.has_property(o, key)?;
                 self.w(dst, Value::boolean(found))?;
             }
             Instr::NewObject { dst } => {
@@ -2137,6 +2151,11 @@ impl Vm {
             // Generators, async functions and the iteration ops of `yield*`
             // and `for await` (`crate::suspend`).
             other => {
+                // The module ops (`crate::link`), out of line so that this
+                // function's frame does not grow.
+                if let Some(flow) = self.step_module(&other)? {
+                    return Ok(flow);
+                }
                 return match self.step_suspend(&other)? {
                     Some(flow) => Ok(flow),
                     None => Err(Abrupt::NotYet(op_name(&other))),

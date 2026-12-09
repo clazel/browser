@@ -31,7 +31,7 @@
 
 use std::collections::HashMap;
 
-use clazel_js::{Args, ErrorKind, Handle, Host, HostObject, Key, Local, Result, Scope};
+use clazel_js::{Args, ErrorKind, Handle, Host, Key, Local, Result, Scope};
 
 use crate::convert::DomString;
 use crate::generated::bindings::{AllInterfaces, InterfaceId};
@@ -49,9 +49,12 @@ pub struct Wrapper {
     /// The object's interface (WebIDL: "the interface the platform object
     /// implements", its most derived one).
     pub interface: InterfaceId,
+    /// The special operations of the interface, if it supports indexed or
+    /// named properties: the wrapper is then a legacy platform object
+    /// (WebIDL §3.9†, `crate::legacy`, which implements [`HostObject`] for
+    /// this type).
+    pub legacy: Option<crate::legacy::LegacyHooks>,
 }
-
-impl HostObject for Wrapper {}
 
 /// What the bindings need of the embedder. The embedder is the `clazel-js`
 /// [`Host`], so a native function reaches it with `Scope::host_mut`.
@@ -226,7 +229,14 @@ pub fn wrap_with_prototype<'s, P: AllInterfaces>(
     interface: InterfaceId,
     proto: Local<'_>,
 ) -> Result<Local<'s>> {
-    let object = scope.new_host_object(Some(proto), Wrapper { key, interface })?;
+    let object = scope.new_host_object(
+        Some(proto),
+        Wrapper {
+            key,
+            interface,
+            legacy: crate::generated::bindings::legacy_hooks::<P>(interface),
+        },
+    )?;
     crate::generated::bindings::define_unforgeables::<P>(scope, interface, object)?;
     let handle = scope.persist(object);
     scope.host_mut::<P>()?.set_wrapper(key, handle);

@@ -266,6 +266,9 @@ pub(crate) struct PageState {
     pub(crate) ready_modules: Vec<String>,
     /// Engine module loads waiting for their module map entry, by URL.
     pub(crate) import_waiters: HashMap<String, Vec<PendingImport>>,
+    /// Module scripts whose descendants are still loading: "fetch the
+    /// descendants of and link" waits for its loading promise.
+    pub(crate) linking: Vec<super::module::Linking>,
     /// Reported exceptions and engine refusals, in order.
     pub(crate) reports: Vec<Report>,
     /// Fired events, in order.
@@ -356,6 +359,7 @@ impl PageState {
             module_waiters: Default::default(),
             ready_modules: Vec::new(),
             import_waiters: Default::default(),
+            linking: Vec::new(),
             reports: Vec::new(),
             events: Vec::new(),
             clock,

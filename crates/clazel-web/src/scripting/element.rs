@@ -523,13 +523,15 @@ pub(crate) fn prepare(scope: &mut Scope<'_>, el: usize) -> Result<()> {
                     .as_ref()
                     .map(dom::serialize)
                     .unwrap_or_default();
-                let result = module::create_module_script(
+                let generation = state(scope)?.generation;
+                // Marks el as ready, now or when its imports have loaded.
+                module::create_module_script(
                     scope,
                     &snap.source_text,
                     &base,
                     &snap.document_url,
+                    (el, generation),
                 )?;
-                mark_as_ready(scope, el, result)?;
             }
             ScriptType::ImportMap => {
                 // 32.2 "importmap": Phase 8. Reported, not registered.

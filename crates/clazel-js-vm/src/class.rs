@@ -263,10 +263,7 @@ impl Vm {
         if !self.heap.is_object(base) {
             return Err(self.type_error("Cannot read properties of a null super base"));
         }
-        match self.heap.find(base, k)? {
-            Some(f) => self.found_value(f, this),
-            None => Ok(Value::UNDEFINED),
-        }
+        self.internal_get(base, k, this)
     }
 
     /// PutValue of a super reference, §6.2.5.6† steps 5.b to 5.d:
@@ -316,10 +313,7 @@ impl Vm {
         key: Key,
         receiver: Value,
     ) -> Result<Value, Abrupt> {
-        match self.heap.find(obj, key)? {
-            Some(f) => self.found_value(f, receiver),
-            None => Ok(Value::UNDEFINED),
-        }
+        self.internal_get(obj, key, receiver)
     }
 
     /// `[[Set]] ( P, V, Receiver )` of an ordinary (or Array exotic) object,
@@ -349,6 +343,12 @@ impl Vm {
         v: Value,
         receiver: Value,
     ) -> Result<bool, Abrupt> {
+        if matches!(
+            self.heap.find_ordinary(obj, k)?,
+            crate::heap::Lookup::Exotic(_)
+        ) {
+            return self.internal_set(obj, k, v, receiver);
+        }
         match self.heap.find(obj, k)? {
             Some(f) if f.attrs.0 & ACCESSOR != 0 => {
                 let pair = self

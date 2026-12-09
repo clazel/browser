@@ -142,16 +142,45 @@ pub fn install(vm: &mut Vm) -> Result<(), Abrupt> {
     crate::util::global(vm, "Promise", ctor)
 }
 
+/// PerformPromiseThen(promise, onFulfilled, onRejected, resultCapability)
+/// (§27.2.5.4.1†) with a new capability of %Promise% (§27.2.1.5†): the
+/// derived promise. For an embedder continuing after a promise it did not
+/// make (`clazel-js`'s `Scope::promise_then`).
+///
+/// # Errors
+/// A `TypeError` if `promise` is not a Promise; what making the capability
+/// throws.
+pub fn then_in_realm(
+    vm: &mut Vm,
+    promise: Value,
+    on_fulfilled: Value,
+    on_rejected: Value,
+) -> Result<Value, Abrupt> {
+    if !is_promise(vm, promise) {
+        return Err(vm.type_error("not a Promise"));
+    }
+    let c = vm.intrinsic(Intrinsic::PromiseConstructor);
+    let cap = new_promise_capability(vm, c)?;
+    perform_promise_then(vm, promise, on_fulfilled, on_rejected, Some(cap))
+}
+
 /// NewPromiseCapability(%Promise%), for `await` and async functions
-/// ([`PromiseOps`]).
-fn ops_new_capability(vm: &mut Vm) -> Result<Capability, Abrupt> {
+/// ([`PromiseOps`]) and the embedder.
+///
+/// # Errors
+/// What the capability executor throws (never, for %Promise%).
+pub fn ops_new_capability(vm: &mut Vm) -> Result<Capability, Abrupt> {
     let c = vm.intrinsic(Intrinsic::PromiseConstructor);
     let cap = new_promise_capability(vm, c)?;
     Ok((cap.promise, cap.resolve, cap.reject))
 }
 
-/// PromiseResolve(%Promise%, x), for `await` ([`PromiseOps`]).
-fn ops_resolve(vm: &mut Vm, x: Value) -> Result<Value, Abrupt> {
+/// PromiseResolve(%Promise%, x), for `await` ([`PromiseOps`]) and the
+/// embedder.
+///
+/// # Errors
+/// What reading `x.constructor` or resolving throws.
+pub fn ops_resolve(vm: &mut Vm, x: Value) -> Result<Value, Abrupt> {
     let c = vm.intrinsic(Intrinsic::PromiseConstructor);
     promise_resolve(vm, c, x)
 }

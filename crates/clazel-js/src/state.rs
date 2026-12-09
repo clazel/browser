@@ -33,10 +33,11 @@
 //! [`Scope::err`] gives it back unchanged at the first Rust caller.
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use clazel_js_heap::value::Value;
+use clazel_js_vm::exotic::{ExoticAnswer, ExoticOp};
 use clazel_js_vm::interp::{Abrupt, Vm};
 
 use crate::error::{Error, Exception};
@@ -63,9 +64,23 @@ pub(crate) struct State {
     pub(crate) lazy_accessors: Vec<Option<LazyAccessor>>,
     /// The Rust data of host objects, by the object's bits.
     pub(crate) host_objects: HashMap<u64, Box<dyn HostObject>>,
+    /// The host objects whose data is lent to one of its exotic hooks now
+    /// ([`exotic_trampoline`]), by the object's bits.
+    pub(crate) lent: HashSet<u64>,
     pub(crate) realm_host_defined: Option<Box<dyn Any + Send>>,
     /// `Source::host_defined` of each compiled script, by its code index.
     pub(crate) script_host_defined: HashMap<u32, Box<dyn Any + Send>>,
+    /// `Source::host_defined` of each module, by its id.
+    pub(crate) module_host_defined: HashMap<u32, Box<dyn Any + Send>>,
+    /// The evaluation steps of each synthetic module, by its id; `None`
+    /// while they run.
+    pub(crate) synthetic: HashMap<u32, Option<Box<SyntheticSteps>>>,
+    /// Whether the host is lent to one of its hooks now (`Scope::host_mut`
+    /// is then [`Error::Busy`]).
+    pub(crate) host_lent: bool,
+    /// Module loads asked for while the host was lent, run when its hook
+    /// returns (see `scope::modules`).
+    pub(crate) queued_loads: Vec<QueuedLoad>,
     /// Whether `create_realm` has handed out the VM's one realm.
     pub(crate) realm_made: bool,
     /// How many closures are running now.
@@ -75,6 +90,17 @@ pub(crate) struct State {
     pub(crate) deferred: Option<Error>,
     /// An error parked while it crosses the VM as `Abrupt::Internal`.
     pub(crate) pending: Option<Error>,
+}
+
+/// A synthetic module's evaluation steps (`Scope::new_synthetic_module`).
+pub(crate) type SyntheticSteps =
+    dyn for<'a> Fn(&mut Scope<'a>, &crate::code::Module) -> crate::error::Result<()> + Send;
+
+/// A HostLoadImportedModule call that waits for the host.
+pub(crate) struct QueuedLoad {
+    pub(crate) referrer: clazel_js_vm::link::Referrer,
+    pub(crate) request: clazel_js_vm::module::ModuleRequest,
+    pub(crate) token: clazel_js_vm::link::LoadToken,
 }
 
 /// The closures of an accessor property whose function objects are made
@@ -143,8 +169,13 @@ impl State {
             natives: HashMap::new(),
             lazy_accessors: Vec::new(),
             host_objects: HashMap::new(),
+            lent: HashSet::new(),
             realm_host_defined: None,
             script_host_defined: HashMap::new(),
+            module_host_defined: HashMap::new(),
+            synthetic: HashMap::new(),
+            host_lent: false,
+            queued_loads: Vec::new(),
             realm_made: false,
             native_depth: 0,
             deferred: None,
@@ -177,7 +208,7 @@ pub(crate) fn abrupt_to_error(vm: &mut Vm, abrupt: Abrupt) -> Error {
 }
 
 /// The API's error as the VM's reason to stop, for a closure's result.
-fn error_to_abrupt(vm: &mut Vm, error: Error) -> Abrupt {
+pub(crate) fn error_to_abrupt(vm: &mut Vm, error: Error) -> Abrupt {
     let Some(state) = vm.embedder_mut::<State>() else {
         return Abrupt::Internal("no runtime state");
     };
@@ -197,6 +228,51 @@ fn error_to_abrupt(vm: &mut Vm, error: Error) -> Abrupt {
             Abrupt::Internal("an error of the embedder")
         }
     }
+}
+
+/// The VM's exotic hook (`Vm::set_exotic_hook`): runs the hook of the host
+/// object's data ([`HostObject`]'s exotic methods).
+///
+/// The data is lent: taken out of the table while the hook runs and put back
+/// after, whatever the hook returned. An access to the same object while it
+/// is out is answered "ordinary" (so the hook can reach the object's own
+/// ordinary properties), and `Scope::host_data` gives `Error::Busy`.
+pub(crate) fn exotic_trampoline(
+    vm: &mut Vm,
+    object: Value,
+    op: ExoticOp,
+) -> Result<ExoticAnswer, Abrupt> {
+    let key = object.bits();
+    let taken = {
+        let Some(state) = vm.embedder_mut::<State>() else {
+            return Err(Abrupt::Internal("no runtime state"));
+        };
+        if state.native_depth >= state.limits.native_depth {
+            None
+        } else {
+            match state.host_objects.remove(&key) {
+                Some(data) => {
+                    state.lent.insert(key);
+                    state.native_depth = state.native_depth.saturating_add(1);
+                    Some((state.id, data))
+                }
+                None => return Ok(ExoticAnswer::Ordinary),
+            }
+        }
+    };
+    let Some((runtime, mut data)) = taken else {
+        return Err(vm.range_error("too many nested native calls"));
+    };
+    let result = {
+        let mut scope = Scope::new(vm, runtime);
+        scope.run_exotic_hook(&mut *data, object, op)
+    };
+    if let Some(state) = vm.embedder_mut::<State>() {
+        state.lent.remove(&key);
+        state.host_objects.insert(key, data);
+        state.native_depth = state.native_depth.saturating_sub(1);
+    }
+    result.map_err(|error| error_to_abrupt(vm, error))
 }
 
 /// The native function behind every closure made by `Scope::function`.

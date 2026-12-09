@@ -62,14 +62,20 @@ embedding API ("The engine as a library").
   `iterable`, `maplike` or `setlike` declarations: the engine has no Symbols.
 - **`sequence<T>` is read from an Array only**, by index, not with the
   iterator protocol (no Symbols).
-- **Indexed and named properties** (legacy platform objects, so
-  `[LegacyUnenumerableNamedProperties]` too) are not exposed: `clazel-js`
-  does not call `HostObject`'s exotic hooks yet. `NodeList.item()` and
-  `HTMLCollection.item()`/`namedItem()` work; `list[0]` does not.
+- **Indexed and named properties** (legacy platform objects, WebIDL §3.9†)
+  are made by `src/legacy.rs` over `HostObject`'s exotic hooks, for every
+  exposed interface with a special operation except `Window` (`[Global]`,
+  which needs the named properties object) and `Document` (whose named
+  properties the platform does not implement): `list[0]`,
+  `collection.name`, `attributes.id` and `dataset.foo` work. The supported
+  property indices are `0` to `length - 1`; the named property visibility
+  algorithm checks the prototype chain before the supported names (the
+  module lists why that is the same answer).
 - **Members left out**, with the reason for each, are listed in the header
   of `src/generated/bindings.rs`: types the bindings cannot convert
   (`Promise`, `record`, buffer types, `bigint`, interfaces not exposed),
-  `[SecureContext]` members, and special operations without a name.
+  `[SecureContext]` members, and the special operations of `Window` and
+  `Document`.
 - **Event handler IDL attributes** (`onclick` and the rest, of type
   `EventHandler`, `OnErrorEventHandler` or `OnBeforeUnloadEventHandler`: HTML
   §8.1.8.1†) have no trait method: the glue converts the value

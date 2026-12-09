@@ -1,7 +1,7 @@
 //! Realms, source text, scripts and modules.
 
+use clazel_js_vm::link::LoadToken;
 use core::any::Any;
-use core::marker::PhantomData;
 
 use crate::native::HostObject;
 use crate::value::Handle;
@@ -227,10 +227,7 @@ impl Script {
 /// supplies each import through [`Host::load_imported_module`](crate::Host::load_imported_module)),
 /// link, evaluate. `Module` is a root, `Clone`, `Send` and `Sync`.
 ///
-/// This stays `no_run`: modules return `NotImplemented` until the VM has
-/// them.
-///
-/// ```no_run
+/// ```
 /// use clazel_js::{ModuleStatus, Realm, Runtime, Source};
 ///
 /// /// Loads and runs a module whose imports the host can already resolve.
@@ -250,13 +247,27 @@ impl Script {
 ///         Ok(())
 ///     })
 /// }
+/// # let mut rt = clazel_js::Runtime::new(clazel_js::Config::new(clazel_js::Limits::unlimited()), clazel_js::DefaultHost::new())?;
+/// # let realm = rt.scope(|scope| scope.create_realm(clazel_js::RealmOptions::default()))?;
+/// # run_module(&mut rt, &realm, "globalThis.ran = 1;")?;
+/// # Ok::<(), clazel_js::Error>(())
 /// ```
 #[derive(Clone, Debug)]
 pub struct Module {
     root: Handle,
+    /// The module's index in the VM's table.
+    id: u32,
 }
 
 impl Module {
+    pub(crate) fn new(root: Handle, id: u32) -> Module {
+        Module { root, id }
+    }
+
+    pub(crate) fn id(&self) -> u32 {
+        self.id
+    }
+
     /// The root that keeps the module alive.
     pub fn as_handle(&self) -> &Handle {
         &self.root
@@ -326,5 +337,15 @@ pub enum Referrer<'a> {
 /// but not unsafe.
 #[derive(Debug)]
 pub struct LoadPayload {
-    _pending: PhantomData<()>,
+    token: LoadToken,
+}
+
+impl LoadPayload {
+    pub(crate) fn new(token: LoadToken) -> LoadPayload {
+        LoadPayload { token }
+    }
+
+    pub(crate) fn into_token(self) -> LoadToken {
+        self.token
+    }
 }

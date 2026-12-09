@@ -5,7 +5,7 @@ use core::marker::PhantomData;
 use std::sync::Arc;
 
 use clazel_js_builtins::object::{Descriptor, define_property_or_throw};
-use clazel_js_builtins::util;
+use clazel_js_builtins::{promise, util};
 use clazel_js_heap::shape::Attrs;
 use clazel_js_heap::string::{JsString, Key as HeapKey};
 use clazel_js_heap::value::{Decoded, Value};
@@ -15,16 +15,18 @@ use clazel_js_vm::compile::{CompileError, compile_script};
 use clazel_js_vm::heap::{HeapError, MAX_PROTO_DEPTH, ObjKind};
 use clazel_js_vm::interp::{Abrupt, Intrinsic, Vm};
 
-use crate::code::{
-    LoadPayload, Module, ModuleStatus, Realm, RealmOptions, Referrer, Script, Source,
-};
+use crate::code::{Realm, RealmOptions, Script, Source};
 use crate::error::{Error, ErrorKind, ErrorReport, Exception, Result, not_implemented};
 use crate::host::Host;
-use crate::native::{Args, Callable, HostObject};
+use crate::native::{Args, Callable, Exotic, HostObject};
 use crate::state::{LazyAccessor, State, abrupt_to_error, accessor_function_name, trampoline};
 use crate::value::{
     Handle, Key, Local, Member, PromiseState, PropertyDescriptor, ValueKind, Weak, WellKnownSymbol,
 };
+use clazel_js_vm::exotic::{ExoticAnswer, ExoticOp};
+use clazel_js_vm::props::PropDesc;
+
+pub(crate) mod modules;
 
 /// The resolving functions of a promise made by [`Scope::new_promise`].
 ///
@@ -1136,6 +1138,10 @@ impl<'s> Scope<'s> {
         };
         let made = self.vm.heap_mut().new_object(proto, ObjKind::Plain);
         let object = self.heap(made)?;
+        if data.exotic() {
+            let marked = self.vm.make_exotic(object);
+            self.run(marked)?;
+        }
         self.state_mut()?
             .host_objects
             .insert(object.bits(), Box::new(data));
@@ -1147,6 +1153,9 @@ impl<'s> Scope<'s> {
     /// [`Error::Busy`] if one of its own hooks is running.
     pub fn host_data<T: HostObject>(&self, object: Local<'_>) -> Result<&T> {
         let o = self.val(object)?;
+        if self.state()?.lent.contains(&o.bits()) {
+            return Err(Error::Busy);
+        }
         let data = self
             .state()?
             .host_objects
@@ -1160,6 +1169,9 @@ impl<'s> Scope<'s> {
     /// As [`Scope::host_data`], mutably.
     pub fn host_data_mut<T: HostObject>(&mut self, object: Local<'_>) -> Result<&mut T> {
         let o = self.val(object)?;
+        if self.state()?.lent.contains(&o.bits()) {
+            return Err(Error::Busy);
+        }
         let data = self
             .state_mut()?
             .host_objects
@@ -1168,6 +1180,119 @@ impl<'s> Scope<'s> {
         let data: &mut dyn Any = &mut **data;
         data.downcast_mut::<T>()
             .ok_or(Error::WrongType("a host object of the requested type"))
+    }
+
+    /// Runs one exotic hook of a host object's data (lent out of the object by
+    /// `crate::state::exotic_trampoline`) and gives the answer in the VM's
+    /// terms.
+    pub(crate) fn run_exotic_hook(
+        &mut self,
+        data: &mut dyn HostObject,
+        object: Value,
+        op: ExoticOp,
+    ) -> Result<ExoticAnswer> {
+        let this = self.lv(object);
+        match op {
+            ExoticOp::GetOwnProperty(k) => {
+                let key = self.api_key(k)?;
+                match data.get_own_property(self, this, key)? {
+                    Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                    Exotic::Handled(None) => Ok(ExoticAnswer::Descriptor(None)),
+                    Exotic::Handled(Some(d)) => {
+                        let d = self.vm_descriptor(&d)?;
+                        Ok(ExoticAnswer::Descriptor(Some(
+                            Vm::complete_property_descriptor(d),
+                        )))
+                    }
+                }
+            }
+            ExoticOp::DefineOwnProperty(k, d) => {
+                let key = self.api_key(k)?;
+                let pd = PropertyDescriptor {
+                    value: d.value.map(|v| self.lv(v)),
+                    writable: d.writable,
+                    get: d.get.map(|v| self.lv(v)),
+                    set: d.set.map(|v| self.lv(v)),
+                    enumerable: d.enumerable,
+                    configurable: d.configurable,
+                };
+                match data.define_own_property(self, this, key, pd)? {
+                    Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                    Exotic::Handled(done) => Ok(ExoticAnswer::Done(done)),
+                }
+            }
+            ExoticOp::Delete(k) => {
+                let key = self.api_key(k)?;
+                match data.delete_property(self, this, key)? {
+                    Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                    Exotic::Handled(done) => Ok(ExoticAnswer::Done(done)),
+                }
+            }
+            ExoticOp::OwnPropertyKeys => match data.own_property_keys(self, this)? {
+                Exotic::Ordinary => Ok(ExoticAnswer::Ordinary),
+                Exotic::Handled(locals) => {
+                    let mut keys = Vec::with_capacity(locals.len());
+                    for l in locals {
+                        let v = self.val(l)?;
+                        let heap = self.vm.heap();
+                        let allowed = heap.is_string(v)
+                            || heap.is_symbol(v)
+                            || util::as_number(v).is_some_and(|d| {
+                                (0.0..4_294_967_295.0).contains(&d) && d.fract() == 0.0
+                            });
+                        if !allowed {
+                            return Err(self.throw_error(
+                                ErrorKind::TypeError,
+                                "an exotic object's own keys must be strings, symbols or array indices",
+                            ));
+                        }
+                        keys.push(self.heap_key(Key::Value(l))?);
+                    }
+                    Ok(ExoticAnswer::Keys(keys))
+                }
+            },
+        }
+    }
+
+    /// The API's key for a VM key: an index, or the string or symbol value.
+    fn api_key(&mut self, k: HeapKey) -> Result<Key<'static, 's>> {
+        if let Some(i) = self.vm.heap().key_index(k) {
+            return Ok(Key::Index(i));
+        }
+        let v = self.vm.key_value(k);
+        let v = self.run(v)?;
+        Ok(Key::Value(self.lv(v)))
+    }
+
+    /// The VM's descriptor for a hook's: `WrongType` for an accessor that is
+    /// not a function, a `TypeError` for a descriptor that is both a data and
+    /// an accessor descriptor.
+    fn vm_descriptor(&mut self, d: &PropertyDescriptor<'_>) -> Result<PropDesc> {
+        let mut out = PropDesc {
+            writable: d.writable,
+            enumerable: d.enumerable,
+            configurable: d.configurable,
+            ..PropDesc::default()
+        };
+        if let Some(v) = d.value {
+            out.value = Some(self.val(v)?);
+        }
+        for (slot, given) in [(&mut out.get, d.get), (&mut out.set, d.set)] {
+            if let Some(f) = given {
+                let f = self.val(f)?;
+                if f != Value::UNDEFINED && !self.vm.heap().is_callable(f) {
+                    return Err(Error::WrongType("a function or undefined"));
+                }
+                *slot = Some(f);
+            }
+        }
+        if out.is_accessor() && out.is_data() {
+            return Err(self.throw_error(
+                ErrorKind::TypeError,
+                "an exotic object's property descriptor has both a value and accessors",
+            ));
+        }
+        Ok(out)
     }
 
     /// `GetPrototypeFromConstructor(newTarget, ...)`: the `prototype` of
@@ -1197,6 +1322,9 @@ impl<'s> Scope<'s> {
     /// host is another type, and [`Error::Busy`] while a hook of the host is
     /// running (the hook already has the host as `&mut self`).
     pub fn host_mut<H: Host>(&mut self) -> Result<&mut H> {
+        if self.state()?.host_lent {
+            return Err(Error::Busy);
+        }
         let host: &mut dyn Any = &mut *self.state_mut()?.host;
         host.downcast_mut::<H>()
             .ok_or(Error::WrongType("the host's type"))
@@ -1326,26 +1454,44 @@ impl<'s> Scope<'s> {
     /// }
     /// ```
     pub fn new_promise(&mut self) -> Result<(Local<'s>, Resolvers)> {
-        not_implemented!("Scope::new_promise: the VM has no Promise objects yet")
+        self.check_deferred()?;
+        // NewPromiseCapability(%Promise%) (ECMA-262 §27.2.1.5).
+        let made = promise::ops_new_capability(self.vm);
+        let (promise, resolve, reject) = self.run(made)?;
+        let resolvers = Resolvers {
+            resolve: self.persist_value(resolve),
+            reject: self.persist_value(reject),
+        };
+        Ok((self.lv(promise), resolvers))
     }
 
     /// Calls the promise's `resolve` with `value`. If the value is a thenable
     /// the promise follows it, as for any resolve.
     pub fn resolve_promise(&mut self, resolvers: &Resolvers, value: Local<'_>) -> Result<()> {
-        let _ = (resolvers, value);
-        not_implemented!("Scope::resolve_promise: the VM has no Promise objects yet")
+        let f = self.local(&resolvers.resolve)?;
+        let f = self.val(f)?;
+        let v = self.val(value)?;
+        let done = self.vm.call(f, Value::UNDEFINED, &[v]);
+        self.run(done).map(|_| ())
     }
 
     /// Calls the promise's `reject` with `reason`.
     pub fn reject_promise(&mut self, resolvers: &Resolvers, reason: Local<'_>) -> Result<()> {
-        let _ = (resolvers, reason);
-        not_implemented!("Scope::reject_promise: the VM has no Promise objects yet")
+        let f = self.local(&resolvers.reject)?;
+        let f = self.val(f)?;
+        let v = self.val(reason)?;
+        let done = self.vm.call(f, Value::UNDEFINED, &[v]);
+        self.run(done).map(|_| ())
     }
 
     /// `Promise.resolve(value)` in the current realm.
     pub fn promise_resolve(&mut self, value: Local<'_>) -> Result<Local<'s>> {
-        let _ = value;
-        not_implemented!("Scope::promise_resolve: the VM has no Promise objects yet")
+        self.check_deferred()?;
+        let v = self.val(value)?;
+        // PromiseResolve(%Promise%, value) (ECMA-262 §27.2.4.7.1).
+        let made = promise::ops_resolve(self.vm, v);
+        let p = self.run(made)?;
+        Ok(self.lv(p))
     }
 
     /// `PerformPromiseThen` on `promise` with these reactions (each a function
@@ -1358,14 +1504,32 @@ impl<'s> Scope<'s> {
         on_fulfilled: Option<Local<'_>>,
         on_rejected: Option<Local<'_>>,
     ) -> Result<Local<'s>> {
-        let _ = (promise, on_fulfilled, on_rejected);
-        not_implemented!("Scope::promise_then: the VM has no Promise objects yet")
+        self.check_deferred()?;
+        let p = self.val(promise)?;
+        let f = match on_fulfilled {
+            Some(f) => self.val(f)?,
+            None => Value::UNDEFINED,
+        };
+        let r = match on_rejected {
+            Some(r) => self.val(r)?,
+            None => Value::UNDEFINED,
+        };
+        let derived = promise::then_in_realm(self.vm, p, f, r);
+        let d = self.run(derived)?;
+        Ok(self.lv(d))
     }
 
     /// A promise's state now. Reading it never marks a rejection handled.
     pub fn promise_state(&self, promise: Local<'_>) -> Result<PromiseState<'s>> {
-        let _ = promise;
-        not_implemented!("Scope::promise_state: the VM has no Promise objects yet")
+        let p = self.val(promise)?;
+        let Some((state, result)) = promise::state_of(self.vm, p) else {
+            return Err(Error::WrongType("a promise"));
+        };
+        Ok(match state {
+            promise::State::Pending => PromiseState::Pending,
+            promise::State::Fulfilled => PromiseState::Fulfilled(self.lv(result)),
+            promise::State::Rejected => PromiseState::Rejected(self.lv(result)),
+        })
     }
 
     // ---- ArrayBuffers ------------------------------------------------------------
@@ -1487,7 +1651,9 @@ impl<'s> Scope<'s> {
                 | CompileError::Internal(feature),
             ) => return Err(Error::NotImplemented(feature)),
         };
-        let loaded = self.vm.load(&program);
+        // `load_script` records the script for GetActiveScriptOrModule (a
+        // dynamic `import()` in it names it as the referrer).
+        let loaded = self.vm.load_script(&program);
         let loaded = self.run(loaded)?;
         if let Some(data) = source.into_host_defined() {
             self.state_mut()?
@@ -1520,98 +1686,6 @@ impl<'s> Scope<'s> {
     pub fn eval_script(&mut self, realm: &Realm, source: Source<'_>) -> Result<Local<'s>> {
         let script = self.compile_script(realm, source)?;
         self.run_script(&script)
-    }
-
-    /// `ParseModule`: compiles `source` as a module. The module is
-    /// [`ModuleStatus::New`]; its imports are not resolved yet.
-    pub fn parse_module(&mut self, realm: &Realm, source: Source<'_>) -> Result<Module> {
-        not_implemented!("Scope::parse_module", realm, source)
-    }
-
-    /// A synthetic module: one whose exports are set by the embedder, so a host
-    /// can offer JSON modules, or wrap CommonJS, without engine changes.
-    /// `evaluate` runs when the module is evaluated and sets the exports with
-    /// [`Scope::set_synthetic_export`]. Whether Phase 7 builds this is an open
-    /// question in the README; the contract reserves it.
-    pub fn new_synthetic_module(
-        &mut self,
-        realm: &Realm,
-        export_names: &[&str],
-        evaluate: impl for<'a> Fn(&mut Scope<'a>, &Module) -> Result<()> + Send + 'static,
-    ) -> Result<Module> {
-        not_implemented!("Scope::new_synthetic_module", realm, export_names, evaluate)
-    }
-
-    /// `SetSyntheticModuleExport`.
-    pub fn set_synthetic_export(
-        &mut self,
-        module: &Module,
-        name: &str,
-        value: Local<'_>,
-    ) -> Result<()> {
-        not_implemented!("Scope::set_synthetic_export", module, name, value)
-    }
-
-    /// `LoadRequestedModules()`: asks the host, through
-    /// [`Host::load_imported_module`], for every module `module` imports,
-    /// then theirs. Returns a promise that settles when all are loaded or one
-    /// failed.
-    pub fn load_requested_modules(&mut self, module: &Module) -> Result<Local<'s>> {
-        not_implemented!("Scope::load_requested_modules", module)
-    }
-
-    /// `FinishLoadingImportedModule`: the host's answer to one
-    /// [`Host::load_imported_module`] request: the module, or the error to
-    /// reject with. It consumes the payload.
-    pub fn finish_loading_imported_module(
-        &mut self,
-        payload: LoadPayload,
-        result: core::result::Result<Module, Exception>,
-    ) -> Result<()> {
-        not_implemented!("Scope::finish_loading_imported_module", payload, result)
-    }
-
-    /// `Link()`: resolves exports and creates bindings. Needs every import
-    /// loaded, so call it after the promise from
-    /// [`Scope::load_requested_modules`] has fulfilled. A link error is a
-    /// thrown `SyntaxError`.
-    pub fn link(&mut self, module: &Module) -> Result<()> {
-        not_implemented!("Scope::link", module)
-    }
-
-    /// `Evaluate()`: runs the module and its imports, returning a promise that
-    /// settles when evaluation (including top-level `await`) has finished.
-    pub fn evaluate_module(&mut self, module: &Module) -> Result<Local<'s>> {
-        not_implemented!("Scope::evaluate_module", module)
-    }
-
-    /// `GetModuleNamespace`: the module's namespace object. The module must be
-    /// linked.
-    pub fn module_namespace(&mut self, module: &Module) -> Result<Local<'s>> {
-        not_implemented!("Scope::module_namespace", module)
-    }
-
-    /// The module's status.
-    pub fn module_status(&self, module: &Module) -> Result<ModuleStatus> {
-        not_implemented!("Scope::module_status", module)
-    }
-
-    /// The data attached to a script, module or realm by whoever made it.
-    pub fn host_defined(&self, referrer: Referrer<'_>) -> Result<Option<&(dyn Any + Send)>> {
-        match referrer {
-            Referrer::Script(script) => {
-                self.owns(script.as_handle().token())?;
-                Ok(self
-                    .state()?
-                    .script_host_defined
-                    .get(&script.main())
-                    .map(|data| &**data))
-            }
-            Referrer::Realm(realm) => self.realm_host_defined(realm),
-            Referrer::Module(_) => {
-                not_implemented!("Scope::host_defined of a module: there are no modules yet")
-            }
-        }
     }
 
     // ---- The collector and the language's own host calls ----------------------------

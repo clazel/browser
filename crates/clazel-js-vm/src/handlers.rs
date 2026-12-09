@@ -19,7 +19,7 @@
 //! the Test262 run in `tests/test262_run.rs`.
 
 use crate::bytecode::{Const, ErrorKind, Flavor, FunctionKind, VarScoped};
-use crate::heap::{ACCESSOR, Cell, Found, ObjKind};
+use crate::heap::{ACCESSOR, Cell, Found, Lookup, ObjKind};
 use crate::interp::{Abrupt, ArithOp, Hint, Intrinsic, Rel, Vm};
 use crate::numeric::{self, Num, num};
 use clazel_js_heap::shape::Attrs;
@@ -605,14 +605,17 @@ impl Vm {
                 )))
             }
             Decoded::Ref(_) => match self.heap.cell(base) {
-                Some(Cell::Object(_)) => match self.heap.find(base, key)? {
-                    Some(f) => {
+                Some(Cell::Object(_)) => match self.heap.find_ordinary(base, key)? {
+                    Lookup::Found(f) => {
                         if f.own && f.attrs.0 & ACCESSOR == 0 && !self.heap.is_dictionary(f.shape) {
                             self.ic_install(ic, f.shape.0, f.slot);
                         }
                         self.found_value(f, base)
                     }
-                    None => Ok(Value::UNDEFINED),
+                    Lookup::Missing => Ok(Value::UNDEFINED),
+                    // An exotic object on the chain: its own [[Get]]
+                    // (`crate::exotic`), with the base as the receiver.
+                    Lookup::Exotic(x) => self.internal_get(x, key, base),
                 },
                 Some(Cell::Str(s)) => {
                     if key == self.atoms.k_length {
@@ -694,6 +697,11 @@ impl Vm {
         v: Value,
         throw: bool,
     ) -> Result<(), Abrupt> {
+        if self.heap.is_object(base)
+            && let Lookup::Exotic(_) = self.heap.find_ordinary(base, key)?
+        {
+            return self.set_exotic(base, key, v, throw);
+        }
         if self.heap.is_object(base)
             && let Some(f) = self.heap.find(base, key)?
             && f.attrs.0 & ACCESSOR != 0
@@ -794,15 +802,25 @@ impl Vm {
             )));
         }
         if !self.heap.is_object(base) {
-            // A primitive receiver: OrdinarySet step 2.d.i "If Receiver is
-            // not an Object, return false".
-            if strict {
+            // PutValue (§6.2.5.6†) step 5.a: "If IsPropertyReference(V) is
+            // true, then a. If HasPrimitiveBase(V) is true, i. Set base to !
+            // ToObject(base). b. Let succeeded be ? base.[[Set]](V.[[ReferencedName]],
+            // W, GetThisValue(V))", the receiver being the primitive: a
+            // setter or a Proxy on the wrapper's chain sees it, and
+            // OrdinarySet step 2.b ("If Receiver is not an Object, return
+            // false") refuses the rest.
+            let wrapper = self.to_object(base)?;
+            let ok = self.internal_set(wrapper, key, v, base)?;
+            if !ok && strict {
                 let name = self.key_text(key);
                 return Err(
                     self.type_error(&format!("Cannot create property '{name}' on a primitive"))
                 );
             }
             return Ok(());
+        }
+        if let Lookup::Exotic(_) = self.heap.find_ordinary(base, key)? {
+            return self.set_exotic(base, key, v, strict);
         }
         let array_key = self.heap.is_array_object(base)
             && (key == self.atoms.k_length || self.heap.key_index(key).is_some());
@@ -850,6 +868,19 @@ impl Vm {
                 true
             }
         };
+        if !ok && strict {
+            let name = self.key_text(key);
+            return Err(self.type_error(&format!("Cannot assign to read only property '{name}'")));
+        }
+        Ok(())
+    }
+
+    /// `base[key] = v` when an exotic object is on `base`'s chain: `[[Set]]`
+    /// with `base` the receiver (`crate::exotic`), and PutValue's step 5.d
+    /// (§6.2.5.6†): "If succeeded is false and V.[[Strict]] is true, throw a
+    /// TypeError exception."
+    fn set_exotic(&mut self, base: Value, key: Key, v: Value, strict: bool) -> Result<(), Abrupt> {
+        let ok = self.internal_set(base, key, v, base)?;
         if !ok && strict {
             let name = self.key_text(key);
             return Err(self.type_error(&format!("Cannot assign to read only property '{name}'")));
@@ -1024,6 +1055,13 @@ impl Vm {
                 let v = self.invoke_native(i, f, Value::UNDEFINED, args, new_target)?;
                 return Ok(Some(v));
             }
+            Some(ObjKind::Proxy {
+                construct: true, ..
+            }) => {
+                self.charge()?;
+                let v = self.proxy_construct(f, args, new_target)?;
+                return Ok(Some(v));
+            }
             _ => return Err(self.type_error("value is not a constructor")),
         };
         let (kind, flavor) = self
@@ -1106,6 +1144,7 @@ impl Vm {
             Some(ObjKind::Bound(i)) => self
                 .bound_fn(i)
                 .is_ok_and(|b| self.is_constructor(b.target)),
+            Some(ObjKind::Proxy { construct, .. }) => construct,
             _ => false,
         }
     }
@@ -1131,6 +1170,11 @@ impl Vm {
         let proto = if self.heap.is_object(proto) {
             proto
         } else {
+            // GetPrototypeFromConstructor (§10.1.14†) step 4.a: "Let realm be ?
+            // GetFunctionRealm(constructor)", which throws for a revoked
+            // proxy (§7.3.24† step 4.a); there is one realm, so that check is
+            // all it does here.
+            self.get_function_realm(new_target)?;
             let p = self.intrinsic(fallback);
             if self.heap.is_object(p) {
                 p
@@ -1139,6 +1183,30 @@ impl Vm {
             }
         };
         Ok(self.heap.new_object(proto, kind)?)
+    }
+
+    /// GetFunctionRealm ( obj ), §7.3.24†, as far as it can fail: 1. If obj
+    /// has a [[Realm]] internal slot, return obj.[[Realm]]. 2. If obj is a
+    /// bound function exotic object, then a. Let boundTargetFunction be
+    /// obj.[[BoundTargetFunction]]. b. Return ? GetFunctionRealm(boundTargetFunction).
+    /// 3. If obj is a Proxy exotic object, then a. Perform ?
+    /// ValidateNonRevokedProxy(obj). b. Let proxyTarget be obj.[[ProxyTarget]].
+    /// c. Return ? GetFunctionRealm(proxyTarget). 4. Return the current Realm
+    /// Record. (The VM has one realm, so only the TypeError of 3.a is
+    /// observable.)
+    ///
+    /// # Errors
+    /// A `TypeError` for a revoked proxy.
+    pub(crate) fn get_function_realm(&mut self, obj: Value) -> Result<(), Abrupt> {
+        let mut cur = obj;
+        for _ in 0..crate::heap::MAX_PROTO_DEPTH {
+            match self.kind_of(cur) {
+                Some(ObjKind::Bound(i)) => cur = self.bound_fn(i)?.target,
+                Some(ObjKind::Proxy { .. }) => cur = self.proxy_parts(cur)?.0,
+                _ => return Ok(()),
+            }
+        }
+        Err(Abrupt::Internal("function chain too long"))
     }
 
     /// `NewRegExp`: the literal of constant `k` (§13.2.7.3† "Runtime
@@ -1467,10 +1535,7 @@ impl Vm {
     /// [`Abrupt::OutOfMemory`] or [`Abrupt::Internal`].
     pub fn get_named(&mut self, obj: Value, name: &str) -> Result<Value, Abrupt> {
         let key = self.heap.intern_str(name)?;
-        match self.heap.find(obj, key)? {
-            Some(f) => self.found_value(f, obj),
-            None => Ok(Value::UNDEFINED),
-        }
+        self.internal_get(obj, key, obj)
     }
 
     /// A short description of a value, for failure reports: a string's text,

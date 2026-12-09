@@ -357,8 +357,19 @@ impl Runtime {
         let terminator = Terminator {
             flag: vm.terminator(),
         };
+        // HostGetSupportedImportAttributes (ECMA-262 §16.2.1.2).
+        vm.set_supported_import_attributes(
+            host.supported_import_attributes()
+                .iter()
+                .map(|key| key.encode_utf16().collect())
+                .collect(),
+        );
         vm.set_embedder(State::new(Box::new(host), limits));
+        vm.set_load_hook(crate::scope::modules::load_trampoline);
+        vm.set_import_meta_hook(crate::scope::modules::import_meta_trampoline);
+        vm.set_synthetic_hook(crate::scope::modules::synthetic_trampoline);
         vm.set_lazy_accessor_maker(crate::state::make_lazy_accessor);
+        vm.set_exotic_hook(crate::state::exotic_trampoline);
         vm.set_world_hook(world_hook);
         Ok(Runtime {
             limits,

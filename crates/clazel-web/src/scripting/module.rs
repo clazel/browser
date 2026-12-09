@@ -8,18 +8,12 @@
 //! <https://html.spec.whatwg.org/multipage/webappapis.html#run-a-module-script>,
 //! <https://html.spec.whatwg.org/multipage/webappapis.html#hostloadimportedmodule>.
 //!
-//! **What runs today.** The HTML half is here: the module map, fetching a
-//! single module script (with its MIME type check), resolving a specifier,
+//! The HTML half is here: the module map, fetching a single module script
+//! (with its MIME type check), resolving a specifier,
 //! HostLoadImportedModule, the descendants' fetch and link, and running a
-//! module script with its error reporting. The engine half is not:
-//! `clazel-js`'s `parse_module`, `load_requested_modules`, `link`,
-//! `evaluate_module` and every promise operation return
-//! `Error::NotImplemented` until the VM has module records and promises
-//! (item 7.8). So every module script today ends at "create a JavaScript
-//! module script" with an engine report, and its element's result is null
-//! (an `error` event, as for a script that failed to load). Dynamic
-//! `import()` and top-level `await` need the same engine pieces, and
-//! HostLoadImportedModule below is what they will call.
+//! module script with its error reporting. The engine half (ParseModule,
+//! LoadRequestedModules, Link, Evaluate with top-level `await`, `import()`)
+//! is `clazel-js`'s.
 //!
 //! Modelling choices (each listed):
 //! - **Import maps are Phase 8**: "resolve a module specifier" is "resolve a
@@ -31,9 +25,15 @@
 //! - **"Wait in parallel until that entry's value changes"** (fetch a single
 //!   module script, step 5) is a list of waiters on the entry, run when the
 //!   fetch completes.
+//! - **"Upon fulfillment of loadingPromise"** (fetch the descendants of and
+//!   link, step 6) is read from the promise's state: at once when every
+//!   import was already in the module map, else after each module fetch
+//!   completes ([`answer_waiters`]), since only a finished load can settle
+//!   it.
 
 use clazel_js::{
-    Callable, Error, ErrorKind, LoadPayload, Module, ModuleRequest, Referrer, Result, Scope, Source,
+    Callable, Error, ErrorKind, Handle, LoadPayload, Local, Module, ModuleRequest, PromiseState,
+    Referrer, Result, Scope, Source,
 };
 
 use super::dom;
@@ -62,6 +62,15 @@ pub(crate) struct ModuleScript {
     pub(crate) name: String,
 }
 
+/// A module script waiting in "fetch the descendants of and link" for its
+/// loading promise, and the element its onComplete marks as ready.
+pub(crate) struct Linking {
+    promise: Handle,
+    script: ModuleScript,
+    /// The element and the document generation it was prepared in.
+    el: (usize, u64),
+}
+
 /// A module map entry (HTML §8.1.?† "module map").
 pub(crate) enum ModuleMapEntry {
     /// "fetching".
@@ -85,15 +94,29 @@ pub(crate) fn resolve_module_specifier(specifier: &str, base: &str) -> Option<St
 /// HTML §8.1.4.3† "create a JavaScript module script" from `source` with
 /// `base` as its base URL, named `name` in reports, then (for an inline
 /// script, §8.1.4.2† "fetch an inline module script graph" step 3) "fetch
-/// the descendants of and link" it. The result is the element's.
+/// the descendants of and link" it, whose onComplete marks `el` as ready.
 pub(crate) fn create_module_script(
     scope: &mut Scope<'_>,
     source: &[u32],
     base: &str,
     name: &str,
-) -> Result<ScriptResult> {
+    el: (usize, u64),
+) -> Result<()> {
     let script = create_javascript_module_script(scope, source, base, name)?;
-    descendants_and_link(scope, script)
+    descendants_and_link(scope, script, el)
+}
+
+/// onComplete of a module script element's graph: marks it as ready with
+/// `result`, unless the document it was prepared in has gone.
+fn complete(
+    scope: &mut Scope<'_>,
+    (el, prepared_in): (usize, u64),
+    result: ScriptResult,
+) -> Result<()> {
+    if state(scope)?.generation != prepared_in {
+        return Ok(());
+    }
+    mark_as_ready(scope, el, result)
 }
 
 /// "Create a JavaScript module script": steps 1 to 7 set up the script,
@@ -139,18 +162,84 @@ fn create_javascript_module_script(
 /// HTML §8.1.4.2† "fetch the descendants of and link" `script`, giving the
 /// result onComplete would be given. Step 2: a script with no record runs
 /// onComplete with itself (its error to rethrow set). Steps 5 to 7:
-/// LoadRequestedModules, and on its fulfilment Link. The promise is
-/// read, not awaited: every import the host is asked for in it is
-/// finished before the next task here, except one still being fetched, and
-/// that waits in the module map (see the module docs); until the engine
-/// has promises this ends at its first call.
-fn descendants_and_link(scope: &mut Scope<'_>, script: ModuleScript) -> Result<ScriptResult> {
+/// LoadRequestedModules, and on its fulfilment Link; onComplete marks `el`
+/// as ready. A loading promise still pending waits in [`Linking`].
+fn descendants_and_link(
+    scope: &mut Scope<'_>,
+    script: ModuleScript,
+    el: (usize, u64),
+) -> Result<()> {
     let Some(record) = script.record.clone() else {
+        let result = no_record(scope, &script)?;
+        return complete(scope, el, result);
+    };
+    // 5. "Let loadingPromise be record.LoadRequestedModules(state)."
+    let promise = match scope.load_requested_modules(&record) {
+        Ok(promise) => scope.persist(promise),
+        Err(e) => {
+            let result = engine_null(scope, &script.name, e)?;
+            return complete(scope, el, result);
+        }
+    };
+    state(scope)?.linking.push(Linking {
+        promise,
+        script,
+        el,
+    });
+    settle_linking(scope)
+}
+
+/// Steps 6 and 7 of "fetch the descendants of and link" for every waiting
+/// script whose loading promise has settled.
+fn settle_linking(scope: &mut Scope<'_>) -> Result<()> {
+    let waiting = core::mem::take(&mut state(scope)?.linking);
+    let mut still = Vec::new();
+    for linking in waiting {
+        let promise = scope.local(&linking.promise)?;
+        match scope.promise_state(promise)? {
+            PromiseState::Pending => still.push(linking),
+            // 6. "Upon fulfillment of loadingPromise".
+            PromiseState::Fulfilled(_) => {
+                let result = link(scope, linking.script)?;
+                complete(scope, linking.el, result)?;
+            }
+            // 7. "Upon rejection of loadingPromise: ... run onComplete given
+            //    null."
+            PromiseState::Rejected(_) => complete(scope, linking.el, ScriptResult::Null)?,
+        }
+    }
+    // Completing a script can run script, which can queue more.
+    let st = state(scope)?;
+    still.append(&mut st.linking);
+    st.linking = still;
+    Ok(())
+}
+
+/// Step 6: "1. Perform record.Link() ... If this throws an exception, then
+/// set result's error to rethrow to that exception. 2. Run onComplete given
+/// moduleScript."
+fn link(scope: &mut Scope<'_>, script: ModuleScript) -> Result<ScriptResult> {
+    let Some(record) = script.record.clone() else {
+        return Ok(ScriptResult::Null);
+    };
+    match scope.link(&record) {
+        Ok(()) => Ok(ScriptResult::Module(script)),
+        Err(Error::Thrown(e)) => Ok(ScriptResult::Module(ModuleScript {
+            error: Some(ScriptError::Thrown(e)),
+            ..script
+        })),
+        Err(e) => engine_null(scope, &script.name, e),
+    }
+}
+
+/// Step 2 for a script with no record.
+fn no_record(scope: &mut Scope<'_>, script: &ModuleScript) -> Result<ScriptResult> {
+    {
         // 2. "If record is null, then: set moduleScript's error to rethrow to
         //    moduleScript's parse error; run onComplete given moduleScript."
         // An engine refusal has nothing to rethrow: reported, and the
         // result is null (an `error` event at the element).
-        return Ok(match &script.error {
+        Ok(match &script.error {
             Some(ScriptError::Engine(message)) => {
                 state(scope)?.reports.push(Report::Engine {
                     script: script.name.clone(),
@@ -158,30 +247,8 @@ fn descendants_and_link(scope: &mut Scope<'_>, script: ModuleScript) -> Result<S
                 });
                 ScriptResult::Null
             }
-            _ => ScriptResult::Module(script),
-        });
-    };
-    // 5. "Let loadingPromise be record.LoadRequestedModules(state)."
-    let loaded = scope.load_requested_modules(&record).and_then(|promise| {
-        scope
-            .promise_state(promise)
-            .map(|s| matches!(s, clazel_js::PromiseState::Fulfilled(_)))
-    });
-    match loaded {
-        // 6. "Upon fulfillment of loadingPromise: 1. Perform record.Link() ...
-        //    If this throws an exception, then set result's error to rethrow
-        //    to that exception. 2. Run onComplete given moduleScript."
-        Ok(true) => match scope.link(&record) {
-            Ok(()) => Ok(ScriptResult::Module(script)),
-            Err(Error::Thrown(e)) => Ok(ScriptResult::Module(ModuleScript {
-                error: Some(ScriptError::Thrown(e)),
-                ..script
-            })),
-            Err(e) => engine_null(scope, &script.name, e),
-        },
-        // 7. "Upon rejection of loadingPromise: ... run onComplete given null."
-        Ok(false) => Ok(ScriptResult::Null),
-        Err(e) => engine_null(scope, &script.name, e),
+            _ => ScriptResult::Module(script.clone()),
+        })
     }
 }
 
@@ -306,7 +373,8 @@ pub(crate) fn answer_waiters(scope: &mut Scope<'_>) -> Result<()> {
     loop {
         let st = state(scope)?;
         let Some(url) = st.ready_modules.pop() else {
-            return Ok(());
+            // A finished load may have settled a loading promise.
+            return settle_linking(scope);
         };
         let script = match st.module_map.get(&url) {
             Some(ModuleMapEntry::Done(s)) => s.clone(),
@@ -315,6 +383,11 @@ pub(crate) fn answer_waiters(scope: &mut Scope<'_>) -> Result<()> {
         let elements = st.module_waiters.remove(&url).unwrap_or_default();
         let imports = st.import_waiters.remove(&url).unwrap_or_default();
         let generation = st.generation;
+        // The engine's imports first: a script element's graph below may
+        // be waiting on them.
+        for import in imports {
+            finish_import(scope, import.payload, script.as_ref())?;
+        }
         for (el, prepared_in) in elements {
             if prepared_in != generation {
                 continue;
@@ -322,14 +395,10 @@ pub(crate) fn answer_waiters(scope: &mut Scope<'_>) -> Result<()> {
             // "fetch an external module script graph" step 2: "1. If result is
             // null, run onComplete given null ... 2. Fetch the descendants of
             // and link result".
-            let result = match script.clone() {
-                None => ScriptResult::Null,
-                Some(s) => descendants_and_link(scope, s)?,
-            };
-            mark_as_ready(scope, el, result)?;
-        }
-        for import in imports {
-            finish_import(scope, import.payload, script.as_ref())?;
+            match script.clone() {
+                None => complete(scope, (el, prepared_in), ScriptResult::Null)?,
+                Some(s) => descendants_and_link(scope, s, (el, prepared_in))?,
+            }
         }
     }
 }
@@ -460,4 +529,42 @@ pub(crate) fn run_module_script(scope: &mut Scope<'_>, script: &ModuleScript) ->
     }
     // 9. "Clean up after running script with settings."
     super::element::clean_up_after_running_script(scope)
+}
+
+/// HTML §8.1.5.?† HostGetImportMetaProperties(moduleRecord): `url`, the
+/// module script's base URL serialized, and `resolve`, a function that
+/// resolves a module specifier against it (throwing its `TypeError`).
+pub(crate) fn import_meta_properties<'s>(
+    scope: &mut Scope<'s>,
+    module: &Module,
+) -> Result<Vec<(String, Local<'s>)>> {
+    // 1. "Let moduleScript be moduleRecord.[[HostDefined]]." 3. "Let urlString
+    //    be moduleScript's base URL, serialized."
+    let base = scope
+        .host_defined(Referrer::Module(module))?
+        .and_then(|data| data.downcast_ref::<ScriptMeta>())
+        .map(|meta| meta.base_url.clone())
+        .unwrap_or_default();
+    let url = scope.string(&base);
+    // 4. "Let steps be the following steps, given the argument specifier:
+    //    1. Set specifier to ? ToString(specifier). 2. Let url be the result
+    //    of resolving a module specifier given moduleScript and specifier.
+    //    3. Return the serialization of url."
+    let resolve = scope.function("resolve", 1, Callable::Function, move |scope, args| {
+        let specifier = scope.to_string(args.get(0))?;
+        let specifier = scope.string_to_string_lossy(specifier)?;
+        match resolve_module_specifier(&specifier, &base) {
+            Some(url) => Ok(scope.string(&url)),
+            None => Err(scope.throw_error(
+                ErrorKind::TypeError,
+                "the module specifier could not be resolved",
+            )),
+        }
+    })?;
+    // 6. "Return « Record { [[Key]]: "url", [[Value]]: urlString }, Record {
+    //    [[Key]]: "resolve", [[Value]]: resolveFunction } »."
+    Ok(vec![
+        ("url".to_owned(), url),
+        ("resolve".to_owned(), resolve),
+    ])
 }
