@@ -57,12 +57,13 @@ const ORIGIN: &str = "http://web-platform.test";
 /// The directories run.
 const DIRS: [&str; 2] = ["cookies", "webstorage"];
 
-/// testharness.js stops as it loads: the page has a `meta` element, and
-/// testharness.js reads `document.getElementsByTagName("meta")[i].name`,
-/// but an `HTMLCollection` has no indexed properties until WebIDL's legacy
-/// platform objects (pull request #310), so the page never reports.
-const META: &str =
-    "testharness.js stops at load: HTMLCollection indexing (needs legacy platform objects, #310)";
+/// The page has a `meta` element, and testharness.js reads
+/// `document.getElementsByTagName("meta")[i].name`. Until WebIDL's legacy
+/// platform objects (pull request #310) that stopped it as it loaded; now it
+/// loads, but each of these pages times out with every subtest failed, and
+/// why has not been looked into yet.
+const META: &str = "testharness.js now loads (HTMLCollection indexing came with #310), \
+     but every subtest fails and the harness times out: not yet diagnosed";
 /// The page uses `fetch()` to set or read cookies through HTTP, which the
 /// renderer does not have (item 7.16's `Fetch`).
 const FETCH: &str = "uses fetch(), which the renderer does not have (item 7.16)";
@@ -110,7 +111,6 @@ const KNOWN: &[(&str, &str)] = &[
     ("cookies/attributes/secure-non-secure.html", META),
     ("cookies/cookie-enabled-noncookie-frame.html", FRAME),
     ("cookies/encoding/charset.html", META),
-    ("cookies/meta-blocked.html", META),
     ("cookies/name/name-ctl.html", META),
     ("cookies/name/name.html", META),
     ("cookies/navigated-away.html", FRAME),
