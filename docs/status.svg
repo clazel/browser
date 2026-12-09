@@ -17,8 +17,8 @@ text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,san
 <text x="182" y="68" font-size="10.5" class="mut">Verus proof obligations</text>
 <text x="340" y="50" font-size="24" class="b">3153<tspan font-size="14" class="mut">/3195</tspan></text>
 <text x="340" y="68" font-size="10.5" class="mut">broken specs caught</text>
-<text x="24" y="114" font-size="24" class="b">5.36M<tspan font-size="14" class="mut"></tspan></text>
-<text x="24" y="132" font-size="10.5" class="mut">conformance cases, 211 suites</text>
+<text x="24" y="114" font-size="24" class="b">5.37M<tspan font-size="14" class="mut"></tspan></text>
+<text x="24" y="132" font-size="10.5" class="mut">conformance cases, 212 suites</text>
 <text x="182" y="114" font-size="24" class="b">376<tspan font-size="14" class="mut"></tspan></text>
 <text x="182" y="132" font-size="10.5" class="mut">unsafe blocks, all in clazel-sys</text>
 <text x="340" y="114" font-size="24" class="b">22<tspan font-size="14" class="mut"></tspan></text>
