@@ -92,13 +92,16 @@ limits do not fit in an unoptimised build: open (a linker `/STACK` for the binar
 **A page that never yields** (`while (true) {}`, `(a+)+b` on a long input, a
 `MutationObserver` that mutates in its callback, a microtask that queues
 itself) is stopped by no limit, as in other engines. Phase-7.md 7.0(g)
-decides it: the host ends the renderer on the user's word
-(`clazel::Host::end_renderer`), and the kernel forgets the tab as for any
-exit; other tabs are not affected. Not built yet: the host noticing that a
-renderer has not returned to its event loop for 10 seconds (it needs a signal
-of an event-loop turn, which no message carries, and 7.0(g) says no new
-mechanism enters the renderer), and the kernel's "this page stopped
-responding" notice in place of the closed tab.
+decides it, with nothing added to the renderer. The host notices a renderer
+that leaves what it wrote unanswered for 10 seconds (`clazel::Host::notices`
+says how, and where that is wrong: the host cannot see a read, so it probes
+with the tab's size, which a renderer that reads answers with a paint) and
+reports it to the kernel, which shows the "this page stopped responding"
+notice only for a visible tab (`theorem_not_responding`). The user ends the
+renderer (`Host::end_unresponsive`; the kernel forgets the tab as for any
+exit, and other tabs are not affected) or waits (`Host::wait_unresponsive`;
+a page still stuck gets the notice again). `crates/clazel/tests/
+not_responding.rs` runs this with real renderers and GPU processes.
 
 `crates/clazel/tests/hostile_scripts.rs` runs 7.19's hostile pages in real
 sandboxed renderers beside a well-behaved tab, whose log must be the same as
