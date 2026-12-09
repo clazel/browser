@@ -86,7 +86,9 @@
 //! # What is not
 //!
 //! - **Not lowered** (each is a later slice, with its reason):
-//!   - `f64` arithmetic: LIR's `f64` operators are uninterpreted functions
+//!   - `f64` arithmetic, per op. The whole-function layout has a double fast
+//!     path for `Add`, `Sub`, `Mul` and `Div` ([`fnspec`]'s modelling choice
+//!     14), stated and tested, not proven. Per op: LIR's `f64` operators are uninterpreted functions
 //!     (`f64_add`) and the bytecode semantics' rounding is a different
 //!     uninterpreted function (`f64_add_finite`); relating them needs an
 //!     axiom this crate does not add. So the doubles of `Add`, `Sub` and

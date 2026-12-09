@@ -281,7 +281,7 @@ pub proof fn lemma_mids_valid()
 /// **Every template is in the subset.**
 pub proof fn lemma_tmpl_valid(op: Op, nl: nat, h: nat)
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
     ensures
         super::contract::all_valid_instrs(super::templates::tmpl(op, nl, h)),
 {
@@ -350,8 +350,14 @@ pub proof fn lemma_tmpl_valid(op: Op, nl: nat, h: nat)
                 lir::BinOp::I64Cmp(c) => {
                     lemma_shape_valid(ls, super::templates::cmp_mid(c, isa::Width::W64), t);
                 },
-                lir::BinOp::F64(_) => {
-                    assert(false);
+                lir::BinOp::F64(o) => {
+                    let mid = super::templates::fp_mid(o);
+                    assert(super::contract::all_valid_instrs(mid)) by {
+                        assert forall|k: int| 0 <= k < mid.len() implies isa::valid_instr(#[trigger] mid[k]) by {
+                            assert(k == 0 || k == 1 || k == 2 || k == 3);
+                        }
+                    }
+                    lemma_shape_valid(ls, mid, t);
                 },
                 lir::BinOp::F64Cmp(_) => {
                     assert(false);

@@ -111,6 +111,17 @@ const PROGRAMS: &[&str] = &[
     "function f(n) { var s = 0; for (var i = 0; i < n; i++) { for (var j = 0; j < i; j++) { if (j === 5) { continue; } if (j > 20) { break; } s = s + j; } } return s; } var r = f(60);",
     "function f(n) { var s = ''; var i = 0; do { s = s + i; i++; } while (i < n); return s; } var r = f(12);",
     "var r = 0; for (var i = 0; i < 300; i++) { r = r + i; }",
+    // Doubles: the f64 fast path of `Add`, `Sub`, `Mul`, `Div`, with NaN,
+    // the infinities and the zeros, and mixed int32 and double operands
+    // (which exit).
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(0.1, 0.2); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(1e308, 1e308); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(-0.5, 0.5); var r = o.join(',') + (1 / o[0]) + (1 / (o[2] * 0));",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b, a / a]; } var o = f(NaN, Infinity); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b, b / b]; } var o = f(Infinity, -Infinity); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(1.5, 2); var r = o.join(',');",
+    "function f(a, b) { return [a / b, b / a, -0 / b, a / -0]; } var o = f(3, 0); var r = o.join(',');",
+    "function f(n) { var s = 0.5; for (var i = 0; i < n; i++) { s = s * 1.0001 + 0.25 - s / 3.5; } return s; } var r = f(2000);",
     // Many functions and a long body.
     "function g(x) { var a = x + 1; var b = a + 2; var c = b + 3; var d = c + 4; var e = d + 5; return e; } var r = 0; for (var i = 0; i < 200; i++) { r = r + g(i); }",
 ];
@@ -154,6 +165,25 @@ fn compiled_code_runs_ops() -> Result<(), String> {
     }
     if st.compiled == 0 || st.back_edges < 999 || st.ops_run == 0 {
         return Err(format!("compiled code did not run the loop: {st:?}"));
+    }
+    Ok(())
+}
+
+/// The double fast path runs in compiled code: a loop of double arithmetic
+/// is translated (no function refused) and gives the interpreter's bits.
+#[test]
+fn double_arithmetic_runs_in_compiled_code() -> Result<(), String> {
+    let src = "function f(n) { var s = 0.1; var t = 1.5; for (var i = 0; i < n; i++) { s = s * 0.999 + t / 7.25 - 0.001; t = t - s * 0.5; } return s + t; } var r = f(5000);";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if !off.starts_with("Double") {
+        return Err(format!("not a double: {off}"));
+    }
+    if st.refused != 0 || st.faults != 0 || st.back_edges < 4999 || st.entries > 10 {
+        return Err(format!("the double loop did not run compiled: {st:?}"));
     }
     Ok(())
 }

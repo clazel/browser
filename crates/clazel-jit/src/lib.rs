@@ -120,6 +120,19 @@
 //!   base was loaded and the index checked just before, and no jump lands
 //!   between ([`cfaccept::prot`]); every jump lands on a label or on a unit
 //!   start ([`cfjt`], [`cfbs`]).
+//! - **`f64` arithmetic in the control-flow back end: translated and
+//!   accepted, not refined.** `f64.add`, `sub`, `mul` and `div` have a
+//!   template (`movq` both operands to `xmm0`/`xmm1`, `addsd` and the rest,
+//!   `movq` back: [`templates::fp_mid`]); the emitter is proven equal to it,
+//!   and every blob that uses it is proven accepted by the validator, as
+//!   above. **No refinement is proven**, and none can be against today's LIR:
+//!   LIR's `f64_add` is one uninterpreted function for both instruction sets
+//!   (`clazel-lir`'s modelling choice 6), and x86-64 and A64 give different
+//!   NaNs for the same operands (the default NaN's sign), so no one function
+//!   is refined by both. The refinement statements are therefore about
+//!   programs without it ([`cfspec::refined`], [`spec::is_fop`]):
+//!   `emit_cf_blob` promises the refinement only for those. A refinement up
+//!   to the NaN's bits needs LIR's NaN made nondeterministic, as Wasm's is.
 //! - **Not done:**
 //!   - the corollary with `clazel-codecheck`'s confinement theorem (every
 //!     emitted blob, run from an accepted entry with the context invariant,
@@ -178,10 +191,9 @@
 //!   instructions).
 //! - **Not covered by any template of the first slice:** the memory
 //!   instructions, structured control flow, `br_table` and `exit` with
-//!   operands (those are the second slice, above, for x86-64); `f64` arithmetic, comparison
-//!   and conversion
-//!   (LIR's `f64` operators are uninterpreted functions, so a refinement to
-//!   SSE would need an axiom this crate does not add); rotates (the subset
+//!   operands (those are the second slice, above, for x86-64); `f64` arithmetic
+//!   (the control-flow back end has it, above, unrefined), comparison and
+//!   conversion; rotates (the subset
 //!   has no rotate instruction); a frame beyond 31 slots (it needs the
 //!   region frame and the bounds-check sequence on every access).
 //! - **No tier is claimed.** `tier` stays 0 until CI's full verification of

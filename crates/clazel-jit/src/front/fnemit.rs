@@ -15,7 +15,7 @@
 
 use crate::cfspec::{MTy, MemOp, Node};
 use crate::spec::Op;
-use crate::spec::lir::{BinOp, IBin, ICmp, UnOp, Val};
+use crate::spec::lir::{BinOp, FBin, IBin, ICmp, UnOp, Val};
 use clazel_js_vm::bytecode::Instr;
 
 /// The local the code writes its `pc` to (`fnspec::pc_local`).
@@ -59,6 +59,8 @@ const TAG_BITS: u64 = 0xFFF9_0000_0000_0000;
 const TAG_HI: u64 = 0xFFF9_0000;
 /// `unops::min32_word`.
 const MIN32_WORD: u64 = 0xFFFF_FFFF_8000_0000;
+/// `spec::CANON_NAN`: the one NaN a value holds.
+const CANON_NAN: u64 = 0x7FF8_0000_0000_0000;
 /// `spec::hdr_slots`.
 const HDR_SLOTS: u64 = 4;
 /// `spec::hdr_callee`.
@@ -697,6 +699,75 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
     }
 }
 
+// ----------------------------------------------------------------------------
+// `fnspec`: the double fast path (modelling choice 14).
+// ----------------------------------------------------------------------------
+
+/// `fnspec::dbl_op`.
+fn dbl_op(i: &Instr) -> Option<(FBin, u32, u32, u32)> {
+    match *i {
+        Instr::Add { dst, a, b } => Some((FBin::Add, dst, a, b)),
+        Instr::Sub { dst, a, b } => Some((FBin::Sub, dst, a, b)),
+        Instr::Mul { dst, a, b } => Some((FBin::Mul, dst, a, b)),
+        Instr::Div { dst, a, b } => Some((FBin::Div, dst, a, b)),
+        _ => None,
+    }
+}
+
+/// `fnspec::dbl_test`.
+fn dbl_test(x: usize) -> Vec<Node> {
+    vec![
+        local_get(x),
+        i64c(48),
+        bin64(IBin::ShrU),
+        i64c(0xFFF9),
+        cmp64(ICmp::LtU),
+    ]
+}
+
+/// `fnspec::dbl_val`.
+fn dbl_val(f: FBin) -> Vec<Node> {
+    vec![
+        local_get(1),
+        un(UnOp::F64ReinterpretI64),
+        local_get(2),
+        un(UnOp::F64ReinterpretI64),
+        op(Op::Bin(BinOp::F64(f))),
+        un(UnOp::I64ReinterpretF64),
+        local_set(3),
+        i64c(CANON_NAN),
+        local_get(3),
+        local_get(3),
+        i64c(0x7FFF_FFFF_FFFF_FFFF),
+        bin64(IBin::And),
+        i64c(0x7FF0_0000_0000_0000),
+        cmp64(ICmp::GtU),
+        op(Op::Select),
+    ]
+}
+
+/// `fnspec::dbl_try`.
+fn dbl_try(f: FBin, dst: u32, a: u32, b: u32) -> Option<Node> {
+    let mut store = store_ins(reg_off(dst)?, dbl_val(f));
+    store.push(Node::Br(1));
+    let mut v = operands_ins(a, b)?;
+    v.extend(dbl_test(1));
+    v.extend(dbl_test(2));
+    v.push(bin32(IBin::And));
+    v.push(if_(chain(store), op(Op::Nop)));
+    Some(chain(v))
+}
+
+/// `fnspec::dbl_code`, with `rest` the op's lowering (`None`: a stop).
+fn dbl_code(i: &Instr, pc: u32, rest: Option<Node>) -> Option<Node> {
+    let (f, dst, a, b) = dbl_op(i)?;
+    let rest = rest.unwrap_or(Node::Exit(STOP_CODE, 0));
+    Some(then(
+        set_local(PC_LOCAL, u64::from(pc)),
+        Node::Block(Box::new(then(dbl_try(f, dst, a, b)?, rest))),
+    ))
+}
+
 /// `fnspec::set_local`.
 fn set_local(x: usize, v: u64) -> Node {
     then(i64c(v), local_set(x))
@@ -825,6 +896,10 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
         } else {
             None
         };
+        if dbl_op(i).is_some() {
+            // A register out of reach is a stop, as for any other op.
+            return Some(dbl_code(i, pc, lowered).unwrap_or_else(|| stop_ins(pc)));
+        }
         Some(match lowered {
             None => stop_ins(pc),
             Some(l) if straight(i) => l,
@@ -837,6 +912,7 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
                 && ops.get(p).is_some_and(|i| {
                     let pc = u32::try_from(p).unwrap_or(u32::MAX);
                     is_back_edge(i, pc)
+                        || dbl_op(i).is_some()
                         || (jump_target(i).is_none_or(|t| t > pc)
                             && !matches!(i, Instr::Loop { .. })
                             && lower(i, pc, 0, konst).is_some())
