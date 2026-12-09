@@ -72,9 +72,9 @@
 //!     anyway (`fnspec`'s modelling choice 11).
 //! 17. **`SetProp` misses on an array.** The interpreter's own cache does not
 //!     write an array's slots (an array's `length`, slot 0, is not an
-//!     ordinary data property); the lowering exits there too, by comparing
-//!     the whole of `w1` with the entry's shape, which fails when the array
-//!     bit is set. The bytecode semantics' fast path does take an array, so
+//!     ordinary data property); the lowering exits there too, by testing
+//!     that the bits of `w1` above the shape (the array bit) are clear. The
+//!     bytecode semantics' fast path does take an array, so
 //!     that exit relies on [`handler_complete`].
 //! 18. **The heap changes only as `step` says.** A `SetProp` changes the
 //!     heap; [`outcome_refines_p`] relates LIR's result to `step`'s state,
