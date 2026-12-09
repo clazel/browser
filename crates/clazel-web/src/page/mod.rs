@@ -25,7 +25,7 @@
 //!   exist.
 //! - **The interface of an element** is its HTML element interface when the
 //!   bindings expose it (`html`, `head`, `title`, `body`, `div`, `span`, `p`,
-//!   `a`), `HTMLElement` for the other HTML elements (the standard's
+//!   `a`, `meta`), `HTMLElement` for the other HTML elements (the standard's
 //!   specific interfaces are not exposed yet; an element with no definition
 //!   in HTML is `HTMLUnknownElement` only for the names listed in
 //!   [`node`]), and `Element` in other namespaces.
