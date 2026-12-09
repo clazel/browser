@@ -1,0 +1,26 @@
+# clazel-jit
+
+Part of [Clazel](../../README.md). The JIT: the JS front end (bytecode →
+LIR, [jit.md](../../docs/phases/jit.md) item J.10), the x86-64 and A64 back
+ends (LIR → machine code, J.9), and the runtime that maps and enters the code
+(J.10, J.11). The crate documentation (`src/lib.rs`, `src/front/mod.rs`,
+`src/a64/mod.rs`) says what is proven, op by op and template by template.
+
+## Proof assumptions
+
+The crate has no axioms (no `axioms.rs`). Some refinement statements are
+**conditional**: they hold under a hypothesis that is an antecedent of the
+contract, not an axiom, so Verus never assumes it. A guarantee below is only
+as good as its hypothesis; none of these is proven anywhere.
+
+| Hypothesis | Exact statement | Antecedent of | Why it is not proven here |
+|---|---|---|---|
+| `front::spec::handler_complete(s, op)` | `fast_path(s, op) ==> handler(op_handler(op), s, op) == fast_step(s, op)` | `front::contract::lowers` (every lowered op that exits to a handler) | It is a property of the handlers, which live in `clazel-js-vm`; phase-7.md 7.8 must prove it of each. |
+| `spec::fp_is_hw()` (x86-64) | `forall o, a, b: lir::fbin(o, a, b) == x64::dp_sse_add_sub_mul_div(fp_op_of(o), a, b)` | `cfcontract`'s refinement of `emit_cf_blob`, for programs with `f64.add`, `sub`, `mul`, `div` | LIR's `fbin` is uninterpreted (`clazel-lir` modelling choice 6). As an axiom it would contradict the A64 one: the two processors' NaN results differ. |
+| `a64::spec::fp_is_hw_a64()` (A64) | `forall o, a, b: lir::fbin(o, a, b) == a64::spec::fp_hw(o, a, b)` (`fp_add`, `fp_sub`, `fp_mul`, `fp_div` of `clazel-a64`) | `a64::cfcontract`'s refinement of `emit_cf_blob`, for programs with the same ops | As above. Neither transcription is proven to agree with the other or with IEEE 754. |
+| `front::spec::fp_is_number()` | `forall f, x, y: is_double(x) && is_double(y) ==> enc_double(lir::fbin(f, x, y)) == enc_double(number_op(f, x, y))` (`number_add`, `number_subtract`, `number_multiply`, `number_divide`) | `front::contract::lowers` (the double fast path of `Add`, `Sub`, `Mul`, `Div`) | Both LIR's `fbin` and the bytecode semantics' roundings (`f64_add_finite` and the rest) are uninterpreted; it holds when the target's IEEE 754 operation is §6.1.6.1's roundTiesToEven. |
+
+So `f64` arithmetic in compiled code, and the double fast path, are proven
+**only under these hypotheses**: on a target whose floating-point unit is not
+the one transcribed, or whose rounding is not the semantics', the statements
+say nothing.
