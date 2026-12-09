@@ -83,7 +83,13 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
   `Lent::give_back`, which checks the tree with `Arena::check_wf` and the
   parser's own invariants and refuses, aborting the parser, a tree a
   script left unfit), so scripts run as the parser reaches them and
-  `document.write` writes into the input stream. Script elements that
+  `document.write` writes into the input stream. `Page::for_stream` (item
+  7.17, the renderer's page) does the same for a response that is still
+  arriving: `Page::append_input` adds each decoded piece to the end of the
+  input stream (`Incremental::append`) and runs the page on, and
+  `Page::end_input` puts the explicit "EOF" character after the last, so a
+  script runs before the rest of the document has arrived; a piece that
+  comes after `document.open` replaced the parser is dropped. Script elements that
   scripts insert, or give children or a `src`, are prepared when the
   native function that did it returns; those `innerHTML` makes never run.
 

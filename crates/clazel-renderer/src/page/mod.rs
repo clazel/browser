@@ -21,12 +21,36 @@
 //!     GPU process's socket (`frame.rs`);
 //! 12. `Title` to the kernel when the title changes.
 //!
+//! Steps 1 to 6 run as the response arrives (item 7.17, [`Page::begin`],
+//! [`Page::body`], [`Page::end`]): the content type and the encoding are
+//! decided from the first `incoming::HEADER` bytes, an HTML document whose
+//! scripts run is decoded and parsed a piece at a time (`incoming.rs`) and
+//! its scripts run as the parser reaches them, and the style sources are
+//! collected again whenever the document changed, so a linked sheet is
+//! fetched once the parser has reached its `link`.
+//!
 //! On `Viewport`: steps 7 to 11 again. On `Input`: a scroll moves the
 //! viewport within the page and paints again (step 11); a click is
 //! hit-tested against the links' regions and sends `Navigate`.
 //!
 //! # Modelling choices (ours, each listed)
 //!
+//! - **Nothing is painted before `BodyEnd`** (item 7.17): the document is
+//!   parsed and its scripts run as the bytes arrive, but the first paint
+//!   waits for the whole response and the sheets linked by then, as
+//!   render-blocking sheets do, so a page that arrives slowly is not
+//!   painted in parts.
+//! - **A linked sheet is fetched once per `href`**, when the document first
+//!   has a `link` to it whose `media` matches (the parser reached it, or a
+//!   script added it); every `link` with that `href` gets its answer, which
+//!   is kept for later restyles, a failure included.
+//! - **The encoding changed by the parser** (HTML §13.2.3.4†, a `meta`
+//!   after the prescan's 1024 bytes that names another encoding): the
+//!   document is decoded and parsed again from its first byte in a new page
+//!   of scripts, whose scripts run again, as on the navigation the standard
+//!   describes. The old page's script fetches may still be answered; their
+//!   ids are the new page's too (listed: the kernel has no way to cancel a
+//!   fetch).
 //! - **A sibling of `pipeline.rs`**: the plan says "`pipeline.rs`
 //!   extended"; the text path of item 4.13 stays as it is (item 5.18: both
 //!   display paths stay until 5.26), and this module calls its steps.
@@ -76,6 +100,7 @@
 
 pub mod fonts;
 pub mod frame;
+pub mod incoming;
 pub mod link;
 pub mod scripts;
 pub mod sheets;
@@ -102,13 +127,17 @@ use crate::pipeline::{
     Encodings, MAX_TITLE, NotParsed, base_url, code_points, computed_type, encoding_name,
     is_essence, parse_html_with, string_of,
 };
+use clazel_html::sniff::spec::Confidence;
+use clazel_style::sources::Sources;
 use clazel_web::scripting::time::Clock;
 use fonts::{Fonts, Text};
+use incoming::{Decoder, HEADER};
 use link::LinkHandle;
-use scripts::Scripts;
+use scripts::{Scripts, SharedClock};
 use sheets::Cached;
 use state::SheetWait;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// The largest viewport side taken, in device pixels: the GPU process's
 /// (`clazel-gpu`'s `MAX_VIEWPORT_SIDE`).
@@ -162,7 +191,6 @@ pub fn clamp_scroll(want: i64, page: i64, viewport: i64) -> i64 {
 struct Ctx<'a> {
     wait: &'a SheetWait,
     base: Option<&'a ParsedUrl>,
-    cache: &'a HashMap<Vec<u32>, Cached>,
 }
 
 /// A page laid out and painted for one viewport.
@@ -192,12 +220,28 @@ pub struct Page {
     /// What the linked sheets answered, by `href`: a restyle after a script
     /// reads them again from here.
     cache: HashMap<Vec<u32>, Cached>,
+    /// The `href`s whose fetch failed.
+    failed: HashSet<Vec<u32>>,
+    /// The sheets' requests not yet answered: id to `href`.
+    in_flight: HashMap<u64, Vec<u32>>,
+    /// The `FetchStyle`s not yet sent ([`Page::requests`]).
+    to_send: Vec<(u64, Vec<u32>)>,
+    /// The next request id.
+    next_request: u64,
     base: Option<ParsedUrl>,
     wait: SheetWait,
+    /// The viewport given before the page was laid out, for `media`.
+    hint: Option<View>,
     /// The document's URL, against which the kernel resolves a sheet's
     /// `href`, and its encoding (a sheet's fallback, CSS Syntax 3 §3.2).
     url: Option<ParsedUrl>,
+    url_cps: Vec<u32>,
     encoding: Encoding,
+    /// What the document's scripts run with: the kernel's link and the
+    /// page's clock (`None`: no scripts).
+    env: Option<(LinkHandle, SharedClock)>,
+    /// The response, while it is still arriving.
+    loading: Option<Loading>,
     /// HTML's `document.title`, cut to `MAX_TITLE` characters.
     pub title: String,
     laid: Option<Laid>,
@@ -303,176 +347,375 @@ fn lay_out_tree(
     Laid { list, height }
 }
 
+/// What a committed document's content type and bytes give when the whole
+/// body is read at once (steps 1 to 4 for a document whose scripts do not
+/// run): the tree, its encoding.
+fn whole(url: &[u8], content_type: &[u8], body: &[u8]) -> (Arena, Encoding) {
+    let url_cps = code_points(url);
+    let url_text = String::from_utf8_lossy(url).into_owned();
+    let (supplied, computed) = computed_type(content_type, body);
+    let transport = supplied.as_ref().and_then(transport_encoding);
+    if is_html_mime_type(&computed) {
+        match parse_html_with(body, transport, &url_cps, false) {
+            Ok(p) => (p.arena, p.encoding),
+            Err(NotParsed::Unsupported(e)) => (
+                notice(
+                    &format!("encoding {} is not supported", encoding_name(e)),
+                    &url_cps,
+                ),
+                Encoding::Utf8,
+            ),
+        }
+    } else if is_essence(&computed, "text", "plain") {
+        let (encoding, _) = sniff(body, transport);
+        match clazel_encoding::hooks::decode::decode(body, encoding) {
+            Some(text) => {
+                let s: String = text
+                    .iter()
+                    .map(|&c| char::from_u32(c).unwrap_or('\u{FFFD}'))
+                    .collect();
+                (
+                    made(&format!("<!DOCTYPE html><pre>\n{}", escape(&s)), &url_cps),
+                    encoding,
+                )
+            }
+            None => (
+                notice(
+                    &format!("encoding {} is not supported", encoding_name(encoding)),
+                    &url_cps,
+                ),
+                Encoding::Utf8,
+            ),
+        }
+    } else {
+        let shown = string_of(&serialize(&computed)).unwrap_or_default();
+        (
+            notice(&format!("{shown} is not shown: {url_text}"), &url_cps),
+            Encoding::Utf8,
+        )
+    }
+}
+
+/// A committed document's response while it arrives (item 7.17).
+struct Loading {
+    /// The commit's URL and content type.
+    url: Vec<u8>,
+    content_type: Vec<u8>,
+    /// Every byte so far: the sniffing reads the first, and a document
+    /// decoded again with another encoding reads them all again.
+    bytes: Vec<u8>,
+    /// The content type and encoding are decided (`incoming::HEADER`).
+    decided: bool,
+    /// An HTML document whose scripts run: its bytes are decoded as they
+    /// arrive and parsed by the scripts' page.
+    decoder: Option<Decoder>,
+    /// The response has ended (a decoded-again document reads this).
+    ended: bool,
+}
+
 impl Page {
     /// Steps 1 to 6 for the document committed at `url` with
-    /// `content_type` and `body` (the module's pipeline).
+    /// `content_type` and `body` (the module's pipeline), without scripts.
     pub fn load(url: &[u8], content_type: &[u8], body: &[u8], view: Option<View>) -> Page {
-        Page::load_with(url, content_type, body, view, None)
+        let mut p = Page::begin(url, content_type, view, None);
+        // Without scripts nothing touches the socket: these cannot fail.
+        let _ignored = p.body(body).ok();
+        let _ignored = p.end().ok();
+        p
     }
 
-    /// [`Page::load`] for a document whose scripts run: HTML is parsed with
-    /// the scripting flag on (`noscript` is text) and its tree is handed to
-    /// the page's scripts. They do not run until [`Page::start_scripts`].
-    pub fn load_scripted(
+    /// A document committed at `url` with `content_type`, whose `Body`
+    /// frames are still to come ([`Page::body`], [`Page::end`]). With
+    /// `env`, an HTML document's scripts run (items 7.15 and 7.17): its
+    /// bytes are decoded and parsed as they arrive (`Page::for_stream`), so
+    /// a script runs as soon as the parser reaches it, and the scripting
+    /// flag is on (`noscript` is text). `view` is the viewport the linked
+    /// sheets' `media` is matched against until the page is laid out
+    /// (800 by 600 if there is none yet). Nothing is painted before the
+    /// response has ended.
+    pub fn begin(
         url: &[u8],
         content_type: &[u8],
-        body: &[u8],
-        view: Option<View>,
-        env: ScriptEnv,
-    ) -> Page {
-        Page::load_with(url, content_type, body, view, Some(env))
-    }
-
-    fn load_with(
-        url: &[u8],
-        content_type: &[u8],
-        body: &[u8],
         view: Option<View>,
         env: Option<ScriptEnv>,
     ) -> Page {
         let url_cps = code_points(url);
-        let url_text = String::from_utf8_lossy(url).into_owned();
-        let (supplied, computed) = computed_type(content_type, body);
-        let transport = supplied.as_ref().and_then(transport_encoding);
-        let mut html = false;
-        let (arena, encoding) = if is_html_mime_type(&computed) {
-            match parse_html_with(body, transport, &url_cps, env.is_some()) {
-                Ok(p) => {
-                    html = true;
-                    (p.arena, p.encoding)
-                }
-                Err(NotParsed::Unsupported(e)) => (
-                    notice(
-                        &format!("encoding {} is not supported", encoding_name(e)),
-                        &url_cps,
-                    ),
-                    Encoding::Utf8,
-                ),
-            }
-        } else if is_essence(&computed, "text", "plain") {
-            let (encoding, _) = sniff(body, transport);
-            match clazel_encoding::hooks::decode::decode(body, encoding) {
-                Some(text) => {
-                    let s: String = text
-                        .iter()
-                        .map(|&c| char::from_u32(c).unwrap_or('\u{FFFD}'))
-                        .collect();
-                    (
-                        made(&format!("<!DOCTYPE html><pre>\n{}", escape(&s)), &url_cps),
-                        encoding,
-                    )
-                }
-                None => (
-                    notice(
-                        &format!("encoding {} is not supported", encoding_name(encoding)),
-                        &url_cps,
-                    ),
-                    Encoding::Utf8,
-                ),
-            }
-        } else {
-            let shown = string_of(&serialize(&computed)).unwrap_or_default();
-            (
-                notice(&format!("{shown} is not shown: {url_text}"), &url_cps),
-                Encoding::Utf8,
-            )
-        };
-        let base = base_url(&arena, &url_cps);
-        let title = title_of(&arena);
-        // Step 6: a `FetchStyle` for each link whose `media` matches the
-        // viewport (800 by 600 before the first `Viewport`), which renders
-        // nothing until it is answered (`sheets.rs`).
-        let (cw, ch) = view.map_or((800, 600), View::css);
-        let wait = SheetWait::start(collect(&arena), Device::screen(cw, ch), true, encoding);
         let document_url = crate::pipeline::parse_url_pub(&url_cps, None);
-        // The tree goes to the scripts' page, which keeps it for the
-        // document's life.
-        let (arena, scripts) = match env {
-            Some(env) if html => {
-                match Scripts::new(&url_text, encoding, arena, env.link, env.clock) {
-                    Ok(scripts) => (None, Some(scripts)),
-                    Err(e) => {
-                        // The engine did not start: the document, without
-                        // scripts (parsed again, as the tree was given up).
-                        eprintln!("clazel-renderer: scripts did not start: {e}");
-                        let again = parse_html_with(body, transport, &url_cps, false)
-                            .map_or_else(|_| made("", &url_cps), |p| p.arena);
-                        (Some(again), None)
-                    }
-                }
-            }
-            _ => (Some(arena), None),
-        };
+        let (cw, ch) = view.map_or((800, 600), View::css);
+        let empty = Sources::default();
         Page {
-            arena,
-            scripts,
+            arena: None,
+            scripts: None,
             dirty: false,
             cache: HashMap::new(),
-            base,
-            wait,
+            failed: HashSet::new(),
+            in_flight: HashMap::new(),
+            to_send: Vec::new(),
+            next_request: 0,
+            base: None,
+            wait: SheetWait::start(empty, Device::screen(cw, ch), true, Encoding::Utf8),
+            hint: view,
             url: document_url,
-            encoding,
-            title,
+            url_cps,
+            encoding: Encoding::Utf8,
+            env: env.map(|e| (e.link, SharedClock::new(e.clock))),
+            loading: Some(Loading {
+                url: url.to_vec(),
+                content_type: content_type.to_vec(),
+                bytes: Vec::new(),
+                decided: false,
+                decoder: None,
+                ended: false,
+            }),
+            title: String::new(),
             laid: None,
             view: None,
             scroll: 0,
         }
     }
 
-    /// The `FetchStyle`s to send: each pending link's index (its request
-    /// id) and its `href` as the document wrote it, UTF-8 (the kernel
-    /// resolves it against the document's URL).
-    pub fn requests(&self) -> Vec<(u64, Vec<u8>)> {
-        self.wait
-            .pending
-            .iter()
-            .filter_map(|&i| {
-                let href = self.wait.href(i)?;
-                Some((u64::try_from(i).ok()?, string_of(&href)?.into_bytes()))
-            })
+    /// Whether the document's response is still arriving.
+    pub fn loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
+    /// The next bytes of the response (a `Body` frame). Once the content
+    /// type and encoding are decided, an HTML document with scripts is
+    /// decoded and parsed this far, and the scripts the parser reaches run.
+    /// Returns whether the document may have changed.
+    ///
+    /// # Errors
+    /// The socket failed; or the body passed `MAX_BODY`.
+    pub fn body(&mut self, bytes: &[u8]) -> Result<bool, crate::RunError> {
+        let Some(l) = self.loading.as_mut() else {
+            return Err(crate::RunError::Protocol("Body without a Commit"));
+        };
+        if l.bytes.len().saturating_add(bytes.len()) > crate::MAX_BODY {
+            return Err(crate::RunError::Protocol("body over 64 MiB"));
+        }
+        l.bytes.extend_from_slice(bytes);
+        if !l.decided {
+            if l.bytes.len() < HEADER {
+                return Ok(false);
+            }
+            // The decision reads every byte so far, and gives them to the
+            // decoder at once.
+            return self.decide();
+        }
+        let input = match l.decoder.as_mut() {
+            Some(d) => d.push(bytes),
+            None => return Ok(false),
+        };
+        self.parse(&input, false)
+    }
+
+    /// The response has ended (`BodyEnd`): the rest is parsed (or, for a
+    /// document whose scripts do not run, the whole body), and the page
+    /// waits only for its linked sheets. Returns whether the document may
+    /// have changed.
+    ///
+    /// # Errors
+    /// The socket failed.
+    pub fn end(&mut self) -> Result<bool, crate::RunError> {
+        let Some(l) = self.loading.as_mut() else {
+            return Err(crate::RunError::Protocol("BodyEnd without a Commit"));
+        };
+        l.ended = true;
+        let mut ran = false;
+        if !l.decided {
+            ran |= self.decide()?;
+        }
+        let Some(l) = self.loading.as_mut() else {
+            return Ok(ran);
+        };
+        match l.decoder.as_mut() {
+            Some(d) => {
+                let input = d.finish();
+                ran |= self.parse(&input, true)?;
+            }
+            None => {
+                let (arena, encoding) = whole(&l.url, &l.content_type, &l.bytes);
+                self.arena = Some(arena);
+                self.encoding = encoding;
+            }
+        }
+        self.loading = None;
+        self.dirty = true;
+        self.settle();
+        Ok(ran)
+    }
+
+    /// Steps 1 and 2 from the bytes so far (the first [`HEADER`], or all of
+    /// a shorter body): an HTML document with a decoder here and scripts to
+    /// run gets its scripts' page, and the bytes so far are parsed.
+    fn decide(&mut self) -> Result<bool, crate::RunError> {
+        let Some(l) = self.loading.as_mut() else {
+            return Ok(false);
+        };
+        l.decided = true;
+        let Some((link, clock)) = self.env.as_ref() else {
+            return Ok(false);
+        };
+        let (supplied, computed) = computed_type(&l.content_type, &l.bytes);
+        if !is_html_mime_type(&computed) {
+            return Ok(false);
+        }
+        let transport = supplied.as_ref().and_then(transport_encoding);
+        let (encoding, confidence) = sniff(&l.bytes, transport);
+        if !clazel_encoding::hooks::decode::has_decoder_exec(encoding) {
+            return Ok(false);
+        }
+        let tentative = confidence == Confidence::Tentative;
+        let url = String::from_utf8_lossy(&l.url).into_owned();
+        match Scripts::stream(
+            &url,
+            encoding,
+            tentative,
+            Arc::clone(link),
+            Box::new(clock.clone()),
+        ) {
+            Ok(scripts) => {
+                self.scripts = Some(scripts);
+                self.encoding = encoding;
+                let mut d = Decoder::new(encoding);
+                let input = d.push(&l.bytes);
+                l.decoder = Some(d);
+                self.parse(&input, false)
+            }
+            Err(e) => {
+                // The engine did not start: the document, without scripts.
+                eprintln!("clazel-renderer: scripts did not start: {e}");
+                self.env = None;
+                Ok(false)
+            }
+        }
+    }
+
+    /// `input`, the next decoded piece, to the scripts' parser (and the end
+    /// of the input if `last`); a document the parser asked to decode again
+    /// is started again with that encoding (`restart`).
+    fn parse(&mut self, input: &[u32], last: bool) -> Result<bool, crate::RunError> {
+        let Some(s) = self.scripts.as_mut() else {
+            return Ok(false);
+        };
+        let mut ran = false;
+        if !input.is_empty() {
+            ran |= s.append(input)?;
+        }
+        if last {
+            ran |= s.end_input()?;
+        }
+        if let Some(encoding) = s.reparse() {
+            ran |= self.restart(encoding)?;
+        }
+        self.dirty |= ran;
+        Ok(ran)
+    }
+
+    /// HTML §13.2.3.4† "change the encoding", step 5 onwards: the document
+    /// is decoded again from its first byte with `encoding`, confidence
+    /// certain, in a new page of scripts (modelling choices: the scripts
+    /// that ran in the first run again, as on the navigation the standard
+    /// describes). The confidence is certain, so this happens at most once.
+    fn restart(&mut self, encoding: Encoding) -> Result<bool, crate::RunError> {
+        let (Some(l), Some((link, clock))) = (self.loading.as_mut(), self.env.as_ref()) else {
+            return Ok(false);
+        };
+        drop(self.scripts.take());
+        let url = String::from_utf8_lossy(&l.url).into_owned();
+        let mut scripts = match Scripts::stream(
+            &url,
+            encoding,
+            false,
+            Arc::clone(link),
+            Box::new(clock.clone()),
+        ) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("clazel-renderer: scripts did not start again: {e}");
+                l.decoder = None;
+                self.env = None;
+                return Ok(true);
+            }
+        };
+        self.encoding = encoding;
+        let mut d = Decoder::new(encoding);
+        let mut input = d.push(&l.bytes);
+        if l.ended {
+            input.extend(d.finish());
+        }
+        l.decoder = Some(d);
+        scripts.append(&input)?;
+        if l.ended {
+            scripts.end_input()?;
+        }
+        self.scripts = Some(scripts);
+        Ok(true)
+    }
+
+    /// The `FetchStyle`s to send, once each: a request id (the page's own,
+    /// from 0) and the link's `href` as the document wrote it, UTF-8 (the
+    /// kernel resolves it against the document's URL).
+    pub fn requests(&mut self) -> Vec<(u64, Vec<u8>)> {
+        core::mem::take(&mut self.to_send)
+            .into_iter()
+            .filter_map(|(id, href)| Some((id, string_of(&href)?.into_bytes())))
             .collect()
     }
 
     /// The kernel's answer to request `request`: the response's content
-    /// type and body, or `None` for `StyleFailed`. Returns whether the page
-    /// became ready by it.
+    /// type and body, or `None` for `StyleFailed`. Every link with that
+    /// `href` is answered by it. Returns whether the page became ready by
+    /// it.
     pub fn answer(&mut self, request: u64, response: Option<(&[u8], &[u8])>) -> bool {
-        let Ok(index) = usize::try_from(request) else {
+        let Some(href) = self.in_flight.remove(&request) else {
             return false;
         };
         let was = self.ready();
-        let same_origin = self
-            .wait
-            .href(index)
-            .and_then(|h| crate::pipeline::parse_url_pub(&h, self.url.as_ref()))
+        let same_origin = crate::pipeline::parse_url_pub(&href, self.url.as_ref())
             .zip(self.url.as_ref())
             .is_some_and(|(a, b)| sheets::same_origin(&a, b));
-        if let (Some((content_type, body)), Some(href)) = (response, self.wait.href(index)) {
-            // Kept for a restyle after a script (`settle`).
-            self.cache.insert(
-                href,
-                Cached {
-                    content_type: content_type.to_vec(),
-                    same_origin,
-                    body: body.to_vec(),
-                },
-            );
+        match response {
+            // Kept for a restyle (`settle`).
+            Some((content_type, body)) => {
+                self.cache.insert(
+                    href.clone(),
+                    Cached {
+                        content_type: content_type.to_vec(),
+                        same_origin,
+                        body: body.to_vec(),
+                    },
+                );
+            }
+            None => {
+                self.failed.insert(href.clone());
+            }
         }
-        let response = response.map(|(content_type, body)| clazel_style::sources::Response {
-            content_type: (!content_type.is_empty()).then_some(content_type),
-            same_origin,
-            // `StyleResponse` carries no status: any final response counts as
-            // "success" (README, what waits).
-            ok: true,
-            body,
-        });
-        self.wait.answer(index, response, self.encoding);
+        let indices: Vec<usize> = self
+            .wait
+            .pending
+            .iter()
+            .copied()
+            .filter(|&i| self.wait.href(i).as_ref() == Some(&href))
+            .collect();
+        for index in indices {
+            let response = response.map(|(content_type, body)| clazel_style::sources::Response {
+                content_type: (!content_type.is_empty()).then_some(content_type),
+                same_origin,
+                // `StyleResponse` carries no status: any final response counts as
+                // "success" (README, what waits).
+                ok: true,
+                body,
+            });
+            self.wait.answer(index, response, self.encoding);
+        }
         !was && self.ready()
     }
 
-    /// Whether the page waits for no style sheet (step 6).
+    /// Whether the page may be painted: its response has ended and it
+    /// waits for no style sheet (step 6).
     pub fn ready(&self) -> bool {
-        self.wait.ready()
+        self.loading.is_none() && self.wait.ready()
     }
 
     /// Calls `f` with the document's tree and the page's sources, whichever
@@ -483,13 +726,11 @@ impl Page {
             scripts,
             wait,
             base,
-            cache,
             ..
         } = self;
         let ctx = Ctx {
             wait,
             base: base.as_ref(),
-            cache,
         };
         match (arena.as_ref(), scripts.as_mut()) {
             (Some(a), _) => Some(f(a, ctx)),
@@ -552,21 +793,6 @@ impl Page {
     /// Whether the document runs scripts.
     pub fn has_scripts(&self) -> bool {
         self.scripts.is_some()
-    }
-
-    /// Runs the document's scripts as far as they can go now (the fetches
-    /// they ask for are sent). Returns whether the document may have
-    /// changed.
-    ///
-    /// # Errors
-    /// The socket failed.
-    pub fn start_scripts(&mut self) -> Result<bool, crate::RunError> {
-        let ran = match self.scripts.as_mut() {
-            Some(s) => s.start()?,
-            None => false,
-        };
-        self.dirty |= ran;
-        Ok(ran)
     }
 
     /// The scripts' event loop: what is due runs. Returns whether anything
@@ -666,28 +892,43 @@ impl Page {
         Ok(ran)
     }
 
-    /// After scripts ran: collects the style sources and the title of the
-    /// changed document again (the restyle that HTML's "update the
-    /// rendering" does), once no linked sheet is awaited. A sheet answered
-    /// before is read again from what it answered; a link a script added is
-    /// not fetched (it is as a failed one). Returns whether the page must be
-    /// laid out and painted again.
+    /// After the document changed (the parser, or a script): collects the
+    /// style sources, the base URL and the title again (the restyle that
+    /// HTML's "update the rendering" does). A sheet answered before is read
+    /// again from what it answered, one still awaited is waited for, and a
+    /// link the document did not have before is fetched (its request is in
+    /// [`Page::requests`]) if its `media` matches. Returns whether the page
+    /// must be laid out and painted again.
     pub fn settle(&mut self) -> bool {
-        if !self.dirty || !self.wait.pending.is_empty() {
+        if !self.dirty {
             return false;
         }
         self.dirty = false;
-        let encoding = self.encoding;
-        let fresh = self.with_arena(|arena, ctx| {
-            (
-                SheetWait::rebuild(collect(arena), ctx.cache, encoding),
-                title_of(arena),
-            )
-        });
-        if let Some((wait, title)) = fresh {
-            self.wait = wait;
-            self.title = title;
+        let url = self.url_cps.clone();
+        let fresh =
+            self.with_arena(|arena, _| (collect(arena), title_of(arena), base_url(arena, &url)));
+        let Some((sources, title, base)) = fresh else {
+            return true;
+        };
+        let (cw, ch) = self.view.or(self.hint).map_or((800, 600), View::css);
+        let awaited: HashSet<Vec<u32>> = self.in_flight.values().cloned().collect();
+        let (wait, fetch) = SheetWait::resume(
+            sources,
+            Device::screen(cw, ch),
+            &self.cache,
+            &self.failed,
+            &awaited,
+            self.encoding,
+        );
+        for href in fetch {
+            let id = self.next_request;
+            self.next_request = self.next_request.saturating_add(1);
+            self.in_flight.insert(id, href.clone());
+            self.to_send.push((id, href));
         }
+        self.wait = wait;
+        self.title = title;
+        self.base = base;
         true
     }
 

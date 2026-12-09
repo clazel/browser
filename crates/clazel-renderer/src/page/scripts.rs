@@ -1,5 +1,7 @@
 //! A document's scripts in the renderer (phase-7.md items 7.15 and 7.17):
-//! `clazel-web`'s page over the parsed tree, its fetches mapped to the
+//! `clazel-web`'s page, which parses the document as its response arrives
+//! (`Page::for_stream`: [`Scripts::append`], [`Scripts::end_input`]) and
+//! runs each script as the parser reaches it, its fetches mapped to the
 //! kernel's `FetchScript`, its hooks to the kernel's messages, and the event
 //! loop that gives it timers.
 //!
@@ -32,8 +34,7 @@
 //!   scripts and goes on showing its document.
 //!
 //! What is not done: `FetchScript` is the only script message, so `fetch()`
-//! and `XMLHttpRequest` (7.16's `Fetch`) have no natives; a script that a
-//! script inserts is not run (`clazel-web`'s `bound.rs` says why); the
+//! and `XMLHttpRequest` (7.16's `Fetch`) have no natives; the
 //! renderer's frame clock is the end of a message, not a timer, unless the
 //! socket has a read timeout.
 
@@ -243,9 +244,31 @@ struct Arriving {
     body: Vec<u8>,
 }
 
+/// One clock shared by a document's pages: a page decoded again with
+/// another encoding ([`Progress::Reparse`]) goes on with the same clock.
+#[derive(Clone)]
+pub struct SharedClock(Arc<Mutex<Box<dyn Clock>>>);
+
+impl SharedClock {
+    /// `clock`, to be shared.
+    pub fn new(clock: Box<dyn Clock>) -> SharedClock {
+        SharedClock(Arc::new(Mutex::new(clock)))
+    }
+}
+
+impl Clock for SharedClock {
+    fn now_us(&mut self) -> u64 {
+        self.0.lock().map_or(0, |mut c| c.now_us())
+    }
+}
+
 /// A document's scripts.
 pub struct Scripts {
     page: Page,
+    /// The parser asked to decode the document again with this encoding
+    /// (HTML §13.2.3.4† "change the encoding"): the renderer starts the
+    /// document again ([`super::Page`]).
+    reparse: Option<Encoding>,
     link: LinkHandle,
     js: Arc<Mutex<Vec<String>>>,
     arriving: HashMap<u64, Arriving>,
@@ -256,62 +279,125 @@ pub struct Scripts {
 }
 
 impl Scripts {
-    /// Hosts the parsed document `arena` (decoded with `encoding`, at `url`)
-    /// with `clock` as its clock. Nothing runs until [`Scripts::start`].
+    /// Hosts a document at `url`, decoded with `encoding` (`tentative`: its
+    /// confidence), whose response is still arriving
+    /// ([`Scripts::append`], [`Scripts::end_input`]): it is parsed as it
+    /// arrives and its scripts run as the parser reaches them (item 7.17,
+    /// `clazel-web`'s `Page::for_stream`), with `clock` as its clock.
     ///
     /// # Errors
     /// The engine could not start.
-    pub fn new(
+    pub fn stream(
         url: &str,
         encoding: Encoding,
-        arena: Arena,
+        tentative: bool,
         link: LinkHandle,
         clock: Box<dyn Clock>,
     ) -> Result<Scripts, RunError> {
+        let (options, js) = Scripts::options(url, encoding, &link, clock);
+        let page =
+            Page::for_stream(options, tentative).map_err(|e| RunError::Engine(e.to_string()))?;
+        Ok(Scripts::hosting(page, link, js))
+    }
+
+    /// A page for a user script (kind 1): an empty document at `url`, its
+    /// input already ended.
+    ///
+    /// # Errors
+    /// The engine could not start.
+    pub fn empty(url: &[u8], link: LinkHandle, clock: Box<dyn Clock>) -> Result<Scripts, RunError> {
+        let url = String::from_utf8_lossy(url);
+        let (options, js) = Scripts::options(&url, Encoding::Utf8, &link, clock);
+        let page =
+            Page::for_input(options, &[], false).map_err(|e| RunError::Engine(e.to_string()))?;
+        let mut scripts = Scripts::hosting(page, link, js);
+        // The empty document is parsed and loaded before the script runs.
+        scripts.start()?;
+        Ok(scripts)
+    }
+
+    fn options(
+        url: &str,
+        encoding: Encoding,
+        link: &LinkHandle,
+        clock: Box<dyn Clock>,
+    ) -> (DocumentOptions, Arc<Mutex<Vec<String>>>) {
         let js = Arc::new(Mutex::new(Vec::new()));
         let hooks = Hooks {
-            link: Arc::clone(&link),
+            link: Arc::clone(link),
             js: Arc::clone(&js),
             start: Instant::now(),
         };
-        let page = Page::for_document(
-            DocumentOptions {
-                url: url.to_owned(),
-                encoding,
-                limits: limits(),
-                clock,
-                hooks: Box::new(hooks),
-            },
-            arena,
-        )
-        .map_err(|e| RunError::Engine(e.to_string()))?;
-        Ok(Scripts {
+        let options = DocumentOptions {
+            url: url.to_owned(),
+            encoding,
+            limits: limits(),
+            clock,
+            hooks: Box::new(hooks),
+        };
+        (options, js)
+    }
+
+    fn hosting(page: Page, link: LinkHandle, js: Arc<Mutex<Vec<String>>>) -> Scripts {
+        Scripts {
             page,
+            reparse: None,
             link,
             js,
             arriving: HashMap::new(),
             dead: false,
             js_ran: false,
+        }
+    }
+
+    /// The encoding the parser asked to decode the document again with, if
+    /// it did (the page then runs nothing more).
+    pub fn reparse(&self) -> Option<Encoding> {
+        self.reparse
+    }
+
+    /// Notes a [`Progress::Reparse`].
+    fn progress(&mut self, r: clazel_js::Result<Progress>) -> clazel_js::Result<bool> {
+        r.map(|p| {
+            if let Progress::Reparse(e) = p {
+                self.reparse = Some(e);
+                self.dead = true;
+            }
+            true
         })
     }
 
-    /// A page for a user script (kind 1): an empty document at `url`.
+    /// The next piece of the document's response, decoded: parsed, and the
+    /// scripts the parser reaches run. Returns whether the document may
+    /// have changed.
     ///
     /// # Errors
-    /// The engine could not start.
-    pub fn empty(url: &[u8], link: LinkHandle, clock: Box<dyn Clock>) -> Result<Scripts, RunError> {
-        let url_cps: Vec<u32> = String::from_utf8_lossy(url)
-            .chars()
-            .map(u32::from)
-            .collect();
-        let arena = crate::pipeline::parse_empty(&url_cps);
-        Scripts::new(
-            &String::from_utf8_lossy(url),
-            Encoding::Utf8,
-            arena,
-            link,
-            clock,
-        )
+    /// The socket failed.
+    pub fn append(&mut self, input: &[u32]) -> Result<bool, RunError> {
+        if self.dead {
+            return Ok(false);
+        }
+        let r = self.page.append_input(input);
+        let r = self.progress(r);
+        let ran = self.guard(r);
+        self.after()?;
+        Ok(ran)
+    }
+
+    /// The document's response has ended: the rest is parsed and "the end"
+    /// runs. Returns whether the document may have changed.
+    ///
+    /// # Errors
+    /// The socket failed.
+    pub fn end_input(&mut self) -> Result<bool, RunError> {
+        if self.dead {
+            return Ok(false);
+        }
+        let r = self.page.end_input();
+        let r = self.progress(r);
+        let ran = self.guard(r);
+        self.after()?;
+        Ok(ran)
     }
 
     /// Runs `source` as a classic script (the body of a user script).
@@ -330,8 +416,12 @@ impl Scripts {
     /// # Errors
     /// The socket failed.
     pub fn start(&mut self) -> Result<bool, RunError> {
+        if self.dead {
+            return Ok(false);
+        }
         let progress = self.page.run();
-        let ran = self.guard(progress.map(|_: Progress| true));
+        let progress = self.progress(progress);
+        let ran = self.guard(progress);
         self.after()?;
         Ok(ran)
     }
@@ -577,7 +667,8 @@ impl Scripts {
             return Ok(false);
         }
         let r = self.page.fetched(request, response);
-        let ran = self.guard(r.map(|_| true));
+        let r = self.progress(r);
+        let ran = self.guard(r);
         self.after()?;
         Ok(ran)
     }

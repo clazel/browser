@@ -1150,3 +1150,105 @@ fn keys_reach_the_focused_input() -> Result<(), RunError> {
     assert_eq!(s.lists.len(), 2);
     Ok(())
 }
+
+// ---- The response as it arrives (item 7.17) ------------------------------------
+
+/// The document's bytes are parsed as they arrive: an external script in
+/// the first `Body` frame is fetched, answered and run before the rest of
+/// the body has come (an answer to a request the page had not made would be
+/// ignored, and the square would stay blue), and nothing is painted before
+/// `BodyEnd`.
+#[test]
+fn a_script_is_fetched_and_run_before_the_body_ends() -> Result<(), RunError> {
+    // The parser reads a piece only up to 64 characters short of its end
+    // until the response ends: the padding puts the script's end tag before
+    // that.
+    let first = format!(
+        "{SQUARE}<script src=/app.js></script><!--{}-->",
+        "x".repeat(2000)
+    );
+    let start = vec![
+        Msg::Commit {
+            url: b"http://a.example/dir/page".to_vec(),
+            content_type: b"text/html".to_vec(),
+            kind: 0,
+        },
+        Msg::Body {
+            bytes: first.into_bytes(),
+        },
+        viewport(NARROW, 40),
+    ];
+    let answers = [
+        Msg::ScriptResponse {
+            request: 1,
+            content_type: b"text/javascript".to_vec(),
+        },
+        Msg::ScriptBody {
+            request: 1,
+            bytes: TURN_GREEN.as_bytes().to_vec(),
+        },
+        Msg::ScriptEnd { request: 1 },
+    ];
+    let rest = [
+        Msg::Body {
+            bytes: b"<p>the rest".to_vec(),
+        },
+        Msg::BodyEnd,
+    ];
+    let s = run_steps(vec![bytes(&start), bytes(&answers), bytes(&rest)])?;
+    assert!(s.kernel.contains(&Msg::FetchScript {
+        request: 1,
+        url: b"http://a.example/app.js".to_vec()
+    }));
+    // One paint, after `BodyEnd`, with the script's change.
+    assert_eq!(s.lists.len(), 1);
+    let width = u32::try_from(NARROW).unwrap_or(u32::MAX);
+    assert_eq!(pixel(&draw(&s, width, 40), width, 5, 5), GREEN);
+    Ok(())
+}
+
+/// A body cut anywhere, in the middle of a UTF-8 sequence or a CR LF, is
+/// the same document as the body in one frame: the title, with a character
+/// whose bytes two frames share, is the same.
+#[test]
+fn a_body_in_pieces_is_the_same_document() -> Result<(), RunError> {
+    let html = "<!DOCTYPE html><title>caf\u{e9} \u{20ac}\r\n</title><p>x";
+    let bytes = html.as_bytes();
+    let mut titles = Vec::new();
+    for cut in [1, 25, 26, 27, 34, 35, bytes.len()] {
+        let (a, b) = bytes.split_at(cut.min(bytes.len()));
+        let input = vec![
+            Msg::Commit {
+                url: b"http://a.example/".to_vec(),
+                content_type: b"text/html; charset=utf-8".to_vec(),
+                kind: 0,
+            },
+            Msg::Body { bytes: a.to_vec() },
+            Msg::Body { bytes: b.to_vec() },
+            Msg::BodyEnd,
+        ];
+        let s = run(&input)?;
+        titles.push(
+            s.kernel
+                .into_iter()
+                .find(|m| matches!(m, Msg::Title { .. })),
+        );
+    }
+    let want = Some(Msg::Title {
+        title: "caf\u{e9} \u{20ac}".as_bytes().to_vec(),
+    });
+    assert!(titles.iter().all(|t| *t == want), "{titles:?}");
+    Ok(())
+}
+
+/// `Body` and `BodyEnd` belong to a commit: one without is a protocol error.
+#[test]
+fn a_body_without_a_commit_is_refused() {
+    let input = [Msg::Body {
+        bytes: b"x".to_vec(),
+    }];
+    assert!(matches!(run(&input), Err(RunError::Protocol(_))));
+    let mut input = commit("<p>x", "text/html");
+    input.push(Msg::BodyEnd);
+    assert!(matches!(run(&input), Err(RunError::Protocol(_))));
+}
