@@ -220,6 +220,9 @@ pub open spec fn exit_ops_refines(c: u16, k: nat, nl: nat) -> bool {
 /// with the function's return label at the end of the body (a `br` to it, and
 /// falling off the end, reach the exit sequence that follows), followed by the
 /// exit sequence for `exit_code`. `None` exactly when [`cf_prog_ok`] refuses.
+/// The body refines `n` when `n` is [`crate::cfspec::refined`] (no `f64`
+/// arithmetic, whose templates are translated and accepted but not proven
+/// to refine it: [`crate::spec::is_fop`]).
 pub open spec fn emit_cf_blob_ensures(
     n: Node,
     nl: usize,
@@ -229,13 +232,13 @@ pub open spec fn emit_cf_blob_ensures(
     match r {
         Some(bytes) => cf_prog_ok(n, nl as nat) && exists|body: Seq<isa::Instr>|
             #![trigger all_valid_instrs(body)]
-            all_valid_instrs(body) && cf_refines(
+            all_valid_instrs(body) && (refined(n) ==> cf_refines(
                 n@,
                 nl as nat,
                 0,
                 seq![code_len(body) as int],
                 body,
-            ) && clazel_codecheck::a64::spec::decodes_to(bytes, body + exit_seq(exit_code)),
+            )) && clazel_codecheck::a64::spec::decodes_to(bytes, body + exit_seq(exit_code)),
         None => !cf_prog_ok(n, nl as nat),
     }
 }

@@ -167,6 +167,28 @@ pub open spec fn select_mid() -> Seq<x64::Instr> {
     ]
 }
 
+/// The SSE2 instruction of an `f64` operator.
+pub open spec fn fp_op_of(o: lir::FBin) -> x64::BinOp {
+    match o {
+        lir::FBin::Add => x64::BinOp::Add,
+        lir::FBin::Sub => x64::BinOp::Sub,
+        lir::FBin::Mul => x64::BinOp::Mul,
+        lir::FBin::Div => x64::BinOp::Div,
+    }
+}
+
+/// `movq xmm0, rax; movq xmm1, rcx; <op>sd xmm0, xmm1; movq rax, xmm0`: the
+/// `f64` operator on the bits in `rax` and `rcx`, result in `rax`. No
+/// refinement of it is proven ([`crate::spec::is_fop`]).
+pub open spec fn fp_mid(o: lir::FBin) -> Seq<x64::Instr> {
+    seq![
+        x64::Instr::MovqToXmm { dst: 0, src: rax() },
+        x64::Instr::MovqToXmm { dst: 1, src: rcx() },
+        x64::Instr::FpArith { fop: fp_op_of(o), dst: 0, xsrc: x64::XmmSrc::Reg(1) },
+        x64::Instr::MovqFromXmm { dst: rax(), src: 0 },
+    ]
+}
+
 /// The template of an integer arithmetic, logic or shift instruction at
 /// slots `t` (left operand and result) and `t + 1` (right operand): `mov rax,
 /// [t]; mov rcx, [t+1]; op rax, rcx; mov [t], rax`.
@@ -194,7 +216,7 @@ pub open spec fn bin_tmpl(b: lir::BinOp, nl: nat, h: nat) -> Seq<x64::Instr> {
         lir::BinOp::I64(o) => int_bin_tmpl(o, x64::Size::W64, t),
         lir::BinOp::I32Cmp(c) => int_cmp_tmpl(c, x64::Size::W32, t),
         lir::BinOp::I64Cmp(c) => int_cmp_tmpl(c, x64::Size::W64, t),
-        lir::BinOp::F64(_) => seq![],
+        lir::BinOp::F64(o) => shape(seq![(rax(), t), (rcx(), t + 1)], fp_mid(o), t),
         lir::BinOp::F64Cmp(_) => seq![],
     }
 }
