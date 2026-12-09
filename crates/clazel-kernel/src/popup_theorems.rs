@@ -158,6 +158,8 @@ pub proof fn lemma_step_frame(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns, 
             crate::gpu_theorems::theorem_gpu_exit_contained(rules, urls, fetch, s, id);
         },
         Event::Resize { .. } | Event::GpuSoftware | Event::GpuSiteExit { .. } | Event::SubNet { .. } | Event::Input { .. } => {},
+        // 7.0(g): no state changes.
+        Event::RendererUnresponsive { .. } => {},
     }
 }
 

@@ -219,6 +219,10 @@ proof fn lemma_other_events_no_show(rules: Seq<clazel_psl::spec::Rule>, urls: Ur
         Event::Tick { .. } | Event::SubNet { .. } => {
             lemma_subfetch_events_no_show(rules, urls, fetch, s, e);
         },
+        // Phase-7.md 7.0(g): only the notice.
+        Event::RendererUnresponsive { .. } => {
+            crate::notice_rel::lemma_unresponsive_shape(rules, urls, fetch, s, e);
+        },
         _ => {},
     }
 }

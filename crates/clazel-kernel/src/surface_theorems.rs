@@ -364,6 +364,7 @@ proof fn lemma_no_paint_but_gpu(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns
         Event::GpuSoftware | Event::GpuSiteExit { .. } => lemma_no_paint_gpu_policy(rules, urls, fetch, s, e),
         Event::Tick { .. } | Event::SubNet { .. } => lemma_no_paint_subfetch(rules, urls, fetch, s, e),
         Event::Input { .. } => lemma_no_paint_input(rules, urls, fetch, s, e),
+        Event::RendererUnresponsive { .. } => {},
     }
 }
 
@@ -760,6 +761,10 @@ pub proof fn theorem_channel_only_own_tab(rules: Seq<clazel_psl::spec::Rule>, ur
         // Item 5.17c.
         Event::GpuExited { .. } | Event::GpuSoftware | Event::GpuSiteExit { .. } => {
             crate::gpu_theorems::lemma_channel_gpu_events(rules, urls, fetch, s, e);
+        },
+        // Phase-7.md 7.0(g): only the notice.
+        Event::RendererUnresponsive { .. } => {
+            crate::notice_rel::lemma_unresponsive_shape(rules, urls, fetch, s, e);
         },
         _ => {
             lemma_channel_surface(rules, urls, fetch, s, e);

@@ -1561,6 +1561,20 @@
           "orb_end"
         ]
       }
+    },
+    {
+      "id": "notice-for-background-tab",
+      "file": "src/spec.rs",
+      "module": "mutation_lemmas",
+      "find": "        Some(i) => if tab_visible(s, s.renderers[i].tab) {",
+      "replace": "        Some(i) => if true {",
+      "expect": "killed",
+      "reason": "A stuck renderer of a tab the host never sized (a background tab) gets the notice: ml_background_no_notice (theorem_not_responding) is false.",
+      "certificate": {
+        "file": "src/mutation_lemmas.rs",
+        "lemma": "ml_background_no_notice(ml_state_one(), 0)",
+        "witness": "find_by_id(ml_state_one().renderers, 0, 0) == Some(0int) && find_viewport(ml_state_one().viewports, 0, 0) == None::<Viewport> && renderer_unresponsive(ml_state_one(), 0).1.len() == 1"
+      }
     }
   ]
 }

@@ -522,6 +522,42 @@ and the blocklist. The kernel must not depend on `clazel-gpu`, and does not.
 - **The real-process test** (a GPU process killed mid-frame) waits for the
   GPU process binary and the host.
 
+## A page that stopped responding (phase-7.md 7.0(g))
+
+The host's new event `RendererUnresponsive { id }` (the host's observation,
+`clazel::Host::notices`) and the kernel's new output `NotResponding { tab }`,
+the notice with its end and wait choices.
+
+### Decisions (taken here, from the plan's goals; each is also in `src/spec.rs`)
+
+1. **Only a visible tab shows the notice**, and visible is "the host has
+   sized it" (`tab_visible`: the tab has a viewport from `Resize`). The
+   kernel has no other notion of which tab is in front.
+2. **The notice holds no kernel state.** End is the host's kill and the
+   usual `RendererExited`; wait restarts the host's timer; an answer takes
+   the notice down in the host. The step changes nothing, so the
+   noninterference relation gains no field.
+3. **The event is its renderer's** (`event_domain`), as its frames are, with
+   no declassified part: its one output is addressed by that renderer's tab.
+
+### Theorems
+
+- `theorem_not_responding` (`src/notice_rel.rs`): the step changes no state;
+  its outputs are exactly the notice for the renderer's tab if that tab is
+  visible, and nothing otherwise (a background tab, an ended renderer).
+- Noninterference covers the event (`lemma_d_unresponsive`,
+  `lemma_local_respect_unresponsive`).
+
+### Not done
+
+- **No theorem that only this event shows the notice.** Every other step's
+  outputs would need to be shown free of `NotResponding`; the statements
+  that list output kinds per event (`reply_only_to_sender`,
+  `net_only_to_tab`, and the others with `GpuStopped`) now list it as
+  never given.
+- **A host with several tabs per window**, or a minimised window, needs an
+  event saying which tab is shown; a sized tab counts as visible.
+
 ## Licence
 
 MIT, as in the repository's [LICENSE](../../LICENSE).

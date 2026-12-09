@@ -264,7 +264,7 @@ pub proof fn lemma_user_outputs(
             assert forall|k: int| 0 <= k < o2.len() implies !crate::noninterference::addressed_to(rules, d, s2, s2b, #[trigger] o2[k]) by {
                 if crate::noninterference::addressed_to(rules, d, s2, s2b, o2[k]) {
                     let q = choose|q: Renderer|
-                        (s2.renderers.contains(q) || s2b.renderers.contains(q)) && (if o2[k] is Show || o2[k] is Paint || o2[k] is GpuStopped {
+                        (s2.renderers.contains(q) || s2b.renderers.contains(q)) && (if o2[k] is Show || o2[k] is Paint || o2[k] is GpuStopped || o2[k] is NotResponding {
                             q.tab == crate::domain::output_id(o2[k])
                         } else {
                             q.id == crate::domain::output_id(o2[k])
@@ -527,7 +527,7 @@ pub proof fn lemma_gpu_outputs_not_d(rules: Seq<clazel_psl::spec::Rule>, urls: U
     assert forall|k: int| 0 <= k < out1.len() implies !crate::noninterference::addressed_to(rules, d, s1, s1b, #[trigger] out1[k]) by {
         if crate::noninterference::addressed_to(rules, d, s1, s1b, out1[k]) {
             let q = choose|q: Renderer|
-                (s1.renderers.contains(q) || s1b.renderers.contains(q)) && (if out1[k] is Show || out1[k] is Paint || out1[k] is GpuStopped {
+                (s1.renderers.contains(q) || s1b.renderers.contains(q)) && (if out1[k] is Show || out1[k] is Paint || out1[k] is GpuStopped || out1[k] is NotResponding {
                     q.tab == crate::domain::output_id(out1[k])
                 } else {
                     q.id == crate::domain::output_id(out1[k])

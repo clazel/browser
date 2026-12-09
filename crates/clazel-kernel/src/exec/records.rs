@@ -813,6 +813,11 @@ pub enum EventRecord {
         /// The renderer's lock.
         lock: ParsedOrigin,
     },
+    /// Renderer `id` stopped responding (phase-7.md 7.0(g)).
+    RendererUnresponsive {
+        /// The renderer.
+        id: u64,
+    },
 }
 
 impl View for EventRecord {
@@ -847,6 +852,7 @@ impl View for EventRecord {
             EventRecord::GpuExited { id } => Event::GpuExited { id: *id as nat },
             EventRecord::GpuSoftware => Event::GpuSoftware,
             EventRecord::GpuSiteExit { lock } => Event::GpuSiteExit { lock: lock@ },
+            EventRecord::RendererUnresponsive { id } => Event::RendererUnresponsive { id: *id as nat },
         }
     }
 }
@@ -986,6 +992,12 @@ pub enum OutputRecord {
     },
     /// Every later `SpawnGpu` in software (item 5.17c).
     GpuAllSoftware,
+    /// The tab shows the "this page stopped responding" notice (phase-7.md
+    /// 7.0(g)).
+    NotResponding {
+        /// The tab.
+        tab: u64,
+    },
 }
 
 impl View for OutputRecord {
@@ -1034,6 +1046,7 @@ impl View for OutputRecord {
             OutputRecord::SpawnGpuSoftware { id } => Output::Spawn { id: *id as nat, policy: Policy::GpuSoftware },
             OutputRecord::GpuStopped { tab, url } => Output::GpuStopped { tab: *tab as nat, url: url@ },
             OutputRecord::GpuAllSoftware => Output::GpuAllSoftware,
+            OutputRecord::NotResponding { tab } => Output::NotResponding { tab: *tab as nat },
         }
     }
 }
