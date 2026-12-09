@@ -22,8 +22,11 @@ use clazel_js_vm::bytecode::Instr;
 pub const PC_LOCAL: usize = 4;
 /// The local the host writes the resume index to (`fnspec::resume_local`).
 pub const RESUME_LOCAL: usize = 5;
+/// The local that holds the back-edges the code may still take
+/// (`fnspec::fuel_local`).
+pub const FUEL_LOCAL: usize = 6;
 /// The number of locals (`fnspec::fn_nlocals`).
-pub const FN_NLOCALS: usize = 6;
+pub const FN_NLOCALS: usize = 7;
 /// The exit code of a stop (`fnspec::stop_code`).
 pub const STOP_CODE: u32 = 200;
 /// The exit code of a resume index that names no start
@@ -704,6 +707,28 @@ fn stop_ins(pc: u32) -> Node {
     then(set_local(PC_LOCAL, u64::from(pc)), Node::Exit(STOP_CODE, 0))
 }
 
+/// `fnspec::is_back_edge`: a `Loop` whose target is not after it.
+fn is_back_edge(i: &Instr, pc: u32) -> bool {
+    matches!(*i, Instr::Loop { target } if target <= pc)
+}
+
+/// `fnspec::back_edge`, with `resume` the target's resume index and `lbl`
+/// the body loop's label (`fnspec::loop_label`).
+fn back_edge(pc: u32, resume: u32, lbl: usize) -> Node {
+    chain(vec![
+        set_local(PC_LOCAL, u64::from(pc)),
+        local_get(FUEL_LOCAL),
+        un(UnOp::I64Eqz),
+        if_(Node::Exit(STOP_CODE, 0), op(Op::Nop)),
+        local_get(FUEL_LOCAL),
+        i64c(1),
+        bin64(IBin::Sub),
+        local_set(FUEL_LOCAL),
+        set_local(RESUME_LOCAL, u64::from(resume)),
+        Node::Br(lbl),
+    ])
+}
+
 /// A function compiled to the layout of [`super::fnspec`].
 pub struct Compiled {
     /// The body (`fnspec::fn_body`).
@@ -789,6 +814,12 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
             }
             _ => 0,
         };
+        if is_back_edge(i, pc) {
+            let t = usize::try_from(target?).ok()?;
+            let resume = *below.get(t)?;
+            let lbl = usize::try_from(count.checked_sub(*below.get(p.checked_add(1)?)?)?).ok()?;
+            return Some(back_edge(pc, resume, lbl));
+        }
         let lowered = if forward && !matches!(i, Instr::Loop { .. }) {
             lower(i, pc, lbl, konst)
         } else {
@@ -805,9 +836,10 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
             start.get(p).copied().unwrap_or(false)
                 && ops.get(p).is_some_and(|i| {
                     let pc = u32::try_from(p).unwrap_or(u32::MAX);
-                    jump_target(i).is_none_or(|t| t > pc)
-                        && !matches!(i, Instr::Loop { .. })
-                        && lower(i, pc, 0, konst).is_some()
+                    is_back_edge(i, pc)
+                        || (jump_target(i).is_none_or(|t| t > pc)
+                            && !matches!(i, Instr::Loop { .. })
+                            && lower(i, pc, 0, konst).is_some())
                 })
         })
         .collect();
@@ -845,7 +877,7 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
             prev = p;
         }
     }
-    let body = then(block, seg_code(n)?);
+    let body = Node::Loop(Box::new(then(block, seg_code(n)?)));
     Some(Compiled {
         body,
         starts,

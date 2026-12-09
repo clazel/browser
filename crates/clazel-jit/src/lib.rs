@@ -133,9 +133,10 @@
 //! # Running compiled functions (J.10 and J.11, third slice)
 //!
 //! - [`front::fnspec`] and [`front::fncontract`]: the whole-function layout
-//!   (starts, a dispatch on a resume index, forward jumps as `br`, backward
-//!   jumps and unlowered ops as stops that hand the op to the interpreter)
-//!   and the compiler's contract, a statement only.
+//!   (starts, a dispatch on a resume index inside one `loop`, forward jumps
+//!   as `br`, `Loop` back-edges as a branch to the loop while a fuel local
+//!   lasts, other backward jumps and unlowered ops as stops that hand the op
+//!   to the interpreter) and the compiler's contract, a statement only.
 //! - [`front::fnemit`]: the executable compiler, bytecode → [`cfspec::Node`];
 //!   **not proven** to meet its contract (its header says why that does not
 //!   touch safety).

@@ -56,7 +56,7 @@ use clazel_js_syntax::exec::parse;
 use clazel_js_syntax::spec::SourceGoal;
 use clazel_js_vm::bytecode::Program;
 use clazel_js_vm::compile::{CompileError, compile_script};
-use clazel_js_vm::interp::{Abrupt, Config, Tier, TierFrame, Vm};
+use clazel_js_vm::interp::{Abrupt, Config, Tier, TierFrame, TierRan, Vm};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -93,13 +93,15 @@ static JIT_ENTRIES: AtomicU64 = AtomicU64::new(0);
 static JIT_COMPILED: AtomicU64 = AtomicU64::new(0);
 /// Runs discarded or blobs refused by the validator, summed likewise.
 static JIT_FAULTS: AtomicU64 = AtomicU64::new(0);
+/// `Loop` back-edges taken inside compiled code, summed likewise.
+static JIT_BACK_EDGES: AtomicU64 = AtomicU64::new(0);
 
 /// The JIT, counting into the statics above when its VM drops it.
 #[derive(Debug)]
 struct Counted(Jit);
 
 impl Tier for Counted {
-    fn run(&mut self, at: TierFrame<'_>) -> Option<u32> {
+    fn run(&mut self, at: TierFrame<'_>) -> Option<TierRan> {
         self.0.run(at)
     }
 }
@@ -110,6 +112,7 @@ impl Drop for Counted {
         JIT_ENTRIES.fetch_add(st.entries, Ordering::Relaxed);
         JIT_COMPILED.fetch_add(st.compiled, Ordering::Relaxed);
         JIT_FAULTS.fetch_add(st.faults.saturating_add(st.invalid), Ordering::Relaxed);
+        JIT_BACK_EDGES.fetch_add(st.back_edges, Ordering::Relaxed);
     }
 }
 
@@ -934,6 +937,10 @@ fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
     );
     println!(
         "  the JIT compiled {compiled} functions and entered compiled code {entries} times; faults {faults}"
+    );
+    println!(
+        "  compiled code took {} loop back-edges itself",
+        JIT_BACK_EDGES.load(Ordering::Relaxed)
     );
     for d in &differ {
         println!("  DIFFER {d}");
