@@ -251,6 +251,18 @@ impl Host {
         self.event(EventRecord::RendererExited { id });
     }
 
+    /// Phase-7.md 7.0(g): the user's word to end renderer `id`, whose page
+    /// stopped responding. The process is killed at once (a page stuck in a
+    /// loop never reads the closed socket), and the kernel is told it exited,
+    /// as for any other exit; other renderers are not touched. Does nothing
+    /// for a renderer the host no longer has.
+    pub fn end_renderer(&mut self, id: u64) {
+        if self.table.contains_key(&id) {
+            self.reap(id, "ended on the user's word", Duration::ZERO);
+            self.event(EventRecord::RendererExited { id });
+        }
+    }
+
     /// Handle one thing a renderer's socket reported, waiting up to `wait`.
     /// What a renderer the host no longer has sends is dropped.
     pub fn pump(&mut self, wait: Duration) -> bool {

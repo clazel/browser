@@ -405,3 +405,50 @@ fn cross_origin_style_sheets_pass_orb_by_type_or_by_its_absence() {
     let msgs = answer(&mut k, id, "Content-Type: application/json", b"{}");
     assert_eq!(msgs, vec![Msg::StyleFailed { request: 9 }]);
 }
+
+/// Phase-7.md 7.19, 10^4 concurrent fetches: the kernel starts at most
+/// `max_subfetches_at_once` (8) for one renderer and answers every other
+/// `Fetch` with `FetchFailed` at once, so a page's flood holds 8 connections,
+/// not 10^4. Another tab's renderer still gets its fetch started: the bound is
+/// per renderer. (`theorem_subfetch_limits` states the bound for
+/// every step; this is one run of it at the hostile page's size.)
+#[test]
+fn ten_thousand_concurrent_fetches_hold_eight_connections() {
+    let mut k = Kernel::new();
+    let id = page(&mut k);
+    let (other, _) = k.open_tab("http://other.test/page", "");
+    let other = other.unwrap_or(0);
+    let (mut started, mut refused) = (0u64, 0u64);
+    let mut other_outputs = Vec::new();
+    // Under Miri, 100: each step is a whole kernel step, and the bound is the
+    // same at any number past 8.
+    let n: u64 = if cfg!(miri) { 100 } else { 10_000 };
+    for request in 0..n {
+        let out = k.send(
+            id,
+            &Msg::Fetch {
+                request,
+                method: t("GET"),
+                url: t("/api"),
+                content_type: Vec::new(),
+                body: Vec::new(),
+                mode: 1,
+                headers: Vec::new(),
+            },
+        );
+        match out.as_slice() {
+            [Out::SubConnect(r, ..)] if *r == id => started += 1,
+            [Out::To(r, Msg::FetchFailed { request: q })] if *r == id && *q == request => {
+                refused += 1;
+            }
+            _ => other_outputs.push((request, out)),
+        }
+    }
+    assert!(other_outputs.is_empty(), "{:?}", other_outputs.first());
+    assert_eq!((started, refused), (8, n.saturating_sub(8)));
+    let out = fetch(&mut k, other, "GET", "/api", 1, &[]);
+    assert!(
+        matches!(out.as_slice(), [Out::SubConnect(r, ..)] if *r == other),
+        "{out:?}"
+    );
+}
