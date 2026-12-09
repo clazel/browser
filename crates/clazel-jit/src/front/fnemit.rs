@@ -601,6 +601,8 @@ const H_GE: u32 = 19;
 const H_STRICTEQ: u32 = 20;
 const H_NOT: u32 = 22;
 const H_TOBOOLEAN: u32 = 25;
+const H_GETPROP: u32 = 28;
+const H_SETPROP: u32 = 29;
 
 // ----------------------------------------------------------------------------
 // `fnspec`: one op, starts, the body.
@@ -703,8 +705,152 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
         Instr::Not { dst, src } => lower_un(tr_guard(), not_val(), dst, src, H_NOT, pc),
         Instr::JumpIfTrue { cond, .. } => lower_jump(false, cond, lbl, H_TOBOOLEAN, pc),
         Instr::JumpIfFalse { cond, .. } => lower_jump(true, cond, lbl, H_TOBOOLEAN, pc),
+        Instr::GetProp { dst, obj, ic, .. } => lower_get_prop(dst, obj, ic, pc),
+        Instr::SetProp { obj, val, ic, .. } => lower_set_prop(obj, val, ic, pc),
         _ => None,
     }
+}
+
+// ----------------------------------------------------------------------------
+// `proplower`: property access through the inline cache.
+// ----------------------------------------------------------------------------
+
+/// `proplower::index_mask`.
+const INDEX_MASK: u64 = 0xFFFF_FFFF;
+
+/// `proplower::tbl_ld`.
+fn tbl_ld(k: u64) -> Vec<Node> {
+    vec![
+        local_get(2),
+        i64c(k.saturating_mul(8)),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 1,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+        Node::Mem(MemOp::Load {
+            region: 1,
+            ty: MTy::I64,
+        }),
+    ]
+}
+
+/// `proplower::ic_ld`.
+fn ic_ld(off: u64) -> Vec<Node> {
+    vec![
+        i64c(off),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 3,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+        Node::Mem(MemOp::Load {
+            region: 3,
+            ty: MTy::I64,
+        }),
+    ]
+}
+
+/// The byte offset of site `ic`'s entry in the cache table.
+fn ic_off(ic: u32) -> u64 {
+    u64::from(ic).saturating_mul(16)
+}
+
+/// `proplower::find_ins`.
+fn find_ins(obj: u32, h: u32) -> Option<Vec<Node>> {
+    let mut v = load_ins(reg_off(obj)?);
+    v.extend([
+        local_tee(1),
+        i64c(INDEX_MASK),
+        bin64(IBin::And),
+        i64c(32),
+        bin64(IBin::Mul),
+        local_tee(2),
+        i64c(24),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 1,
+            size: 8,
+            code: h,
+        }),
+        op(Op::Drop),
+    ]);
+    Some(v)
+}
+
+/// `proplower::hit_ins`, with `ref_test`, `nonempty_test`, `shape_test`,
+/// `slot_test` and, for a set, `plain_test` in turn.
+fn hit_ins(ic: u32, set: bool) -> Vec<Node> {
+    let at = ic_off(ic);
+    let mut v = tbl_ld(0);
+    v.extend([local_get(1), cmp64(ICmp::Eq)]);
+    v.extend(ic_ld(at));
+    v.extend([i64c(0), cmp64(ICmp::Ne), bin32(IBin::And)]);
+    v.extend(tbl_ld(1));
+    v.extend([i64c(INDEX_MASK), bin64(IBin::And)]);
+    v.extend(ic_ld(at));
+    v.extend([cmp64(ICmp::Eq), bin32(IBin::And)]);
+    v.extend(ic_ld(at.saturating_add(8)));
+    v.extend(tbl_ld(3));
+    v.extend([cmp64(ICmp::LtU), bin32(IBin::And)]);
+    if set {
+        v.extend(tbl_ld(1));
+        v.extend([
+            i64c(32),
+            bin64(IBin::ShrU),
+            un(UnOp::I64Eqz),
+            bin32(IBin::And),
+        ]);
+    }
+    v
+}
+
+/// `proplower::slot_addr_ins`.
+fn slot_addr_ins(ic: u32) -> Vec<Node> {
+    let mut v = tbl_ld(2);
+    v.extend(ic_ld(ic_off(ic).saturating_add(8)));
+    v.extend([
+        i64c(8),
+        bin64(IBin::Mul),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 2,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+    ]);
+    v
+}
+
+/// `proplower::lower_get_prop`.
+fn lower_get_prop(dst: u32, obj: u32, ic: u32, pc: u32) -> Option<Node> {
+    let mut p = find_ins(obj, H_GETPROP)?;
+    p.extend(hit_ins(ic, false));
+    let mut val = slot_addr_ins(ic);
+    val.push(Node::Mem(MemOp::Load {
+        region: 2,
+        ty: MTy::I64,
+    }));
+    Some(guarded(
+        p,
+        H_GETPROP,
+        pc,
+        chain(store_ins(reg_off(dst)?, val)),
+    ))
+}
+
+/// `proplower::lower_set_prop`.
+fn lower_set_prop(obj: u32, val: u32, ic: u32, pc: u32) -> Option<Node> {
+    let mut p = find_ins(obj, H_SETPROP)?;
+    p.extend(hit_ins(ic, true));
+    let mut rest = slot_addr_ins(ic);
+    rest.extend(load_ins(reg_off(val)?));
+    rest.push(Node::Mem(MemOp::Store {
+        region: 2,
+        ty: MTy::I64,
+    }));
+    Some(guarded(p, H_SETPROP, pc, chain(rest)))
 }
 
 // ----------------------------------------------------------------------------

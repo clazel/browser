@@ -449,6 +449,8 @@ pub open spec fn lower(c: js::Code, op: js::Op, pc: nat, lbl: nat) -> lir::Instr
             js::Op::Not { dst, src } => super::truth::lower_not(dst, src, op, pc),
             js::Op::JumpIfTrue { cond, .. } => super::truth::lower_jump(false, cond, lbl, op, pc),
             js::Op::JumpIfFalse { cond, .. } => super::truth::lower_jump(true, cond, lbl, op, pc),
+            js::Op::GetProp { .. } => super::proplower::lower_prop(op, pc),
+            js::Op::SetProp { .. } => super::proplower::lower_prop(op, pc),
             _ => lir::Instr::Nop,
         }
     }

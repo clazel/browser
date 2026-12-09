@@ -11,16 +11,26 @@
 //! the region and a [`Validated`] entry for [`clazel_sys::enter`]. Nothing is
 //! executable that the validator has not accepted.
 //!
-//! # The frame
+//! # The frame and the heap
 //!
-//! The code's only memory is LIR region 0, the frame (the front end's
-//! modelling choice 1). The host copies the frame's slots into a buffer it
+//! The code's memory is four LIR regions (the front end's modelling choice 1
+//! and `front::propspec`'s modelling choice 11): region 0 is the frame;
+//! region 1 the VM's object table and region 2 its slot store
+//! (`clazel_js_vm::heap::PropStore`, the VM's own storage, lent for the run
+//! through [`TierFrame::props`]); region 3 a copy of the running function's
+//! inline-cache table, two words per site, which the code only reads. The host copies the frame's slots into a buffer it
 //! owns, enters with the buffer as region 0 and the frame base `0` in local
 //! 0, and copies the slots back only when the code left through an exit it
 //! knows (a stop or a handler's exit, with the `pc` in local
 //! [`fnemit::PC_LOCAL`]). On any other exit (a bounds check, the dispatch's
 //! default) nothing is copied back, the interpreter runs from where it was,
-//! and the function is not entered again: what the code did is discarded.
+//! and the function is not entered again: what the code did to the frame is
+//! discarded. A `SetProp` it ran before such an exit has written the slot
+//! store already, and that write is **not** undone: the property keeps the
+//! value the compiled `SetProp` stored. `front::propproofs` proves that a
+//! lowering never leaves through a bounds check from a related state, so
+//! this case is not expected; the fault counter ([`JitStats::faults`]) would
+//! show it.
 //! The copy is a translation the plan does not want ("the JIT's frames are
 //! the interpreter's frames"); handing the VM's own slots over needs the
 //! value type's layout fixed (`repr(transparent)`), a later change.
@@ -143,6 +153,7 @@ pub struct Jit {
     region_failed: bool,
     fns: HashMap<u32, FnState>,
     buf: Vec<u64>,
+    ics: Vec<u64>,
     stats: JitStats,
 }
 
@@ -174,6 +185,7 @@ impl Jit {
             region_failed: false,
             fns: HashMap::new(),
             buf: Vec::new(),
+            ics: Vec::new(),
             stats: JitStats::default(),
         }
     }
@@ -251,6 +263,7 @@ impl Tier for Jit {
             fns,
             region,
             buf,
+            ics,
             stats,
             ..
         } = self;
@@ -265,16 +278,30 @@ impl Tier for Jit {
         let fuel = at.back_edge_budget.min(FUEL_PER_ENTRY);
         let n = at.function.instrs.len();
         let region = region.as_ref()?;
-        // Copy the frame in.
+        // Copy the frame and the function's cache table in.
         buf.clear();
         buf.extend(at.frame.iter().map(|v| v.bits()));
+        ics.clear();
+        for (shape, slot) in at.ic_entries() {
+            ics.extend([u64::from(shape), u64::from(slot)]);
+        }
         let mut ctx = Context::new();
-        let bytes = u64::try_from(buf.len().checked_mul(8)?).ok()?;
-        let base = u64::try_from(buf.as_mut_ptr().expose_provenance()).ok()?;
+        let (table, slots) = at.props;
+        // The region table (`front::propspec`, modelling choice 11): the
+        // frame, the object table, the slot store, the cache table. Four
+        // distinct allocations, so the regions are apart.
+        let regions = [
+            region_of(buf)?,
+            region_of(table)?,
+            region_of(slots)?,
+            region_of(ics)?,
+        ];
         {
             let w = ctx.words_mut();
-            *w.get_mut(0)? = base;
-            *w.get_mut(1)? = bytes;
+            for (k, (base, bytes)) in regions.into_iter().enumerate() {
+                *w.get_mut(k.checked_mul(2)?)? = base;
+                *w.get_mut(k.checked_mul(2)?.checked_add(1)?)? = bytes;
+            }
             for j in 0..fnemit::FN_NLOCALS {
                 *w.get_mut(FRAME_WORD.checked_add(j)?)? = 0;
             }
@@ -282,8 +309,9 @@ impl Tier for Jit {
             *w.get_mut(FRAME_WORD.checked_add(fnemit::FUEL_LOCAL)?)? = fuel;
         }
         stats.entries = stats.entries.saturating_add(1);
-        // `buf` is not touched by Rust between here and the return of
-        // `enter`; the code reaches it only through the region table.
+        // `buf`, `ics`, `table` and `slots` are not touched by Rust between
+        // here and the return of `enter`; the code reaches them only through
+        // the region table.
         let exit = clazel_sys::enter(&region.code, *entry, &mut ctx);
         let code = match exit {
             Ok(e) => e.0,
@@ -317,6 +345,13 @@ impl Tier for Jit {
         stats.back_edges = stats.back_edges.saturating_add(back_edges);
         Some(TierRan { pc, back_edges })
     }
+}
+
+/// The base address and the size in bytes of a region of `u64`s.
+fn region_of(words: &mut [u64]) -> Option<(u64, u64)> {
+    let bytes = u64::try_from(words.len().checked_mul(8)?).ok()?;
+    let base = u64::try_from(words.as_mut_ptr().expose_provenance()).ok()?;
+    Some((base, bytes))
 }
 
 /// A run that left through an unexpected exit: discard it, and never enter

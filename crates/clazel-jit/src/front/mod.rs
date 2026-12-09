@@ -87,10 +87,22 @@
 //!   (`ToInt32` of an int32 is the identity, [`numord`]); `UShr` only when
 //!   the result is below `2^31` (otherwise it is a double); the rest exits.
 //!
+//! **Property access through inline caches** ([`propspec`], [`proplower`],
+//! [`propproofs`]): `lemma_lower_prop_refines` proves that the lowerings of
+//! `GetProp` and `SetProp` satisfy [`contract::lowers_p`], the statement
+//! over [`propspec::rel_p`], which adds to [`spec::rel`] the heap (an object
+//! table in region 1, the slot store in region 2) and the running function's
+//! cache table (region 3). The lowering finds the object register's entry,
+//! tests the cache entry against it (reference, non-empty cache entry, shape,
+//! slot in range; for a set, also not an array's), and on a hit loads the
+//! slot into the destination register or stores the value register into it;
+//! every other case exits to the op's handler (`handler_complete` again).
+//!
 //! The proofs add no axiom; their hypotheses are `handler_complete` and
 //! `fp_is_number` and `cvt_is_number`, all antecedents of
-//! [`contract::lowers`], so the guarantee is conditional on them. The facts about
-//! `f64_of_int` are theorems about its definition, not axioms.
+//! [`contract::lowers`] and [`contract::lowers_p`], so the guarantee is
+//! conditional on them. The facts about `f64_of_int` are theorems about its
+//! definition, not axioms.
 //!
 //! # What is not
 //!
@@ -104,11 +116,9 @@
 //!     heap (`undefined`, `null`, a boolean against a boolean, doubles) exit
 //!     rather than being computed inline; only two int32s, or a boolean or an
 //!     int32 to test, are.
-//!   - **Property and element access through inline caches** (`GetProp`,
-//!     `SetProp`, `GetElem`, `SetElem`) and the environment ops: the heap is
-//!     an abstract map and the cache table a `Seq` of entries, with no byte
-//!     layout (phase-7.md 7.5 has not fixed one), so there is nothing in
-//!     LIR's memory to relate them to.
+//!   - **Element access** (`GetElem`, `SetElem`) and the environment ops:
+//!     [`propspec`] gives cells their property slots in LIR's memory, not
+//!     their elements or environment slots.
 //!   - `Call`, `Return` (they move `fp`), `GetException`, `GetArgc` (they
 //!     read state with no byte home yet), and `ThrowIfHole`.
 //!   - `Loop` has no per-op lowering (it reads the termination flag and
@@ -123,6 +133,9 @@
 //!   executable compiler [`fnemit`] must produce, and [`fnemit`] is written to
 //!   it but not proven to meet it; nor is the body proven to refine a
 //!   sequence of `step`s (the per-op proofs compose only on paper so far).
+//!   Composing them needs one more fact the per-op statements do not give:
+//!   that the lowerings of the other ops leave regions 1 to 3 alone
+//!   ([`contract`]'s "Property access").
 //!   Compiled code runs (`crate::jitrt`), and the evidence for it is the
 //!   comparison with the interpreter (`tests/jit_run.rs`, Test262).
 //! - **The LIR is not shown to type-check** with `clazel-lir`'s `tc`; the
@@ -146,6 +159,8 @@ pub mod lirmem;
 pub mod lower;
 pub mod numord;
 pub mod proofs;
+pub mod proplower;
+pub mod propproofs;
 pub mod propspec;
 pub mod run;
 pub mod spec;

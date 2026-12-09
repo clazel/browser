@@ -480,18 +480,12 @@ impl Vm {
             .get(self.cur)?
             .ics
             .get(usize::try_from(ic).ok()?)?;
-        if e.shape == 0 {
-            return None;
-        }
-        let o = self.heap.obj(base)?;
-        if o.shape.0 != e.shape {
-            return None;
-        }
-        o.slots.get(usize::try_from(e.slot).ok()?).copied()
+        self.heap.cached_get(base, e.shape, e.slot)
     }
 
     /// An inline-cache hit for a set: stores and returns true, or false for
-    /// a miss.
+    /// a miss (an array is always a miss: its `length` is not an ordinary
+    /// data property, §10.4.2.4†).
     pub(crate) fn ic_set(&mut self, base: Value, ic: u32, v: Value) -> bool {
         let Some(e) = usize::try_from(ic)
             .ok()
@@ -499,24 +493,7 @@ impl Vm {
         else {
             return false;
         };
-        if e.shape == 0 {
-            return false;
-        }
-        let Some(o) = self.heap.obj_mut(base) else {
-            return false;
-        };
-        // An array's `length` is not an ordinary data property (§10.4.2.4†).
-        if o.shape.0 != e.shape || matches!(o.kind, ObjKind::Array) {
-            return false;
-        }
-        let Some(slot) = usize::try_from(e.slot)
-            .ok()
-            .and_then(|i| o.slots.get_mut(i))
-        else {
-            return false;
-        };
-        *slot = v;
-        true
+        self.heap.cached_set(base, e.shape, e.slot, v)
     }
 
     fn ic_install(&mut self, ic: Option<u32>, shape: u32, slot: u32) {
