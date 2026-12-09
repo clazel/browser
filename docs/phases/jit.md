@@ -661,6 +661,27 @@ comparisons, bitwise ops, truthiness, moves, constants, forward jumps). New:
   axiom this crate does not add. Mixed int32 and double operands still
   exit.
 
+*Status (2026-12-09, sixth slice): the `f64` path is proven, under stated
+hypotheses.*
+- **Back ends (J.9):** `emit_cf_blob`'s refinement now covers programs with
+  `f64` ops, under a hypothesis per instruction set rather than an axiom:
+  `spec::fp_is_hw` (x86-64: LIR's `f64` operators are SSE's
+  `addsd`/`subsd`/`mulsd`/`divsd` as transcribed) and
+  `a64::spec::fp_is_hw_a64` (A64: `fadd` and the rest). LIR's `fbin` stays
+  one uninterpreted function; the two hypotheses are never combined, so
+  the NaN results that differ between the targets cannot make the proof
+  unsound, and making LIR's NaN results nondeterministic was not needed.
+  **Not proven:** that the two transcriptions agree with each other or
+  with IEEE 754.
+- **Front end (J.10):** the double fast path moved from the layout into the
+  per-op lowering (`lower::lower_dbl`; `Div` is now lowered), its test is
+  exactly `is_double`, and `front::dblops` proves it refines `step` under
+  `contract::lowers`' new antecedent `fp_is_number` (front modelling choice
+  9: on two doubles, LIR's `f64` operators are the Number operations up to
+  a NaN's bits). Hypothesis, not axiom: `clazel-jit` has no `axioms.rs`.
+  Mixed int32 and double operands still exit (next).
+- Test262: the same outcome three ways, no fault.
+
 ### J.11 Code cache, memory bounds, measurement, hostile pages (M)
 
 - Bound the code bytes per renderer. When the cache is full, evict and fall
