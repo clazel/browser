@@ -120,19 +120,21 @@
 //!   base was loaded and the index checked just before, and no jump lands
 //!   between ([`cfaccept::prot`]); every jump lands on a label or on a unit
 //!   start ([`cfjt`], [`cfbs`]).
-//! - **`f64` arithmetic in the control-flow back end: translated and
-//!   accepted, not refined.** `f64.add`, `sub`, `mul` and `div` have a
-//!   template (`movq` both operands to `xmm0`/`xmm1`, `addsd` and the rest,
-//!   `movq` back: [`templates::fp_mid`]); the emitter is proven equal to it,
-//!   and every blob that uses it is proven accepted by the validator, as
-//!   above. **No refinement is proven**, and none can be against today's LIR:
-//!   LIR's `f64_add` is one uninterpreted function for both instruction sets
-//!   (`clazel-lir`'s modelling choice 6), and x86-64 and A64 give different
-//!   NaNs for the same operands (the default NaN's sign), so no one function
-//!   is refined by both. The refinement statements are therefore about
-//!   programs without it ([`cfspec::refined`], [`spec::is_fop`]):
-//!   `emit_cf_blob` promises the refinement only for those. A refinement up
-//!   to the NaN's bits needs LIR's NaN made nondeterministic, as Wasm's is.
+//! - **`f64` arithmetic in the control-flow back end: refined under a
+//!   hypothesis.** `f64.add`, `sub`, `mul` and `div` have a template (`movq`
+//!   both operands to `xmm0`/`xmm1`, `addsd` and the rest, `movq` back:
+//!   [`templates::fp_mid`]); the emitter is proven equal to it, every blob
+//!   that uses it is proven accepted by the validator, as above, and it is
+//!   proven to refine LIR's instruction ([`proofs::lemma_fop_refines`],
+//!   [`fpmid::lemma_mid_fp`]) **under the hypothesis [`spec::fp_is_hw`]**:
+//!   LIR's uninterpreted `f64_add` and the rest (`clazel-lir`'s modelling
+//!   choice 6) read as `clazel-x64`'s `addsd` and the rest. One reading for
+//!   both instruction sets is impossible (their NaNs differ), so each states
+//!   its own (A64: `a64::spec::fp_is_hw_a64`); a hypothesis, not an axiom.
+//!   `emit_cf_blob` promises the refinement of a program without `f64`
+//!   arithmetic ([`cfspec::refined`]) outright, and of any program under
+//!   the hypothesis. **Not proven:** that the x86-64 and A64 transcriptions
+//!   of IEEE 754 agree except on a NaN's bits.
 //! - **Not done:**
 //!   - the corollary with `clazel-codecheck`'s confinement theorem (every
 //!     emitted blob, run from an accepted entry with the context invariant,
@@ -192,7 +194,7 @@
 //! - **Not covered by any template of the first slice:** the memory
 //!   instructions, structured control flow, `br_table` and `exit` with
 //!   operands (those are the second slice, above, for x86-64); `f64` arithmetic
-//!   (the control-flow back end has it, above, unrefined), comparison and
+//!   (the control-flow back end has it, above), comparison and
 //!   conversion; rotates (the subset
 //!   has no rotate instruction); a frame beyond 31 slots (it needs the
 //!   region frame and the bounds-check sequence on every access).
@@ -250,6 +252,7 @@ pub mod contract;
 pub mod emit;
 pub mod exit;
 pub mod flags;
+pub mod fpmid;
 pub mod front;
 pub mod governor;
 pub mod jitrt;

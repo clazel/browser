@@ -178,8 +178,8 @@ pub open spec fn fp_op_of(o: lir::FBin) -> x64::BinOp {
 }
 
 /// `movq xmm0, rax; movq xmm1, rcx; <op>sd xmm0, xmm1; movq rax, xmm0`: the
-/// `f64` operator on the bits in `rax` and `rcx`, result in `rax`. No
-/// refinement of it is proven ([`crate::spec::is_fop`]).
+/// `f64` operator on the bits in `rax` and `rcx`, result in `rax`. It
+/// refines LIR's under [`crate::spec::fp_is_hw`].
 pub open spec fn fp_mid(o: lir::FBin) -> Seq<x64::Instr> {
     seq![
         x64::Instr::MovqToXmm { dst: 0, src: rax() },

@@ -1182,6 +1182,117 @@ pub proof fn lemma_use_refines(
 {
 }
 
+/// An `f64` arithmetic instruction, under the hypothesis that LIR's `f64`
+/// operators are the processor's ([`fp_is_hw`]).
+#[verifier::rlimit(500)]
+pub proof fn lemma_case_bin_f64(
+    lay: lir::Layout,
+    cu: spec_fn(nat) -> nat,
+    a: lir::St,
+    a2: lir::St,
+    m: x64::State,
+    nl: nat,
+    h: nat,
+    o: lir::FBin,
+    fuel: nat,
+)
+    requires
+        fop_ok(Op::Bin(lir::BinOp::F64(o)), nl, h),
+        fp_is_hw(),
+        case_pre(lay, a, a2, m, nl, h, super::templates::tmpl(Op::Bin(lir::BinOp::F64(o)), nl, h), Op::Bin(lir::BinOp::F64(o))@, fuel),
+    ensures
+        super::contract::refines_post(
+            lay,
+            a2,
+            m,
+            nl,
+            super::templates::tmpl(Op::Bin(lir::BinOp::F64(o)), nl, h),
+            run_seq(cu, m, super::templates::tmpl(Op::Bin(lir::BinOp::F64(o)), nl, h)),
+        ),
+{
+    lemma_scratch_regs();
+    super::steps::lemma_abi_consts();
+    let t = (nl + h - 2) as nat;
+    match (a.stack[(h - 2) as int], a.stack[(h - 1) as int]) {
+        (lir::Val::F64(x), lir::Val::F64(y)) => {
+            let v = lir::Val::F64(lir::fbin(o, x, y));
+            assert(a2 == a.with_stack(lir::below(a.stack, 2).push(v)));
+            super::agree::lemma_agree_replace(a, a2, nl, h, 2, v);
+            let ls = seq![(rax(), t), (rcx(), t + 1)];
+            let mid = super::templates::fp_mid(o);
+            let w = lir::val_bits(v);
+            assert(super::templates::tmpl(Op::Bin(lir::BinOp::F64(o)), nl, h) == super::templates::shape(ls, mid, t));
+            lemma_loads_ok2(ls[0].0, t, ls[1].0, t + 1, nl, a.stack.len());
+            assert(slot_val(a, nl, t) == a.stack[(h - 2) as int]);
+            assert(slot_val(a, nl, t + 1) == a.stack[(h - 1) as int]);
+            assert(lir::fbin(o, x, y) == x64::dp_sse_add_sub_mul_div(super::templates::fp_op_of(o), x, y));
+            assert(super::skel::mid_prop(cu, a, nl, ls, mid, w)) by {
+                assert forall|s: x64::State| super::skel::mid_pre(a, nl, ls, mid, s) implies super::skel::mid_goal(
+                    cu,
+                    mid,
+                    w,
+                    s,
+                ) by {
+                    assert(s.rgf[ls[0].0 as int] as nat == x as nat);
+                    assert(s.rgf[ls[1].0 as int] as nat == y as nat);
+                    assert(s.rgf[0] == x);
+                    assert(s.rgf[1] == y);
+                    super::fpmid::lemma_mid_fp(cu, s, o, x, y);
+                }
+            }
+            super::skel::lemma_shape(cu, lay, a, a2, m, nl, ls, mid, t, w);
+        },
+        _ => {
+            assert(false);
+        },
+    }
+}
+
+/// **The refinement of an `f64` arithmetic instruction's template**, under
+/// the hypothesis that LIR's `f64` operators are the processor's
+/// ([`fp_is_hw`]): as [`lemma_op_refines`] for the others.
+pub proof fn lemma_fop_refines(op: Op, nl: nat, h: nat)
+    requires
+        fop_ok(op, nl, h),
+        fp_is_hw(),
+    ensures
+        super::contract::refines(op@, nl, h, super::templates::tmpl(op, nl, h)),
+{
+    assert forall|
+        lay: lir::Layout,
+        cu: spec_fn(nat) -> nat,
+        a: lir::St,
+        m: x64::State,
+        fuel: nat,
+    |
+        #![trigger lir::eval(lay, op@, a, fuel), run_seq(cu, m, super::templates::tmpl(op, nl, h))]
+        a.stack.len() == h && rel(lay, a, m, nl) && x64::canonical(m.rip + code_len(super::templates::tmpl(op, nl, h)))
+            implies match lir::eval(lay, op@, a, fuel) {
+        lir::Outcome::Normal(a2) => super::contract::refines_post(
+            lay,
+            a2,
+            m,
+            nl,
+            super::templates::tmpl(op, nl, h),
+            run_seq(cu, m, super::templates::tmpl(op, nl, h)),
+        ),
+        _ => true,
+    } by {
+        match lir::eval(lay, op@, a, fuel) {
+            lir::Outcome::Normal(a2) => {
+                assert(case_pre(lay, a, a2, m, nl, h, super::templates::tmpl(op, nl, h), op@, fuel));
+                match op {
+                    Op::Bin(lir::BinOp::F64(o)) => lemma_case_bin_f64(lay, cu, a, a2, m, nl, h, o, fuel),
+                    _ => {
+                        assert(false);
+                    },
+                }
+            },
+            _ => {},
+        }
+    }
+}
+
 /// **The refinement of every template of the slice.** An instruction with a
 /// template ([`op_ok`]) is refined by it ([`refines`]).
 #[verifier::rlimit(1000)]

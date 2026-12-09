@@ -340,8 +340,8 @@ pub open spec fn fp_instr(o: lir::FBin) -> isa::Instr {
 }
 
 /// `fmov d0, x0; fmov d1, x1; <op> d0, d0, d1; fmov x0, d0`: the `f64`
-/// operator on the bits in `x0` and `x1`, result in `x0`. No refinement of it
-/// is proven ([`crate::spec::is_fop`]).
+/// operator on the bits in `x0` and `x1`, result in `x0`. It refines LIR's
+/// under [`super::spec::fp_is_hw_a64`].
 pub open spec fn fp_mid(o: lir::FBin) -> Seq<isa::Instr> {
     seq![
         isa::Instr::FMovGen { to_fp: true, d: 0, n: x0() },

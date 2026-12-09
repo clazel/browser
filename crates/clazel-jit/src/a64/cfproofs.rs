@@ -65,7 +65,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
         csize(n, nl, h, offs.len()) <= max_size(),
         labels_fit(offs, csize(n, nl, h, offs.len())),
     ensures
-        refined(n) ==> cf_refines(n@, nl, h, offs, ctmpl(n, nl, h, offs)),
+        (refined(n) || fp_is_hw_a64()) ==> cf_refines(n@, nl, h, offs, ctmpl(n, nl, h, offs)),
         all_valid_instrs(ctmpl(n, nl, h, offs)),
     decreases n,
 {
@@ -76,7 +76,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
     match n {
         Node::Op(o) => {
             lemma_op_ok_agrees(o, nl, h);
-            if refined(n) {
+            if refined(n) || fp_is_hw_a64() {
                 lemma_op_cf(o, nl, h, offs);
             }
             super::tlemmas::lemma_tmpl_valid(o, nl, h);
@@ -110,7 +110,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
                     assert(ob.len() == d);
                     lemma_ctmpl_refines(*b, nl, h1, ob);
                     lemma_ctmpl_len(*a, nl, h, offs);
-                    if refined(n) {
+                    if refined(n) || fp_is_hw_a64() {
                         lemma_then(
                             *a,
                             *b,
@@ -129,7 +129,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
                     lemma_csize_then(*a, *b, nl, h, d);
                     lemma_fit_mono(offs, size, csize(*a, nl, h, d));
                     lemma_ctmpl_refines(*a, nl, h, offs);
-                    if refined(n) {
+                    if refined(n) || fp_is_hw_a64() {
                         lemma_then_dead(*a, nl, h, offs, ctmpl(*a, nl, h, offs));
                     }
                     assert(ctmpl(n, nl, h, offs) == ctmpl(*a, nl, h, offs) + ctmpl(
@@ -160,7 +160,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
             lemma_fit_cons(sb as int, offs, sb);
             lemma_ctmpl_refines(*b, nl, h, ob);
             lemma_ctmpl_len(*b, nl, h, ob);
-            if refined(n) {
+            if refined(n) || fp_is_hw_a64() {
                 lemma_block(*b, nl, h, offs, ctmpl(*b, nl, h, ob));
             }
         },
@@ -171,7 +171,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
             lemma_fit_mono(offs, size, sb);
             lemma_fit_cons(0, offs, sb);
             lemma_ctmpl_refines(*b, nl, h, ob);
-            if refined(n) {
+            if refined(n) || fp_is_hw_a64() {
                 lemma_loop(*b, nl, h, offs, ctmpl(*b, nl, h, ob));
             }
         },
@@ -201,7 +201,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
             }
             assert(if_offs_t(nl, h, offs, ct, ce) == ot);
             assert(if_offs_e(nl, h, offs, ct, ce) == oe);
-            if refined(n) {
+            if refined(n) || fp_is_hw_a64() {
                 lemma_if(*t, *e, nl, h, offs, ct, ce);
             }
             assert(ctmpl(n, nl, h, offs) == if_code(nl, h, ct, ce));

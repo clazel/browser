@@ -26,7 +26,7 @@ verus! {
 /// No instruction of a template is a jump or `ret`.
 pub proof fn lemma_tmpl_no_jumps(op: Op, nl: nat, h: nat)
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
     ensures
         no_jumps(crate::templates::tmpl(op, nl, h)),
 {
@@ -130,8 +130,20 @@ pub proof fn lemma_tmpl_no_jumps(op: Op, nl: nat, h: nat)
                             crate::templates::store_slot(t, rax()),
                         ]);
                     },
-                    lir::BinOp::F64(_) => {
-                        assert(false);
+                    lir::BinOp::F64(o) => {
+                        let mid = crate::templates::fp_mid(o);
+                        lemma_shape2(rax(), t, rcx(), t + 1, mid, t);
+                        lemma_ls_valid(0, t);
+                        lemma_ls_valid(1, t + 1);
+                        assert(code =~= seq![
+                            crate::templates::load_slot(rax(), t),
+                            crate::templates::load_slot(rcx(), t + 1),
+                            mid[0],
+                            mid[1],
+                            mid[2],
+                            mid[3],
+                            crate::templates::store_slot(t, rax()),
+                        ]);
                     },
                     lir::BinOp::F64Cmp(_) => {
                         assert(false);
@@ -401,12 +413,17 @@ pub proof fn lemma_preserved_to_r(lay: lir::Layout, m: x64::State, m2: x64::Stat
 #[verifier::rlimit(400)]
 pub proof fn lemma_op_cf(op: Op, nl: nat, h: nat, offs: Seq<int>)
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
+        is_fop(op) ==> fp_is_hw(),
     ensures
         cf_refines(op@, nl, h, offs, crate::templates::tmpl(op, nl, h)),
 {
     let code = crate::templates::tmpl(op, nl, h);
-    crate::proofs::lemma_op_refines(op, nl, h);
+    if op_ok(op, nl, h) {
+        crate::proofs::lemma_op_refines(op, nl, h);
+    } else {
+        crate::proofs::lemma_fop_refines(op, nl, h);
+    }
     lemma_tmpl_no_jumps(op, nl, h);
     assert forall|
         lay: lir::Layout,

@@ -1430,7 +1430,8 @@ fn encode_code(code: &[isa::Instr]) -> (bytes: Vec<u8>)
 }
 
 /// **Every emitted blob refines its program**, if the program has no `f64`
-/// arithmetic ([`refined`]). If the emitter answers with
+/// arithmetic ([`refined`]) or LIR's `f64` operators are the processor's
+/// ([`fp_is_hw_a64`]). If the emitter answers with
 /// `bytes`, the encoded body is [`ctmpl`] of the program with the return label
 /// at its end, which refines it.
 pub proof fn lemma_emitted_refines(n: Node, nl: usize, exit_code: u16, bytes: Seq<u8>)
@@ -1440,7 +1441,7 @@ pub proof fn lemma_emitted_refines(n: Node, nl: usize, exit_code: u16, bytes: Se
         cf_prog_ok(n, nl as nat),
         exists|body: Seq<isa::Instr>|
             #![trigger all_valid_instrs(body)]
-            all_valid_instrs(body) && (refined(n) ==> cf_refines(
+            all_valid_instrs(body) && ((refined(n) || fp_is_hw_a64()) ==> cf_refines(
                 n@,
                 nl as nat,
                 0,

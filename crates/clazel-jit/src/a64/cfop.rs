@@ -183,7 +183,7 @@ pub proof fn lemma_mids_no_jumps()
 /// No instruction of a template is a branch or `ret`.
 pub proof fn lemma_tmpl_no_jumps(op: Op, nl: nat, h: nat)
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
     ensures
         no_jumps(tmpl(op, nl, h)),
 {
@@ -230,8 +230,12 @@ pub proof fn lemma_tmpl_no_jumps(op: Op, nl: nat, h: nat)
                 lir::BinOp::I64Cmp(c) => {
                     lemma_shape_no_jumps(ls, cmp_mid(c, isa::Width::W64), t);
                 },
-                lir::BinOp::F64(_) => {
-                    assert(false);
+                lir::BinOp::F64(o) => {
+                    let fm = fp_mid(o);
+                    assert forall|k: int| 0 <= k < fm.len() implies !is_jump(#[trigger] fm[k]) by {
+                        assert(k == 0 || k == 1 || k == 2 || k == 3);
+                    }
+                    lemma_shape_no_jumps(ls, fm, t);
                 },
                 lir::BinOp::F64Cmp(_) => {
                     assert(false);
@@ -303,12 +307,17 @@ pub proof fn lemma_preserved_to_r(lay: lir::Layout, m: isa::State, m2: isa::Stat
 #[verifier::rlimit(400)]
 pub proof fn lemma_op_cf(op: Op, nl: nat, h: nat, offs: Seq<int>)
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
+        crate::spec::is_fop(op) ==> fp_is_hw_a64(),
     ensures
         cf_refines(op@, nl, h, offs, tmpl(op, nl, h)),
 {
     let code = tmpl(op, nl, h);
-    super::proofs::lemma_op_refines(op, nl, h);
+    if op_ok(op, nl, h) {
+        super::proofs::lemma_op_refines(op, nl, h);
+    } else {
+        super::proofs::lemma_fop_refines(op, nl, h);
+    }
     lemma_tmpl_no_jumps(op, nl, h);
     assert forall|
         lay: lir::Layout,

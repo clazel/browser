@@ -90,12 +90,14 @@
 //!   [`cfaccept`]: an exit sequence of 3, the bounds-check sequence of 7,
 //!   single instructions), the scan over them ([`cfuacc`], [`cfuacc2`],
 //!   [`cfsimple`]), and where branches land ([`cfjt`], [`cfbs`]).
-//! - **`f64` arithmetic: translated and accepted, not refined.** As on
-//!   x86-64 (see the crate header): `fmov` both operands to `d0`/`d1`,
-//!   `fadd` and the rest, `fmov` back ([`templates::fp_mid`]); the emitter
-//!   and the validator's acceptance are proven, the refinement is not, and
-//!   [`cfproofs::lemma_ctmpl_refines`] states it for
-//!   [`crate::cfspec::refined`] programs only.
+//! - **`f64` arithmetic: refined under a hypothesis.** As on x86-64 (see
+//!   the crate header): `fmov` both operands to `d0`/`d1`, `fadd` and the
+//!   rest, `fmov` back ([`templates::fp_mid`]); the emitter, the
+//!   validator's acceptance and the refinement ([`proofs::lemma_fop_refines`],
+//!   [`fpmid::lemma_mid_fp`]) are proven, the last under
+//!   [`spec::fp_is_hw_a64`] (LIR's `f64` operators read as `FPAdd` and the
+//!   rest), a hypothesis of [`cfproofs::lemma_ctmpl_refines`] for programs
+//!   that are not [`crate::cfspec::refined`].
 //! - **Not done:** blocks with parameters or results; `f64` comparison and
 //!   conversion; rotates; a frame beyond 31 slots.
 //!
@@ -106,7 +108,7 @@
 //!   generated programs), not proven; the control-flow emitter is proven
 //!   above.
 //! - **Not covered by any template of the first slice:** `f64` arithmetic
-//!   (the control-flow back end has it, unrefined, above), comparison and
+//!   (the control-flow back end has it, above), comparison and
 //!   conversion; rotates (`clazel-a64`'s subset has no `RORV`); a frame beyond 31
 //!   slots (it needs the region frame and the bounds-check sequence on every
 //!   access).
@@ -154,6 +156,7 @@ pub mod contract;
 pub mod emit;
 pub mod exit;
 pub mod flags;
+pub mod fpmid;
 pub mod intops;
 pub mod memlemmas;
 pub mod mid;
