@@ -18,7 +18,10 @@
 //!   `pc`, and the op there is `op` (so the host's handler call reads the same
 //!   op), and
 //! - the handlers are complete at `s` ([`handler_complete`], the one
-//!   hypothesis about code outside this crate, modelling choice 8),
+//!   hypothesis about code outside this crate, modelling choice 8), and
+//!   LIR's `f64` operators are the Number operations on doubles
+//!   ([`fp_is_number`], the one hypothesis relating the two semantics'
+//!   uninterpreted roundings, modelling choice 9),
 //!
 //! then for every amount of fuel from [`lower_fuel`], LIR's `eval` of `code`
 //! has an outcome [`outcome_refines`] allows: fall through, branch or exit,
@@ -55,7 +58,7 @@ pub open spec fn lowers(c: js::Code, op: js::Op, pc: nat, lbl: nat, code: lir::I
         #![trigger lir::eval(lay, code, st, fuel), rel(lay, s, st)]
         fuel >= lower_fuel() && rel(lay, s, st) && st.stack == Seq::<lir::Val>::empty()
             && js::state_wf(s) && js::cur_code(s) == c && s.pc == pc && js::fetch(s) == op
-            && handler_complete(s, op) ==> outcome_refines(
+            && handler_complete(s, op) && fp_is_number() ==> outcome_refines(
             lay,
             s,
             op,
