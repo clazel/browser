@@ -13,7 +13,7 @@ use crate::arena_d::{Derivation, check_derivation_canon};
 use crate::ast::{Ast, Node, NodeKind};
 pub use crate::early::EvalContext;
 use crate::parser::Parser;
-use crate::spec::SourceGoal;
+use crate::spec::{MAX_DEPTH, SourceGoal};
 
 /// Whether parsing and compiling stay on the calling thread. See [`set_inline`].
 static INLINE: AtomicBool = AtomicBool::new(false);
@@ -70,7 +70,49 @@ pub fn parse_checked_early(
     src: &[u32],
     goal: SourceGoal,
 ) -> Result<(Ast, Derivation, Derivation), ParseError> {
-    parse_checked_in(src, goal, &EvalContext::default())
+    parse_checked_in(src, goal, &EvalContext::default(), MAX_DEPTH)
+}
+
+/// [`parse`], with the embedder's nesting limit (phase-7.md 7.19): a tree
+/// higher than `max_height` (or than [`MAX_DEPTH`], whichever is smaller) is
+/// [`ParseError::TooDeep`]. The recursion stops at that limit too, so the
+/// host stack a parse takes, and the stack the early errors and the compiler
+/// take over the tree, are bounded by `max_height`: an embedder that parses
+/// inline ([`set_inline`]) on a small stack chooses a limit that stack holds.
+pub fn parse_within(src: &[u32], goal: SourceGoal, max_height: usize) -> Result<Ast, ParseError> {
+    parse_checked_in(src, goal, &EvalContext::default(), max_height).map(|(ast, _, _)| ast)
+}
+
+/// [`parse_eval`] with the embedder's nesting limit, as [`parse_within`].
+pub fn parse_eval_within(
+    src: &[u32],
+    cx: &EvalContext,
+    max_height: usize,
+) -> Result<Ast, ParseError> {
+    parse_checked_in(src, SourceGoal::Script, cx, max_height).map(|(ast, _, _)| ast)
+}
+
+/// The height of a parsed tree: the most nodes on a path from the root to a
+/// leaf, which is what [`MAX_DEPTH`] bounds. Every child comes before its
+/// parent in the arena, so one pass in order sees each child first; there is
+/// no recursion, so the host stack does not depend on the tree.
+pub fn height(ast: &Ast) -> usize {
+    let mut heights: Vec<usize> = Vec::with_capacity(ast.nodes.len());
+    for node in &ast.nodes {
+        let below = node
+            .children
+            .iter()
+            .filter_map(|&c| usize::try_from(c).ok().and_then(|c| heights.get(c)))
+            .copied()
+            .max()
+            .unwrap_or(0);
+        heights.push(below.saturating_add(1));
+    }
+    usize::try_from(ast.root)
+        .ok()
+        .and_then(|r| heights.get(r))
+        .copied()
+        .unwrap_or(0)
 }
 
 /// Parses `src` as eval code (ECMA-262 §19.2.1.1 PerformEval step 11.a: "Let
@@ -83,22 +125,23 @@ pub fn parse_checked_early(
 /// caller: this entry is only tested (`tests/parser.rs`), as the early errors
 /// are.
 pub fn parse_eval(src: &[u32], cx: &EvalContext) -> Result<Ast, ParseError> {
-    parse_checked_in(src, SourceGoal::Script, cx).map(|(ast, _, _)| ast)
+    parse_checked_in(src, SourceGoal::Script, cx, MAX_DEPTH).map(|(ast, _, _)| ast)
 }
 
 fn parse_checked_in(
     src: &[u32],
     goal: SourceGoal,
     cx: &EvalContext,
+    max_height: usize,
 ) -> Result<(Ast, Derivation, Derivation), ParseError> {
     // Recursion is bounded by `MAX_DEPTH` nested nodes, each a few frames; a
     // thread with room for that is cheaper than a stack overflow. Short
     // sources cannot nest that deep.
     const SMALL: usize = 64;
     if src.len() <= SMALL || inline() {
-        return parse_inner(src, goal, cx);
+        return parse_inner(src, goal, cx, max_height);
     }
-    let run = || parse_inner(src, goal, cx);
+    let run = || parse_inner(src, goal, cx, max_height);
     note_big_stack_thread();
     std::thread::scope(|s| {
         match std::thread::Builder::new()
@@ -116,9 +159,12 @@ fn parse_inner(
     src: &[u32],
     goal: SourceGoal,
     cx: &EvalContext,
+    max_height: usize,
 ) -> Result<(Ast, Derivation, Derivation), ParseError> {
     let module = goal == SourceGoal::Module;
+    let max_height = max_height.min(MAX_DEPTH);
     let mut p = Parser::new(src, module)?;
+    p.max_nest = max_height.saturating_mul(4);
     let root = p.parse_program()?;
     if p.reachable_bad(root) {
         return Err(ParseError::Syntax);
@@ -127,6 +173,9 @@ fn parse_inner(
     // The arena check first: it bounds the height, which bounds the recursion of
     // the early errors.
     let ast = crate::check::finish(nodes, src.len())?;
+    if max_height < MAX_DEPTH && height(&ast) > max_height {
+        return Err(ParseError::TooDeep);
+    }
     crate::early::check_in(src, &ast, module, cx)?;
     let mut gaps = vec![crate::spec::Ins::None; p.rec.len().saturating_add(1)];
     for (at, ins) in p.gap_events.iter() {

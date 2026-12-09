@@ -483,7 +483,7 @@ impl Vm {
             }
             p = self.heap.proto_of(p).unwrap_or(Value::NULL);
         }
-        Err(Abrupt::Internal("prototype chain too long"))
+        Err(Abrupt::Internal(crate::heap::PROTO_CHAIN_TOO_LONG))
     }
 
     /// `[[DefineOwnProperty]]` (P, Desc) of an object: for an Array exotic

@@ -121,6 +121,7 @@ impl From<HeapError> for Abrupt {
     fn from(e: HeapError) -> Self {
         match e {
             HeapError::Corrupt => Abrupt::Internal("heap invariant"),
+            HeapError::ChainTooLong => Abrupt::Internal(crate::heap::PROTO_CHAIN_TOO_LONG),
             _ => Abrupt::OutOfMemory,
         }
     }
@@ -742,10 +743,15 @@ impl Vm {
     }
 
     /// `r`, with [`Abrupt::OutOfMemory`] turned into the `RangeError` that
-    /// reports the heap limit ([`Vm::heap_limit_error`]).
+    /// reports the heap limit ([`Vm::heap_limit_error`]), and a prototype
+    /// chain too long to walk ([`crate::heap::PROTO_CHAIN_TOO_LONG`]) into a
+    /// `RangeError` too.
     pub(crate) fn report_heap_limit<T>(&mut self, r: Result<T, Abrupt>) -> Result<T, Abrupt> {
         match r {
             Err(Abrupt::OutOfMemory) => Err(self.heap_limit_error()),
+            Err(Abrupt::Internal(why)) if why == crate::heap::PROTO_CHAIN_TOO_LONG => {
+                Err(self.range_error(why))
+            }
             other => other,
         }
     }
