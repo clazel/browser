@@ -61,13 +61,36 @@ pub fn is_javascript_url(url: &str) -> bool {
     clazel_web::scripting::javascript_url::is_javascript_url(url)
 }
 
-/// The engine's limits for a page: the renderer's heap and stack (item 7.19
-/// states them; these are generous stand-ins, never unlimited).
+/// The engine's limits for a page (phase-7.md 7.19; the README's "Limits"
+/// table states each with its error). Every field is named, so a limit the
+/// engine adds must be chosen here.
+///
+/// The renderer parses and compiles on its main thread
+/// (`clazel_js::set_inline_parsing`), whose stack is the platform's (8 MiB
+/// on Linux and macOS), so `native_depth` and `nesting_depth` are chosen
+/// for that stack in an unoptimised build, the larger user of it: a parse
+/// takes up to about 32 KiB a level of `nesting_depth` there, and a native
+/// call about 40 KiB. The deepest script among the vendored test suites and
+/// fixture sites (React's TodoMVC bundle) is 55 levels high.
 pub fn limits() -> Limits {
     Limits {
         heap_bytes: 512 << 20,
         value_stack_bytes: 8 << 20,
-        ..Limits::unlimited()
+        native_depth: 32,
+        code_bytes: 64 << 20,
+        regexp_backtrack_entries: 1 << 20,
+        nesting_depth: 128,
+    }
+}
+
+/// The event loop's limits for a page (phase-7.md 7.19): pending timers,
+/// queued tasks and queued microtasks. Past them `setTimeout`,
+/// `setInterval` and `queueMicrotask` throw a `RangeError`.
+pub fn loop_limits() -> clazel_web::event_loop::Limits {
+    clazel_web::event_loop::Limits {
+        max_timers: 1 << 16,
+        max_tasks: 1 << 16,
+        max_microtasks: 1 << 20,
     }
 }
 
@@ -285,6 +308,9 @@ impl Scripts {
             arena,
         )
         .map_err(|e| RunError::Engine(e.to_string()))?;
+        let mut page = page;
+        page.set_event_loop_limits(loop_limits())
+            .map_err(|e| RunError::Engine(e.to_string()))?;
         Ok(Scripts {
             page,
             link,

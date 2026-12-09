@@ -132,9 +132,9 @@ fn main() -> ExitCode {
     // be killed with `SIGSYS`): it works on this thread's stack. A thread made
     // before the sandbox does not work either: `unshare(USER)` fails in a
     // multithreaded process, and `clone` with `CLONE_THREAD` fails after
-    // `unshare(PID)` (README: "Threads"). A source nested at the parser's
-    // limit may need more than this stack: that overflow ends this renderer
-    // (a tab), inside the sandbox.
+    // `unshare(PID)`. The parse stops at the page's `nesting_depth`
+    // (`page::scripts::limits`), which is chosen for this thread's stack
+    // (README, "Limits").
     clazel_js::set_inline_parsing(true);
     // First act, before a byte is read: fail closed.
     if let Err(failure) = clazel_renderer::sandbox::enter() {
