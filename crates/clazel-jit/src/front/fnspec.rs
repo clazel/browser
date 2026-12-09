@@ -33,23 +33,36 @@
 //!    label the per-op lowering takes. The innermost block holds the
 //!    **dispatch**: a `br_table` on the resume index ([`dispatch`]), so that
 //!    entering the body with resume index `i` runs segment `i`.
-//! 10. **Compiled code never jumps backward.** A jump whose target is not
-//!     after it (and `Loop`, which also reads the termination flag) is not
-//!     compiled: it is a *stop* ([`stop_code_of`]), an exit that the host
-//!     answers by running that op in the interpreter, which then re-enters at
-//!     the target, a start. So the body has no `loop`, every run of it ends,
-//!     and the termination check of `Loop` stays the interpreter's (a later
-//!     slice compiles loops). An op this crate does not lower
-//!     ([`super::lower::lowered`]) is a stop too, and so is a handler op,
-//!     whose lowering would be its exit and nothing else.
+//! 10. **Compiled code jumps backward only at a `Loop` back-edge, and only
+//!     while it has fuel.** The whole body is one LIR `loop` ([`fn_body`]).
+//!     A `Loop` op whose target is not after it is compiled as a *back-edge*
+//!     ([`back_edge`]): if the fuel local ([`fuel_local`]) is zero it is a
+//!     stop at the `Loop` op itself; otherwise it takes one from the fuel,
+//!     sets the resume index to the target's ([`resume_index`]) and branches
+//!     to the body's loop ([`loop_label`]), whose dispatch then runs the
+//!     target's segment. Every other backward jump is a stop ([`stop_code_of`]),
+//!     an exit that the host answers by running that op in the interpreter,
+//!     which then re-enters at the target, a start. So every run of the body
+//!     ends: it takes at most as many back-edges as the fuel it was entered
+//!     with, and between two of them it only moves forward. The host enters
+//!     with no more fuel than the interpreter's own step budget allows, and
+//!     with none when the termination flag is set; it charges the back-edges
+//!     the code took to the function's counter and the budget, as the
+//!     interpreter's `Loop` would have, and the `Loop` the code stops at runs
+//!     in the interpreter, which checks the flag there (phase-7.md, "Limits
+//!     and stopping"). An op this crate does not lower
+//!     ([`super::lower::lowered`]) is a stop, and so is a handler op, whose
+//!     lowering would be its exit and nothing else.
 //! 11. **The host learns where the code stopped from local 4.** Every op
 //!     that is not [`straight`] first sets local [`pc_local`] to its own
 //!     `pc` (an `i64`). Whatever exit it then takes (its handler's, or a
 //!     stop), the host reads the `pc` there and runs that op in the
 //!     interpreter: an exit's own operand (modelling choice 7) is at a stack
 //!     height only the compiler knows, so it is not used. So a function has
-//!     [`fn_nlocals`] locals: [`super::spec::nlocals`]'s four, the `pc`, and
-//!     the resume index (local [`resume_local`]), which only the host writes.
+//!     [`fn_nlocals`] locals: [`super::spec::nlocals`]'s four, the `pc`, the
+//!     resume index (local [`resume_local`]), which the host writes and a
+//!     back-edge sets, and the fuel (local [`fuel_local`], modelling choice
+//!     10), which the host writes and a back-edge decrements.
 //! 12. **Exit types are erased.** The executable instruction type
 //!     ([`crate::cfspec::Node`]) gives every operand of an `exit` the type
 //!     `i64`, where [`super::lower::exit_ins`] says `i32`. LIR's `eval` reads
@@ -92,9 +105,15 @@ pub open spec fn resume_local() -> nat {
     5
 }
 
+/// The local that holds the back-edges the code may still take
+/// (modelling choice 10).
+pub open spec fn fuel_local() -> nat {
+    6
+}
+
 /// The number of locals of a compiled function.
 pub open spec fn fn_nlocals() -> nat {
-    6
+    7
 }
 
 /// The exit code of a stop (modelling choice 10).
@@ -190,6 +209,13 @@ pub open spec fn fwd_label(c: js::Code, pc: nat, t: nat) -> nat {
     (starts_below(c, t) - starts_below(c, pc + 1)) as nat
 }
 
+/// The label, from the top level of the op at `pc`'s code, of the body's
+/// `loop` ([`fn_body`]): every block of a start after `pc`'s segment is left
+/// on the way.
+pub open spec fn loop_label(c: js::Code, pc: nat) -> nat {
+    (nstarts(c) - starts_below(c, pc + 1)) as nat
+}
+
 // ============================================================================
 // Section: the code of one op
 // ============================================================================
@@ -212,9 +238,51 @@ pub open spec fn stop_code_of() -> nat {
     stop_code()
 }
 
-/// The code of the op at `pc` of `c`: its lowering, with the label of its
-/// jump's target, after setting the `pc` local unless it is [`straight`];
-/// or a stop.
+/// The op at `pc` is a `Loop` back-edge: its target is not after it
+/// (modelling choice 10).
+pub open spec fn is_back_edge(op: js::Op, pc: nat) -> bool {
+    match op {
+        js::Op::Loop { target } => target <= pc,
+        _ => false,
+    }
+}
+
+/// The target of a jump op, `0` for any other.
+pub open spec fn lbl_target(op: js::Op) -> nat {
+    match jump_target(op) {
+        Some(t) => t,
+        None => 0,
+    }
+}
+
+/// The code of a back-edge at `pc` to the start `t` (modelling choice 10):
+/// set the `pc` local; with no fuel left, a stop (the interpreter runs the
+/// `Loop`); otherwise take one from the fuel, set the resume index to `t`'s,
+/// and branch to the body's loop, whose dispatch runs `t`'s segment.
+pub open spec fn back_edge(c: js::Code, pc: nat, t: nat) -> lir::Instr {
+    super::run::chain(
+        seq![
+            set_local(pc_local(), pc as u64),
+            lir::Instr::LocalGet(fuel_local()),
+            lir::Instr::Un(lir::UnOp::I64Eqz),
+            lir::Instr::If(
+                super::lower::bt0(),
+                Box::new(lir::Instr::Exit(stop_code(), seq![])),
+                Box::new(lir::Instr::Nop),
+            ),
+            lir::Instr::LocalGet(fuel_local()),
+            super::lower::i64c(1),
+            lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Sub)),
+            lir::Instr::LocalSet(fuel_local()),
+            set_local(resume_local(), resume_index(c, t) as u64),
+            lir::Instr::Br(loop_label(c, pc)),
+        ],
+    )
+}
+
+/// The code of the op at `pc` of `c`: a back-edge ([`back_edge`]); or its
+/// lowering, with the label of its jump's target, after setting the `pc`
+/// local unless it is [`straight`]; or a stop.
 pub open spec fn op_code(c: js::Code, pc: nat) -> lir::Instr
     recommends
         pc < c.ops.len(),
@@ -224,7 +292,9 @@ pub open spec fn op_code(c: js::Code, pc: nat) -> lir::Instr
         Some(t) => fwd_label(c, pc, t),
         None => 0,
     };
-    if !inline(op, pc) {
+    if is_back_edge(op, pc) {
+        back_edge(c, pc, lbl_target(op))
+    } else if !inline(op, pc) {
         stop_ins(pc)
     } else if straight(op) {
         super::lower::lower(c, op, pc, lbl)
@@ -310,10 +380,14 @@ proof fn block_of_decreases(c: js::Code, p: nat) {
     }
 }
 
-/// **The body of the compiled function**: the blocks of every start below
+/// **The body of the compiled function**: a `loop` (the target of every
+/// back-edge, modelling choice 10) around the blocks of every start below
 /// the end, then the end's segment (a stop at `n`).
 pub open spec fn fn_body(c: js::Code) -> lir::Instr {
-    super::run::then(block_of(c, c.ops.len()), seg_code(c, c.ops.len()))
+    lir::Instr::Loop(
+        super::lower::bt0(),
+        Box::new(super::run::then(block_of(c, c.ops.len()), seg_code(c, c.ops.len()))),
+    )
 }
 
 /// The resume index the host enters with to run from start `p`.
