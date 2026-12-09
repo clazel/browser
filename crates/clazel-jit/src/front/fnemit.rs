@@ -583,6 +583,7 @@ fn lower_jump(jf: bool, cond: u32, lbl: usize, h: u32, pc: u32) -> Option<Node> 
 const H_ADD: u32 = 0;
 const H_SUB: u32 = 1;
 const H_MUL: u32 = 2;
+const H_DIV: u32 = 3;
 const H_NEG: u32 = 6;
 const H_INC: u32 = 7;
 const H_DEC: u32 = 8;
@@ -673,9 +674,16 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
             v.extend(nullish_rest(true, lbl));
             Some(chain(v))
         }
-        Instr::Add { dst, a, b } => lower_arith(0, dst, a, b, H_ADD, pc),
-        Instr::Sub { dst, a, b } => lower_arith(1, dst, a, b, H_SUB, pc),
-        Instr::Mul { dst, a, b } => lower_arith(2, dst, a, b, H_MUL, pc),
+        Instr::Add { dst, a, b } => {
+            lower_dbl(FBin::Add, dst, a, b, lower_arith(0, dst, a, b, H_ADD, pc)?)
+        }
+        Instr::Sub { dst, a, b } => {
+            lower_dbl(FBin::Sub, dst, a, b, lower_arith(1, dst, a, b, H_SUB, pc)?)
+        }
+        Instr::Mul { dst, a, b } => {
+            lower_dbl(FBin::Mul, dst, a, b, lower_arith(2, dst, a, b, H_MUL, pc)?)
+        }
+        Instr::Div { dst, a, b } => lower_dbl(FBin::Div, dst, a, b, chain(exit_ins(H_DIV, pc))),
         Instr::Lt { dst, a, b } => lower_bin(cmp_val(0), dst, a, b, H_LT, pc),
         Instr::Le { dst, a, b } => lower_bin(cmp_val(1), dst, a, b, H_LE, pc),
         Instr::Gt { dst, a, b } => lower_bin(cmp_val(2), dst, a, b, H_GT, pc),
@@ -700,21 +708,10 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
 }
 
 // ----------------------------------------------------------------------------
-// `fnspec`: the double fast path (modelling choice 14).
+// `lower`: the double fast path (the front end's modelling choice 9).
 // ----------------------------------------------------------------------------
 
-/// `fnspec::dbl_op`.
-fn dbl_op(i: &Instr) -> Option<(FBin, u32, u32, u32)> {
-    match *i {
-        Instr::Add { dst, a, b } => Some((FBin::Add, dst, a, b)),
-        Instr::Sub { dst, a, b } => Some((FBin::Sub, dst, a, b)),
-        Instr::Mul { dst, a, b } => Some((FBin::Mul, dst, a, b)),
-        Instr::Div { dst, a, b } => Some((FBin::Div, dst, a, b)),
-        _ => None,
-    }
-}
-
-/// `fnspec::dbl_test`.
+/// `lower::dbl_test`.
 fn dbl_test(x: usize) -> Vec<Node> {
     vec![
         local_get(x),
@@ -722,10 +719,20 @@ fn dbl_test(x: usize) -> Vec<Node> {
         bin64(IBin::ShrU),
         i64c(0xFFF9),
         cmp64(ICmp::LtU),
+        local_get(x),
+        i64c(0x7FFF_FFFF_FFFF_FFFF),
+        bin64(IBin::And),
+        i64c(0x7FF0_0000_0000_0000),
+        cmp64(ICmp::LeU),
+        local_get(x),
+        i64c(CANON_NAN),
+        cmp64(ICmp::Eq),
+        bin32(IBin::Or),
+        bin32(IBin::And),
     ]
 }
 
-/// `fnspec::dbl_val`.
+/// `lower::dbl_val`.
 fn dbl_val(f: FBin) -> Vec<Node> {
     vec![
         local_get(1),
@@ -746,7 +753,7 @@ fn dbl_val(f: FBin) -> Vec<Node> {
     ]
 }
 
-/// `fnspec::dbl_try`.
+/// `lower::dbl_try`.
 fn dbl_try(f: FBin, dst: u32, a: u32, b: u32) -> Option<Node> {
     let mut store = store_ins(reg_off(dst)?, dbl_val(f));
     store.push(Node::Br(1));
@@ -758,14 +765,9 @@ fn dbl_try(f: FBin, dst: u32, a: u32, b: u32) -> Option<Node> {
     Some(chain(v))
 }
 
-/// `fnspec::dbl_code`, with `rest` the op's lowering (`None`: a stop).
-fn dbl_code(i: &Instr, pc: u32, rest: Option<Node>) -> Option<Node> {
-    let (f, dst, a, b) = dbl_op(i)?;
-    let rest = rest.unwrap_or(Node::Exit(STOP_CODE, 0));
-    Some(then(
-        set_local(PC_LOCAL, u64::from(pc)),
-        Node::Block(Box::new(then(dbl_try(f, dst, a, b)?, rest))),
-    ))
+/// `lower::lower_dbl`.
+fn lower_dbl(f: FBin, dst: u32, a: u32, b: u32, rest: Node) -> Option<Node> {
+    Some(Node::Block(Box::new(then(dbl_try(f, dst, a, b)?, rest))))
 }
 
 /// `fnspec::set_local`.
@@ -896,10 +898,6 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
         } else {
             None
         };
-        if dbl_op(i).is_some() {
-            // A register out of reach is a stop, as for any other op.
-            return Some(dbl_code(i, pc, lowered).unwrap_or_else(|| stop_ins(pc)));
-        }
         Some(match lowered {
             None => stop_ins(pc),
             Some(l) if straight(i) => l,
@@ -912,7 +910,6 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
                 && ops.get(p).is_some_and(|i| {
                     let pc = u32::try_from(p).unwrap_or(u32::MAX);
                     is_back_edge(i, pc)
-                        || dbl_op(i).is_some()
                         || (jump_target(i).is_none_or(|t| t > pc)
                             && !matches!(i, Instr::Loop { .. })
                             && lower(i, pc, 0, konst).is_some())

@@ -188,6 +188,28 @@ fn double_arithmetic_runs_in_compiled_code() -> Result<(), String> {
     Ok(())
 }
 
+/// The double fast path's edge cases give the interpreter's bits: a NaN
+/// result (made canonical), infinities, `-0`, and int32 and mixed operands,
+/// which take the int32 lowering or exit.
+#[test]
+fn double_edge_cases_match_the_interpreter() -> Result<(), String> {
+    let src = "function f(n) { var z = 0.5 - 0.5; var nz = -0.5 * z; var inf = 1.5 / z; var acc = 0; \
+               for (var i = 0; i < n; i++) { var a = inf - inf; var b = nz * 2.5; var c = 1.5 / nz; \
+               var d = 3 / 2; var e = (i + 0.25) * 2; var g = 7 - 0.5; var h = a + b; \
+               acc = acc + (b / -inf) + c / inf + d + e + g + (h === h ? 1 : 0); } \
+               return [a, b, c, acc, 1 / b, inf * z]; } var t = f(3000); \
+               var r = '' + t[0] + ',' + t[2] + ',' + t[3] + ',' + t[4] + ',' + t[5];";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if st.faults != 0 || st.compiled == 0 {
+        return Err(format!("did not run compiled: {st:?}"));
+    }
+    Ok(())
+}
+
 /// A loop longer than one entry's fuel: compiled code stops at the
 /// back-edge every `FUEL_PER_ENTRY` turns, the interpreter runs that `Loop`,
 /// and the code is entered again.

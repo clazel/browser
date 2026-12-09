@@ -394,12 +394,96 @@ pub proof fn lemma_un_g(k: nat, va: u64)
 }
 
 /// The value block's trace, for one op (the case split is by `k`, one lemma
-/// each, so that every proof stays small). The resource limit is raised: the
-/// four blocks are nine instructions each and `k` is symbolic.
-#[verifier::rlimit(100)]
+/// each with `k` fixed, so that every proof stays small; the resource limit
+/// of each is raised, as its block is nine instructions).
 pub proof fn lemma_un_val_trace_k(lay: lir::Layout, k: nat, st1: lir::St, xa: u64)
     requires
         k <= 3,
+        st1.locals.len() == nlocals(),
+        st1.locals[1] == lir::Val::I64(xa),
+    ensures
+        super::run::exec(lay, un_val(k), st1) == lir::Outcome::Normal(
+            st1.with_stack(
+                st1.stack.push(lir::Val::I64(un_word(k, super::arith::sext(super::arith::lo32(xa))))),
+            ),
+        ),
+{
+    if k == 0 {
+        lemma_un_val_trace_0(lay, k, st1, xa);
+    } else if k == 1 {
+        lemma_un_val_trace_1(lay, k, st1, xa);
+    } else if k == 2 {
+        lemma_un_val_trace_2(lay, k, st1, xa);
+    } else {
+        lemma_un_val_trace_3(lay, k, st1, xa);
+    }
+}
+
+/// [`lemma_un_val_trace_k`] for `k == 0`.
+#[verifier::rlimit(100)]
+pub proof fn lemma_un_val_trace_0(lay: lir::Layout, k: nat, st1: lir::St, xa: u64)
+    requires
+        k == 0,
+        st1.locals.len() == nlocals(),
+        st1.locals[1] == lir::Val::I64(xa),
+    ensures
+        super::run::exec(lay, un_val(k), st1) == lir::Outcome::Normal(
+            st1.with_stack(
+                st1.stack.push(lir::Val::I64(un_word(k, super::arith::sext(super::arith::lo32(xa))))),
+            ),
+        ),
+{
+    broadcast use super::blocks::lemma_below_push1, super::blocks::lemma_below_push2, super::blocks::lemma_drop_last_push;
+
+    super::arith::lemma_sx(super::arith::lo32(xa));
+    reveal_with_fuel(super::run::exec, 10);
+}
+
+/// [`lemma_un_val_trace_k`] for `k == 1`.
+#[verifier::rlimit(100)]
+pub proof fn lemma_un_val_trace_1(lay: lir::Layout, k: nat, st1: lir::St, xa: u64)
+    requires
+        k == 1,
+        st1.locals.len() == nlocals(),
+        st1.locals[1] == lir::Val::I64(xa),
+    ensures
+        super::run::exec(lay, un_val(k), st1) == lir::Outcome::Normal(
+            st1.with_stack(
+                st1.stack.push(lir::Val::I64(un_word(k, super::arith::sext(super::arith::lo32(xa))))),
+            ),
+        ),
+{
+    broadcast use super::blocks::lemma_below_push1, super::blocks::lemma_below_push2, super::blocks::lemma_drop_last_push;
+
+    super::arith::lemma_sx(super::arith::lo32(xa));
+    reveal_with_fuel(super::run::exec, 10);
+}
+
+/// [`lemma_un_val_trace_k`] for `k == 2`.
+#[verifier::rlimit(100)]
+pub proof fn lemma_un_val_trace_2(lay: lir::Layout, k: nat, st1: lir::St, xa: u64)
+    requires
+        k == 2,
+        st1.locals.len() == nlocals(),
+        st1.locals[1] == lir::Val::I64(xa),
+    ensures
+        super::run::exec(lay, un_val(k), st1) == lir::Outcome::Normal(
+            st1.with_stack(
+                st1.stack.push(lir::Val::I64(un_word(k, super::arith::sext(super::arith::lo32(xa))))),
+            ),
+        ),
+{
+    broadcast use super::blocks::lemma_below_push1, super::blocks::lemma_below_push2, super::blocks::lemma_drop_last_push;
+
+    super::arith::lemma_sx(super::arith::lo32(xa));
+    reveal_with_fuel(super::run::exec, 10);
+}
+
+/// [`lemma_un_val_trace_k`] for `k == 3`.
+#[verifier::rlimit(100)]
+pub proof fn lemma_un_val_trace_3(lay: lir::Layout, k: nat, st1: lir::St, xa: u64)
+    requires
+        k == 3,
         st1.locals.len() == nlocals(),
         st1.locals[1] == lir::Val::I64(xa),
     ensures

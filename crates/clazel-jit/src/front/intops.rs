@@ -485,7 +485,9 @@ pub proof fn lemma_arith_inner(
 }
 
 /// Small-integer add, subtract or multiply of registers `a` and `b` into
-/// `dst`: two guards and an exit, then a tagged store.
+/// `dst`: two guards and an exit, then a tagged store. It runs inside the
+/// double fast path's block ([`super::lower::lower_dbl`]), so with two units
+/// of fuel fewer than the contract's.
 pub proof fn lemma_arith_op(
     c: js::Code,
     op: js::Op,
@@ -501,11 +503,16 @@ pub proof fn lemma_arith_op(
     b: nat,
 )
     requires
-        super::proofs::pre(c, op, pc, lay, s, st, fuel),
+        super::proofs::pre(c, op, pc, lay, s, st, fuel + 2),
         arith_ctx(op, s, k, dst, a, b),
-        super::lower::lower(c, op, pc, lbl) == super::lower::lower_arith(k, dst, a, b, js::op_handler(op), pc),
     ensures
-        outcome_refines(lay, s, op, lbl, lir::eval(lay, super::lower::lower(c, op, pc, lbl), st, fuel)),
+        outcome_refines(
+            lay,
+            s,
+            op,
+            lbl,
+            lir::eval(lay, super::lower::lower_arith(k, dst, a, b, js::op_handler(op), pc), st, fuel),
+        ),
 {
     let h = js::op_handler(op);
     let va = js::reg(s, a);

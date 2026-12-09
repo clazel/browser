@@ -39,10 +39,10 @@
 //!   `ToInt32` inverts it), [`blocks`] (a guard flag, a guard exit, then the
 //!   rest; generic binary and unary lowerings over a value block),
 //!   [`intcmp`], [`bitops`], [`ushr`], [`unops`] and [`truth`] (the second
-//!   slice's lowerings and their proofs), [`dispatch`] (`lemma_lower_refines`,
-//!   by cases on the op).
+//!   slice's lowerings and their proofs), [`dblops`] (the double fast path),
+//!   [`dispatch`] (`lemma_lower_refines`, by cases on the op).
 //!
-//! # What is proven (Verus, no axiom, no assumption but `handler_complete`)
+//! # What is proven (Verus, no axiom; hypotheses `handler_complete` and `fp_is_number`)
 //!
 //! `lemma_lower_refines`: for every op [`lower::lowered`] holds of, the
 //! lowering satisfies [`contract::lowers`]:
@@ -58,10 +58,14 @@
 //! - **jumps**: `Jump`, `JumpIfUndefined`, `JumpIfNotUndefined`,
 //!   `JumpIfNullish`, `JumpIfNotNullish` (a `br` or `br_if` to the label the
 //!   whole-function layout will give the target);
+//! - **`Add`, `Sub`, `Mul`, `Div` on two doubles** ([`dblops`]): LIR's `f64`
+//!   operator, a NaN result made canonical, is stored; that this is the
+//!   Number operation is the hypothesis [`spec::fp_is_number`] (modelling
+//!   choice 9), as the two semantics' roundings are both uninterpreted.
 //! - **small-integer `Add`, `Sub`, `Mul`**: two int32 operands and an int32
 //!   result (and, for `Mul`, not `-0`) are computed inline; every other case
-//!   is an exit to the op's handler, which for two doubles or an overflow
-//!   relies on `handler_complete`.
+//!   (mixed int32 and double operands, an overflow, any `Div` not on two
+//!   doubles) is an exit to the op's handler, relying on `handler_complete`.
 //! - **int32 comparisons** `Lt`, `Le`, `Gt`, `Ge`, `StrictEq`, `StrictNe`
 //!   ([`intcmp`]): two int32 operands are compared as integers (the
 //!   `Number::lessThan` and `Number::equal` of the doubles they stand for are
@@ -80,21 +84,17 @@
 //!   (`ToInt32` of an int32 is the identity, [`numord`]); `UShr` only when
 //!   the result is below `2^31` (otherwise it is a double); the rest exits.
 //!
-//! The proofs add no axiom and no assumption beyond `handler_complete`: the
-//! facts about `f64_of_int` are theorems about its definition, not axioms.
+//! The proofs add no axiom; their hypotheses are `handler_complete` and
+//! `fp_is_number`, both antecedents of [`contract::lowers`]. The facts about
+//! `f64_of_int` are theorems about its definition, not axioms.
 //!
 //! # What is not
 //!
 //! - **Not lowered** (each is a later slice, with its reason):
-//!   - `f64` arithmetic, per op. The whole-function layout has a double fast
-//!     path for `Add`, `Sub`, `Mul` and `Div` ([`fnspec`]'s modelling choice
-//!     14), stated and tested, not proven. Per op: LIR's `f64` operators are uninterpreted functions
-//!     (`f64_add`) and the bytecode semantics' rounding is a different
-//!     uninterpreted function (`f64_add_finite`); relating them needs an
-//!     axiom this crate does not add. So the doubles of `Add`, `Sub` and
-//!     `Mul`, of the comparisons, `Inc`, `Dec`, `Neg`, the bitwise ops and
-//!     the shifts exit, and `Div`, `Mod` and `ToNumeric` have no lowering yet
-//!     (`Div` always gives a double; LIR has no integer `rem` for `Mod`;
+//!   - Doubles outside the fast path of `Add`, `Sub`, `Mul` and `Div`: a
+//!     mixed int32 and double pair, and the doubles of the comparisons,
+//!     `Inc`, `Dec`, `Neg`, the bitwise ops and the shifts, exit; `Mod` and
+//!     `ToNumeric` have no lowering yet (LIR has no integer `rem` for `Mod`;
 //!     `ToNumeric` of an int32 is a copy, simply not done yet).
 //!   - The cases of `StrictEq`/`StrictNe` and the truthiness ops that need no
 //!     heap (`undefined`, `null`, a boolean against a boolean, doubles) exit
@@ -129,6 +129,7 @@ pub mod arith;
 pub mod bitops;
 pub mod blocks;
 pub mod contract;
+pub mod dblops;
 pub mod dispatch;
 pub mod fncontract;
 pub mod fnemit;
