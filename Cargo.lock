@@ -447,8 +447,11 @@ version = "0.0.0"
 dependencies = [
  "clazel-a64",
  "clazel-codecheck",
+ "clazel-js-heap",
+ "clazel-js-syntax",
  "clazel-js-vm",
  "clazel-lir",
+ "clazel-sys",
  "clazel-x64",
  "vstd",
 ]
@@ -474,6 +477,7 @@ dependencies = [
 name = "clazel-js-builtins"
 version = "0.0.0"
 dependencies = [
+ "clazel-jit",
  "clazel-js-heap",
  "clazel-js-number",
  "clazel-js-regexp",
@@ -508,6 +512,7 @@ dependencies = [
 name = "clazel-js-shell"
 version = "0.0.0"
 dependencies = [
+ "clazel-jit",
  "clazel-js",
  "clazel-js-builtins",
  "clazel-js-heap",

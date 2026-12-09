@@ -7,8 +7,8 @@
 //!
 //! The browser's runner is `clazel-js-builtins`' own
 //! `tests/conformance_builtins.rs`, which drives the interpreter directly.
-//! It is compiled here, as it is, as the module `browser` (so its own test
-//! runs in this binary too). The one test below runs the whole suite three
+//! It is compiled here, as it is, as the module `browser` (its own tests
+//! see that and return at once, so they do not run twice). The one test below runs the whole suite three
 //! times at once, on three threads: twice through the shell, each thread
 //! making a new `Runtime` for every run of every test, and once through the
 //! browser's runner. The shell's two runs must agree on every test, to the
@@ -32,40 +32,17 @@ const BROWSER_SUITE: &str = "Test262 through the interpreter with the first buil
 /// The suite name the shell prints.
 const SHELL_SUITE: &str = "Test262 through clazel-js (clazel-js-shell)";
 
-/// The class of each test of the table, by the browser's runner: its
-/// `test262_through_the_interpreter` loop, outcome for outcome.
+/// The class of each test of the table, by the browser's runner with the
+/// interpreter alone (its `case_outcome`, as its own test runs it).
 fn browser_classes() -> Result<Vec<(&'static str, &'static str)>, String> {
-    let root = test262::default_root().join("test");
     let mut out = Vec::new();
     for case in browser::cases() {
-        if browser::not_run(case).is_some() {
-            out.push((case.path, "xfail"));
-            continue;
-        }
-        let text = std::fs::read_to_string(root.join(case.path))
-            .map_err(|e| format!("{}: {e}", case.path))?;
-        let body: Vec<u32> = text.chars().map(u32::from).collect();
-        let mut worst = "pass";
-        for (goal, strict) in browser::runs(case) {
-            let mut src: Vec<u32> = Vec::new();
-            if strict {
-                src.extend("\"use strict\";\n".chars().map(u32::from));
-            }
-            src.extend(body.iter().copied());
-            let class = match browser::run_one(case, &src, goal) {
-                browser::Outcome::Pass => "pass",
-                browser::Outcome::Xfail(_) => "xfail",
-                browser::Outcome::Fail(_) => "fail",
-            };
-            // As the runner merges its runs: a failure wins, then an
-            // expected failure.
-            worst = match (worst, class) {
-                ("fail", _) | (_, "fail") => "fail",
-                ("xfail", _) | (_, "xfail") => "xfail",
-                _ => "pass",
-            };
-        }
-        out.push((case.path, worst));
+        let class = match browser::case_outcome(case, None)? {
+            browser::Outcome::Pass => "pass",
+            browser::Outcome::Xfail(_) => "xfail",
+            browser::Outcome::Fail(_) => "fail",
+        };
+        out.push((case.path, class));
     }
     Ok(out)
 }

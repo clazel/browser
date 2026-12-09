@@ -108,8 +108,13 @@
 //!     `ThrowIfHole`.
 //!   - The newer bytecode ops of the unmerged branches (#224, #227, #230,
 //!     #234): they are not in `main`'s `step`.
-//! - **No emitter, no whole function, no tiering, no code cache.** One op at
-//!   a time, as spec functions.
+//! - **The whole function is stated, not proven.** [`fnspec`] lays out a
+//!   function's ops ([`fnspec::fn_body`]), [`fncontract`] states what the
+//!   executable compiler [`fnemit`] must produce, and [`fnemit`] is written to
+//!   it but not proven to meet it; nor is the body proven to refine a
+//!   sequence of `step`s (the per-op proofs compose only on paper so far).
+//!   Compiled code runs (`crate::jitrt`), and the evidence for it is the
+//!   comparison with the interpreter (`tests/jit_run.rs`, Test262).
 //! - **The LIR is not shown to type-check** with `clazel-lir`'s `tc`; the
 //!   proofs show directly that it is never stuck from a related state.
 //! - **No tier is claimed.** `tier` stays 0 (CLAUDE.md rule 7).
@@ -119,6 +124,10 @@ pub mod bitops;
 pub mod blocks;
 pub mod contract;
 pub mod dispatch;
+pub mod fncontract;
+pub mod fnemit;
+pub mod fnproofs;
+pub mod fnspec;
 pub mod frame;
 pub mod intcmp;
 pub mod intops;

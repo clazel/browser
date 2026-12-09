@@ -1,7 +1,7 @@
 //! phase-7.md exit criterion 8: "A `Terminator` stops an endless loop, in the
 //! interpreter and in JIT code." This file is the interpreter's half; the
-//! JIT's half waits for the JIT back ends (open pull request #311,
-//! `claude/jit-backends`), and is the follow-up named in the README
+//! JIT's half waits for a `JitMode` that turns the JIT back ends (#311) on
+//! through this API, and is the follow-up named in the README
 //! ("Limits and the `Terminator`").
 //!
 //! Each script below never ends on its own. Another thread calls

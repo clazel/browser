@@ -344,10 +344,12 @@ the same points".
 labelled, in a function, in a callback a built-in calls, in a generator, in an
 async function, in a promise job), `catch` and `finally` do not run, the
 runtime runs again after `clear`, and a second runtime on another thread keeps
-running meanwhile. **Follow-up (JIT half):** the same test for JIT code waits
-for the JIT back ends (open pull request #311, `claude/jit-backends`): once
-JIT code runs through this API, each loop of that file runs again with the JIT
-on and must end in `Error::Terminated` the same way.
+running meanwhile. **Follow-up (JIT half):** the JIT back ends have landed
+(#311, `clazel-jit`'s `jitrt`), but this API cannot turn them on yet: `JitMode`
+has only `Off`, and no `Runtime` installs the JIT as the VM's tier. Once a
+`JitMode` variant does (jit.md J.0(b)'s `CodeMapper`), each loop of
+`tests/terminator.rs` runs again with the JIT on and forced on, and must end in
+`Error::Terminated` the same way.
 
 **Executable memory** is the embedder's choice (jit.md J.0(b)). `JitMode` gains a
 variant that carries a `CodeMapper` when `clazel-jit` exists. Until then it is

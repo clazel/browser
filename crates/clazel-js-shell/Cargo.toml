@@ -20,6 +20,9 @@ clazel-js = { path = "../clazel-js" }
 [dev-dependencies]
 clazel-js-builtins = { path = "../clazel-js-builtins", version = "=0.0.0" }
 clazel-js-heap = { path = "../clazel-js-heap", version = "=0.0.0" }
+# The browser's runner can also run the JIT (`CLAZEL_JIT`); this test runs it
+# with the interpreter alone.
+clazel-jit = { path = "../clazel-jit", version = "=0.0.0" }
 clazel-js-syntax = { path = "../clazel-js-syntax", version = "=0.0.0" }
 clazel-js-vm = { path = "../clazel-js-vm", version = "=0.0.0" }
 

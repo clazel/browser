@@ -15,6 +15,8 @@ clazel-json = { path = "../clazel-json" }
 
 [dev-dependencies]
 clazel-js-syntax = { path = "../clazel-js-syntax", version = "=0.0.0" }
+# jit.md exit criterion 4: Test262 with the JIT off, on and forced on.
+clazel-jit = { path = "../clazel-jit", version = "=0.0.0" }
 
 # Verification tier (docs/VERIFICATION.md). Plain Rust with unit tests and a
 # Test262 run through the interpreter (tests/); `target-tier` is 0, as the

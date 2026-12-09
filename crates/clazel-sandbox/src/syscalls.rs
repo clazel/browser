@@ -14,11 +14,14 @@
 //! Modelling choices (the list is deliberately conservative; widening it is
 //! a reviewed change to this file):
 //!
-//! - Selection is by syscall number only. Arguments are not inspected, so
-//!   `read`/`write`/`close` apply to every descriptor the process holds, and
-//!   `mprotect`/`mmap` may request `PROT_EXEC`. Argument filters (for
-//!   instance `mmap` without `PROT_EXEC` once there is no JIT) are future
-//!   work, not claimed here.
+//! - Selection is by syscall number, plus one argument filter: `mmap` and
+//!   `mprotect` ([`NO_EXEC`]) are allowed only without `PROT_EXEC` in their
+//!   `prot` argument, so the renderer cannot make memory executable after
+//!   the filter goes on (jit.md item J.8; its code region is mapped
+//!   executable before, J.0(b)). `pkey_mprotect` and `remap_file_pages`, the
+//!   other calls with a `prot` argument, are not on the list at all. No other
+//!   argument is inspected, so `read`/`write`/`close` apply to every
+//!   descriptor the process holds.
 //! - `sendmsg` and `recvmsg` are left out on purpose: they carry
 //!   `SCM_RIGHTS`, which would let a renderer receive descriptors. Plain
 //!   `read` and `write` are enough for a byte-stream socket.
@@ -232,6 +235,29 @@ pub fn numbers(arch: Arch) -> Vec<u32> {
     ALLOWLIST.iter().map(|s| s.number(arch)).collect()
 }
 
+/// Jit.md item J.8: the renderer's allowlisted calls that take a `prot`
+/// argument (the third, `args[2]`), which the filter allows only when
+/// `PROT_EXEC` is clear in it. Every [`ALLOWLIST`] entry that can make memory
+/// executable through its arguments is here; `tests/vendored.rs` checks the
+/// names are on the list and that `prot` is the third argument of each.
+pub const NO_EXEC: &[&str] = &["mmap", "mprotect"];
+
+/// The numbers of [`NO_EXEC`] on `arch`, in table order.
+pub fn no_exec_numbers(arch: Arch) -> Vec<u32> {
+    ALLOWLIST
+        .iter()
+        .filter(|s| NO_EXEC.contains(&s.name))
+        .map(|s| s.number(arch))
+        .collect()
+}
+
+/// Whether syscall number `nr` is on the renderer's no-exec list for `arch`.
+pub fn is_no_exec(arch: Arch, nr: u32) -> bool {
+    ALLOWLIST
+        .iter()
+        .any(|s| NO_EXEC.contains(&s.name) && s.number(arch) == nr)
+}
+
 /// Whether syscall number `nr` is on the allowlist for `arch`. This is the
 /// reference the harnesses compare the generated program against.
 pub fn is_allowed(arch: Arch, nr: u32) -> bool {
@@ -280,10 +306,11 @@ pub fn is_allowed(arch: Arch, nr: u32) -> bool {
 ///   (`clazel_gpu::channel`), so `sendmsg` and `recvmsg`, which the plan lists
 ///   for passing buffer descriptors, are not needed and not allowed. They return
 ///   with the `memfd` route.
-/// - **No argument filtering**, as for the renderer: the generator selects by
-///   number only. So `clone3` can make a process as well as a thread, which then
-///   runs under the same filter, and `mmap` and `mprotect` (the renderer's) can
-///   make executable memory.
+/// - **No argument filtering**, unlike the renderer since jit.md item J.8: the
+///   GPU programs are the generator's number-only layout. So `clone3` can make
+///   a process as well as a thread, which then runs under the same filter, and
+///   `mmap` and `mprotect` can make executable memory (the renderer's
+///   [`NO_EXEC`] check is not applied here).
 /// - **Weaker than the renderer's**, by exactly these additions; the crate README
 ///   says so.
 pub const GPU_EXTRA: &[Syscall] = &[

@@ -401,6 +401,64 @@ impl Default for Config {
     }
 }
 
+/// A compiled tier for the interpreter loop (jit.md items J.10 and J.11): the
+/// JIT, which `clazel-jit` implements and the embedder installs with
+/// [`Vm::set_tier`]. The VM does not depend on it.
+///
+/// Before each op of the running frame the loop calls [`Tier::run`] with the
+/// function, the `pc` and the frame's slots (phase-7.md, "Shapes fixed here
+/// for the JIT": the interpreter and the JIT read and write the same slots).
+/// The tier may run compiled code for that function from `pc`. That code
+/// reads and writes only the frame, and stops at the first op it does not
+/// complete itself (an exit to the op's handler). The tier returns the `pc`
+/// of that op, and the interpreter runs it as it would have anyway. So a tier
+/// may do only what the ops it ran would have done to the frame, and nothing
+/// to the rest of the machine; it returns `None` when it ran nothing.
+pub trait Tier: Send + std::fmt::Debug {
+    /// Run compiled code for `at`'s function from `at.pc`, if there is any;
+    /// the `pc` the interpreter goes on from, or `None` if nothing ran.
+    fn run(&mut self, at: TierFrame<'_>) -> Option<u32>;
+}
+
+/// What [`Tier::run`] is handed: the running function and its frame.
+pub struct TierFrame<'a> {
+    /// The function's index in the VM's code table (stable while the VM lives).
+    pub code: u32,
+    /// The op the interpreter would run next.
+    pub pc: u32,
+    /// How many times the function was entered.
+    pub entries: u64,
+    /// How many loop back-edges it took.
+    pub back_edges: u64,
+    /// The function's bytecode.
+    pub function: &'a FunctionCode,
+    consts: &'a [ConstVal],
+    /// The frame's slots from the frame base: the header, the arguments and
+    /// the registers (`frame_size` of the function).
+    pub frame: &'a mut [Value],
+}
+
+impl TierFrame<'_> {
+    /// The value `LoadConst` of constant `k` stores, or `None` if that
+    /// constant is not one the op loads (a record, or not supported).
+    #[must_use]
+    pub fn konst(&self, k: u32) -> Option<Value> {
+        match self.consts.get(usize::try_from(k).ok()?)? {
+            ConstVal::Value(v) => Some(*v),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for TierFrame<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TierFrame")
+            .field("code", &self.code)
+            .field("pc", &self.pc)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The virtual machine: region, heap, code, and the running frame.
 #[derive(Debug)]
 pub struct Vm {
@@ -453,6 +511,8 @@ pub struct Vm {
     /// Host objects, the slots of native functions and the job queue
     /// ([`crate::host`]).
     pub(crate) host: crate::host::HostState,
+    /// The compiled tier, if the embedder installed one ([`Vm::set_tier`]).
+    pub(crate) tier: Option<Box<dyn Tier>>,
 }
 
 impl Vm {
@@ -545,6 +605,7 @@ impl Vm {
             lazy_accessor_maker: None,
             world_hook: None,
             host: crate::host::HostState::default(),
+            tier: None,
         })
     }
 
@@ -563,6 +624,13 @@ impl Vm {
     /// looks at it. Dropping the VM drops it.
     pub fn set_embedder<T: Any + Send>(&mut self, data: T) {
         self.embedder = Some(Box::new(data));
+    }
+
+    /// Installs a compiled tier (jit.md J.10): from now on the loop offers it
+    /// every op boundary of the running frame (see [`Tier`]). `None` removes
+    /// it, which is the JIT-off mode.
+    pub fn set_tier(&mut self, tier: Option<Box<dyn Tier>>) {
+        self.tier = tier;
     }
 
     /// Installs the embedder's answers to [`World`] questions (the clock and
@@ -1043,6 +1111,7 @@ impl Vm {
     /// The loop of [`Vm::execute`].
     fn execute_loop(&mut self) -> Result<Value, Abrupt> {
         loop {
+            self.offer_tier();
             let stepped = self.step();
             match self.report_heap_limit(stepped) {
                 Ok(Flow::Continue) => {}
@@ -1054,6 +1123,41 @@ impl Vm {
                 },
                 Err(e) => return Err(e),
             }
+        }
+    }
+
+    /// Offers the op boundary to the compiled tier, if one is installed: it
+    /// may run the running frame's function from `pc`, and leaves `pc` at the
+    /// op the interpreter runs next. Only the frame is handed over.
+    fn offer_tier(&mut self) {
+        let Some(tier) = self.tier.as_mut() else {
+            return;
+        };
+        let Some(f) = self.codes.get(self.cur) else {
+            return;
+        };
+        let Some(size) = frame_size(f.code.nparams, f.code.nregs) else {
+            return;
+        };
+        let (Ok(code), Ok(pc)) = (u32::try_from(self.cur), u32::try_from(self.pc)) else {
+            return;
+        };
+        let Some(frame) = self.region.window_mut(self.fp, size) else {
+            return;
+        };
+        let at = TierFrame {
+            code,
+            pc,
+            entries: f.entries,
+            back_edges: f.back_edges,
+            function: &f.code,
+            consts: &f.consts,
+            frame,
+        };
+        if let Some(next) = tier.run(at)
+            && let Ok(next) = usize::try_from(next)
+        {
+            self.pc = next;
         }
     }
 

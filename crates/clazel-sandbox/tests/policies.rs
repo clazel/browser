@@ -429,3 +429,213 @@ fn gpu_numbers_are_the_two_lists_in_order() {
         }
     }
 }
+
+// Jit.md item J.8: the renderer's argument filter on `mmap` and `mprotect`.
+
+/// `prot` values that exercise the `PROT_EXEC` bit (0x4) in both words of the
+/// 64-bit argument.
+const PROTS: [u64; 12] = [
+    0,
+    0x1,                   // PROT_READ
+    0x3,                   // PROT_READ | PROT_WRITE
+    0x4,                   // PROT_EXEC
+    0x5,                   // PROT_READ | PROT_EXEC
+    0x7,                   // PROT_READ | PROT_WRITE | PROT_EXEC
+    0xffff_fffb,           // every low bit but PROT_EXEC
+    0xffff_ffff,           // every low bit
+    0x4_0000_0000,         // bit 34: PROT_EXEC shifted into the high word
+    0xffff_ffff_0000_0003, // high word full, PROT_EXEC clear
+    0xffff_ffff_0000_0004, // high word full, PROT_EXEC set
+    u64::MAX,
+];
+
+#[test]
+fn renderer_program_refuses_prot_exec_on_mmap_and_mprotect() -> Result<(), String> {
+    use clazel_sandbox::seccomp::PROT_EXEC;
+    for arch in Arch::ALL {
+        let prog = renderer_program(arch).map_err(|e| format!("{e:?}"))?;
+        validate(&prog).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(prog.len(), syscalls::ALLOWLIST.len() + 10);
+        for nr in (0..1024u32).step_by(miri_step()) {
+            for prot in PROTS {
+                // Every other argument full, so only args[2] can decide.
+                let mut data = SeccompData::new(nr, arch.audit_arch());
+                data.args = [u64::MAX, u64::MAX, prot, u64::MAX, u64::MAX, u64::MAX];
+                let exec = prot & u64::from(PROT_EXEC) != 0;
+                let want = if syscalls::is_allowed(arch, nr)
+                    && !(syscalls::is_no_exec(arch, nr) && exec)
+                {
+                    SECCOMP_RET_ALLOW
+                } else {
+                    SECCOMP_RET_KILL_PROCESS
+                };
+                assert_eq!(
+                    run(&prog, &data),
+                    Ok(want),
+                    "{arch:?} nr {nr} prot {prot:#x}"
+                );
+            }
+        }
+        // By name: mmap and mprotect are refused PROT_EXEC, allowed without it.
+        for name in ["mmap", "mprotect"] {
+            let s = syscalls::ALLOWLIST
+                .iter()
+                .find(|s| s.name == name)
+                .ok_or(name)?;
+            let mut data = SeccompData::new(s.number(arch), arch.audit_arch());
+            data.args[2] = 0x5;
+            assert_eq!(run(&prog, &data), Ok(SECCOMP_RET_KILL_PROCESS), "{name}");
+            data.args[2] = 0x3;
+            assert_eq!(run(&prog, &data), Ok(SECCOMP_RET_ALLOW), "{name}");
+        }
+    }
+    Ok(())
+}
+
+/// The no-exec list is exactly `mmap` and `mprotect`, both on the allowlist,
+/// and no other allowlisted call is one of the kernel's calls with a `prot`
+/// argument (`pkey_mprotect`, `remap_file_pages`).
+#[test]
+fn no_exec_list_is_mmap_and_mprotect() {
+    assert_eq!(syscalls::NO_EXEC, ["mmap", "mprotect"]);
+    for name in syscalls::NO_EXEC {
+        assert!(
+            syscalls::ALLOWLIST.iter().any(|s| s.name == *name),
+            "{name} is not on the allowlist"
+        );
+    }
+    for name in ["pkey_mprotect", "remap_file_pages"] {
+        assert!(
+            !syscalls::ALLOWLIST.iter().any(|s| s.name == name),
+            "{name} would need the PROT_EXEC check"
+        );
+    }
+    for arch in Arch::ALL {
+        let nums = syscalls::no_exec_numbers(arch);
+        assert_eq!(nums.len(), 2);
+        for nr in (0..1024u32).step_by(miri_step()) {
+            assert_eq!(syscalls::is_no_exec(arch, nr), nums.contains(&nr));
+        }
+    }
+}
+
+/// `generate_no_exec` is `insn_at_no_exec` collected, for the programs the
+/// processes use: the Kani harnesses prove the pointwise form, and this ties
+/// it to what is installed.
+#[test]
+fn collected_programs_equal_the_pointwise_ones() -> Result<(), String> {
+    use clazel_sandbox::seccomp::{gpu_hardware_program, gpu_program, insn_at, insn_at_no_exec};
+    for arch in Arch::ALL {
+        let a = arch.audit_arch();
+        let nums = syscalls::numbers(arch);
+        let no_exec = syscalls::no_exec_numbers(arch);
+        let renderer = renderer_program(arch).map_err(|e| format!("{e:?}"))?;
+        let pointwise: Vec<SockFilter> = (0..renderer.len())
+            .map(|i| insn_at_no_exec(a, &nums, &no_exec, i))
+            .collect::<Option<_>>()
+            .ok_or("renderer: a missing instruction")?;
+        assert_eq!(renderer, pointwise);
+        assert_eq!(insn_at_no_exec(a, &nums, &no_exec, renderer.len()), None);
+        for (prog, nums) in [
+            (gpu_program(arch), syscalls::gpu_numbers(arch)),
+            (
+                gpu_hardware_program(arch),
+                syscalls::gpu_hardware_numbers(arch),
+            ),
+        ] {
+            let prog = prog.map_err(|e| format!("{e:?}"))?;
+            let pointwise: Vec<SockFilter> = (0..prog.len())
+                .map(|i| insn_at(a, &nums, i))
+                .collect::<Option<_>>()
+                .ok_or("gpu: a missing instruction")?;
+            assert_eq!(prog, pointwise);
+            assert_eq!(insn_at(a, &nums, prog.len()), None);
+        }
+    }
+    Ok(())
+}
+
+/// The GPU programs keep the number-only layout of the module documentation
+/// instruction for instruction (J.8 does not change them): no argument is
+/// loaded, and `mmap` with `PROT_EXEC` is still allowed there.
+#[test]
+fn gpu_programs_keep_the_number_only_layout() -> Result<(), String> {
+    use clazel_sandbox::bpf::BPF_JEQ;
+    use clazel_sandbox::seccomp::{gpu_hardware_program, gpu_program};
+    let ld = BPF_LD | BPF_W | BPF_ABS;
+    let jeq = BPF_JMP | BPF_JEQ | BPF_K;
+    let ret = BPF_RET | BPF_K;
+    for arch in Arch::ALL {
+        for (prog, nums) in [
+            (gpu_program(arch), syscalls::gpu_numbers(arch)),
+            (
+                gpu_hardware_program(arch),
+                syscalls::gpu_hardware_numbers(arch),
+            ),
+        ] {
+            let prog = prog.map_err(|e| format!("{e:?}"))?;
+            let n = nums.len();
+            let mut want = vec![
+                SockFilter::stmt(ld, 4),
+                SockFilter::jump(jeq, arch.audit_arch(), 1, 0),
+                SockFilter::stmt(ret, SECCOMP_RET_KILL_PROCESS),
+                SockFilter::stmt(ld, 0),
+            ];
+            for (i, nr) in nums.iter().enumerate() {
+                let to = n
+                    .checked_sub(i)
+                    .and_then(|t| u8::try_from(t).ok())
+                    .ok_or("jump offset")?;
+                want.push(SockFilter::jump(jeq, *nr, to, 0));
+            }
+            want.push(SockFilter::stmt(ret, SECCOMP_RET_KILL_PROCESS));
+            want.push(SockFilter::stmt(ret, SECCOMP_RET_ALLOW));
+            assert_eq!(prog, want, "{arch:?}");
+            let mmap = syscalls::ALLOWLIST
+                .iter()
+                .find(|s| s.name == "mmap")
+                .ok_or("mmap")?;
+            let mut data = SeccompData::new(mmap.number(arch), arch.audit_arch());
+            data.args[2] = 0x7;
+            assert_eq!(run(&prog, &data), Ok(SECCOMP_RET_ALLOW));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn no_exec_generator_edges() -> Result<(), String> {
+    use clazel_sandbox::seccomp::{OFFSET_ARG2_LO, generate_no_exec};
+    // An empty no-exec list is the number-only program.
+    let nums: Vec<u32> = (0..10).collect();
+    assert_eq!(generate_no_exec(7, &nums, &[]), generate(7, &nums));
+    // A no-exec number that is not on the list allows nothing extra.
+    let p = generate_no_exec(7, &[1, 2], &[9]).map_err(|e| format!("{e:?}"))?;
+    validate(&p).map_err(|e| format!("{e:?}"))?;
+    let mut d = SeccompData::new(9, 7);
+    assert_eq!(run(&p, &d), Ok(SECCOMP_RET_KILL_PROCESS));
+    d.nr = 2;
+    d.args[2] = 4;
+    assert_eq!(run(&p, &d), Ok(SECCOMP_RET_ALLOW));
+    // The prot check reads the low word of args[2].
+    assert!(
+        p.iter()
+            .any(|i| i.code == BPF_LD | BPF_W | BPF_ABS && i.k == OFFSET_ARG2_LO)
+    );
+    // 254 numbers fit with a no-exec list; 255 do not (but do without one).
+    let nums: Vec<u32> = (0..254).collect();
+    let p = generate_no_exec(7, &nums, &[0]).map_err(|e| format!("{e:?}"))?;
+    validate(&p).map_err(|e| format!("{e:?}"))?;
+    d = SeccompData::new(0, 7);
+    d.args[2] = 4;
+    assert_eq!(run(&p, &d), Ok(SECCOMP_RET_KILL_PROCESS));
+    d.args[2] = 3;
+    assert_eq!(run(&p, &d), Ok(SECCOMP_RET_ALLOW));
+    let nums: Vec<u32> = (0..255).collect();
+    assert_eq!(
+        generate_no_exec(7, &nums, &[0]),
+        Err(GenError::TooManySyscalls)
+    );
+    assert!(generate(7, &nums).is_ok());
+    Ok(())
+}
