@@ -14,14 +14,14 @@
 use core::any::Any;
 
 use clazel_js_heap::value::Value;
-use clazel_js_syntax::exec::parse;
+use clazel_js_syntax::exec::parse_within;
 use clazel_js_syntax::spec::SourceGoal;
 use clazel_js_vm::compile::{CompileError, compile_module};
 use clazel_js_vm::interp::{Abrupt, Vm};
 use clazel_js_vm::link::{self, LoadToken, Status};
 use clazel_js_vm::module::ModuleRequest as VmRequest;
 
-use super::{Scope, ast_height};
+use super::Scope;
 use crate::code::{
     ImportAttribute, LoadPayload, Module, ModuleRequest, ModuleStatus, Realm, Referrer, Script,
     Source,
@@ -50,7 +50,10 @@ impl<'s> Scope<'s> {
         self.check_realm(realm)?;
         // ParseModule (§16.2.1.6.1) step 1: ParseText(sourceText, Module).
         let points: Vec<u32> = source.text().chars().map(u32::from).collect();
-        let ast = match parse(&points, SourceGoal::Module) {
+        // `Limits::nesting_depth` (phase-7.md 7.19) bounds the parse itself,
+        // as for a script (`Scope::eval_script`).
+        let limit = usize::try_from(self.state()?.limits.nesting_depth).unwrap_or(usize::MAX);
+        let ast = match parse_within(&points, SourceGoal::Module, limit) {
             Ok(ast) => ast,
             Err(failure) => {
                 let message = match failure {
@@ -60,10 +63,6 @@ impl<'s> Scope<'s> {
                 return Err(self.throw_error(ErrorKind::SyntaxError, message));
             }
         };
-        let limit = usize::try_from(self.state()?.limits.nesting_depth).unwrap_or(usize::MAX);
-        if ast_height(&ast) > limit {
-            return Err(self.throw_error(ErrorKind::SyntaxError, "module nested too deeply"));
-        }
         // Steps 2 to 11: the module's entries and its code.
         let program = match compile_module(&ast, &points) {
             Ok(program) => program,
