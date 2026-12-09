@@ -262,8 +262,8 @@ pub(crate) fn op_ok_exec(op: &Op, nl: usize, h: usize) -> (r: bool)
     }
 }
 
-/// `cop_ok`: [`op_ok_exec`], or an `f64` arithmetic instruction whose frame
-/// fits (`fop_ok`).
+/// `cop_ok`: [`op_ok_exec`], or an `f64` arithmetic instruction or
+/// `f64.convert_i32_s` whose frame fits (`fop_ok`).
 pub(crate) fn cop_ok_exec(op: &Op, nl: usize, h: usize) -> (r: bool)
     ensures
         r == cop_ok(*op, nl as nat, h as nat),
@@ -273,6 +273,10 @@ pub(crate) fn cop_ok_exec(op: &Op, nl: usize, h: usize) -> (r: bool)
     }
     if op_ok_exec(op, nl, h) {
         return true;
+    }
+    if matches!(op, Op::Un(lir::UnOp::F64ConvertI32S)) {
+        // The conversion pops one and pushes one.
+        return nl <= 31 && h <= sub_u(31, nl) && h >= 1;
     }
     if !matches!(op, Op::Bin(lir::BinOp::F64(_))) {
         return false;
@@ -588,8 +592,13 @@ pub(crate) fn emit_op(op: &Op, nl: usize, h: usize, out: &mut Vec<x64::Instr>)
                     }
                 },
                 lir::UnOp::F64ConvertI32S => {
+                    out.push(ex_load(0, t));
+                    out.push(x64::Instr::Cvtsi2sd { sz: x64::Size::W32, dst: 0, src: 0 });
+                    out.push(x64::Instr::MovqFromXmm { dst: 0, src: 0 });
+                    out.push(ex_store(t, 0));
                     proof {
-                        assert(false);
+                        super::tlemmas::lemma_shape1(rax(), t as nat, super::templates::cvt_mid(), t as nat);
+                        assert(out@ =~= old_out + super::templates::tmpl(*op, nl as nat, h as nat));
                     }
                 },
                 lir::UnOp::F64ConvertI32U => {

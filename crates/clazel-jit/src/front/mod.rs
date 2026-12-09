@@ -42,7 +42,7 @@
 //!   slice's lowerings and their proofs), [`dblops`] (the double fast path),
 //!   [`dispatch`] (`lemma_lower_refines`, by cases on the op).
 //!
-//! # What is proven (Verus, no axiom; hypotheses `handler_complete` and `fp_is_number`)
+//! # What is proven (Verus, no axiom; hypotheses `handler_complete`, `fp_is_number` and `cvt_is_number`)
 //!
 //! `lemma_lower_refines`: for every op [`lower::lowered`] holds of, the
 //! lowering satisfies [`contract::lowers`]:
@@ -58,14 +58,17 @@
 //! - **jumps**: `Jump`, `JumpIfUndefined`, `JumpIfNotUndefined`,
 //!   `JumpIfNullish`, `JumpIfNotNullish` (a `br` or `br_if` to the label the
 //!   whole-function layout will give the target);
-//! - **`Add`, `Sub`, `Mul`, `Div` on two doubles** ([`dblops`]): LIR's `f64`
+//! - **`Add`, `Sub`, `Mul`, `Div` on two Numbers that are not both int32s**
+//!   ([`dblops`]): an int32 operand is converted (`f64.convert_i32_s`; that
+//!   this is the semantics' conversion is the hypothesis
+//!   [`spec::cvt_is_number`], modelling choice 10), then LIR's `f64`
 //!   operator, a NaN result made canonical, is stored; that this is the
 //!   Number operation is the hypothesis [`spec::fp_is_number`] (modelling
 //!   choice 9), as the two semantics' roundings are both uninterpreted.
 //! - **small-integer `Add`, `Sub`, `Mul`**: two int32 operands and an int32
 //!   result (and, for `Mul`, not `-0`) are computed inline; every other case
-//!   (mixed int32 and double operands, an overflow, any `Div` not on two
-//!   doubles) is an exit to the op's handler, relying on `handler_complete`.
+//!   (an overflow, a non-Number, `Div` of two int32s) is an exit to the
+//!   op's handler, relying on `handler_complete`.
 //! - **int32 comparisons** `Lt`, `Le`, `Gt`, `Ge`, `StrictEq`, `StrictNe`
 //!   ([`intcmp`]): two int32 operands are compared as integers (the
 //!   `Number::lessThan` and `Number::equal` of the doubles they stand for are
@@ -85,14 +88,15 @@
 //!   the result is below `2^31` (otherwise it is a double); the rest exits.
 //!
 //! The proofs add no axiom; their hypotheses are `handler_complete` and
-//! `fp_is_number`, both antecedents of [`contract::lowers`]. The facts about
+//! `fp_is_number` and `cvt_is_number`, all antecedents of
+//! [`contract::lowers`], so the guarantee is conditional on them. The facts about
 //! `f64_of_int` are theorems about its definition, not axioms.
 //!
 //! # What is not
 //!
 //! - **Not lowered** (each is a later slice, with its reason):
 //!   - Doubles outside the fast path of `Add`, `Sub`, `Mul` and `Div`: a
-//!     mixed int32 and double pair, and the doubles of the comparisons,
+//!     `Div` of two int32s, and the doubles of the comparisons,
 //!     `Inc`, `Dec`, `Neg`, the bitwise ops and the shifts, exit; `Mod` and
 //!     `ToNumeric` have no lowering yet (LIR has no integer `rem` for `Mod`;
 //!     `ToNumeric` of an int32 is a copy, simply not done yet).

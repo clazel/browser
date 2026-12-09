@@ -131,7 +131,10 @@
 //!   choice 6) read as `clazel-x64`'s `addsd` and the rest. One reading for
 //!   both instruction sets is impossible (their NaNs differ), so each states
 //!   its own (A64: `a64::spec::fp_is_hw_a64`); a hypothesis, not an axiom.
-//!   `emit_cf_blob` promises the refinement of a program without `f64`
+//!   `f64.convert_i32_s` likewise (`cvtsi2sd xmm0, eax; movq rax, xmm0`:
+//!   [`templates::cvt_mid`], [`fpmid::lemma_mid_cvt`]), under the second
+//!   half of the same hypothesis (LIR's uninterpreted `f64_of_int` on an
+//!   `i32` read as `cvtsi2sd`, [`spec::cvt_hw`]). `emit_cf_blob` promises the refinement of a program without `f64`
 //!   arithmetic ([`cfspec::refined`]) outright, and of any program under
 //!   the hypothesis. **Not proven:** that the x86-64 and A64 transcriptions
 //!   of IEEE 754 agree except on a NaN's bits.

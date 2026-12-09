@@ -25,6 +25,7 @@ pub proof fn lemma_op_case(
         super::proofs::pre(c, op, pc, lay, s, st, fuel),
         super::lower::lowered(op),
         fp_is_number(),
+        cvt_is_number(),
     ensures
         outcome_refines(lay, s, op, lbl, lir::eval(lay, super::lower::lower(c, op, pc, lbl), st, fuel)),
 {
@@ -208,7 +209,7 @@ pub proof fn lemma_lower_refines(c: js::Code, op: js::Op, pc: nat, lbl: nat)
         #![trigger lir::eval(lay, code, st, fuel), rel(lay, s, st)]
         fuel >= lower_fuel() && rel(lay, s, st) && st.stack == Seq::<lir::Val>::empty()
             && js::state_wf(s) && js::cur_code(s) == c && s.pc == pc && js::fetch(s) == op
-            && handler_complete(s, op) && fp_is_number() implies outcome_refines(
+            && handler_complete(s, op) && fp_is_number() && cvt_is_number() implies outcome_refines(
         lay,
         s,
         op,

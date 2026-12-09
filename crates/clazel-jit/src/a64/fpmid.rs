@@ -64,4 +64,39 @@ pub proof fn lemma_mid_fp(s: isa::State, o: lir::FBin, x: u64, y: u64)
     super::runseq::run4(s, i1, i2, i3, i4, s1, s2, s3, s4);
 }
 
+/// `scvtf d0, w0; fmov x0, d0` leaves the processor's conversion of the
+/// `i32` in `w0` ([`cvt_hw`]) in `x0`.
+#[verifier::rlimit(400)]
+pub proof fn lemma_mid_cvt(s: isa::State, x: u32)
+    requires
+        isa::wf(s),
+        s.r[0] == x as u64,
+        s.pc as int + 8 < 0x1_0000_0000_0000_0000,
+    ensures
+        run_seq(s, super::templates::cvt_mid()) is Some,
+        super::mid::mid_post(s, run_seq(s, super::templates::cvt_mid()).unwrap(), 0, cvt_hw(x) as nat, 8),
+{
+    super::memlemmas::lemma_p2_consts();
+    vstd::arithmetic::power2::lemma_pow2_strictly_increases(64, 128);
+    let i1 = isa::Instr::Scvtf { sf: isa::Width::W32, d: 0, n: x0() };
+    let i2 = isa::Instr::FMovGen { to_fp: false, d: x0(), n: 0 };
+    assert(super::templates::cvt_mid() == seq![i1, i2]);
+    let r = cvt_hw(x);
+    vstd::arithmetic::div_mod::lemma_small_mod(x as nat, isa::p2(32) as nat);
+    vstd::arithmetic::div_mod::lemma_small_mod(r as nat, isa::p2(64) as nat);
+    vstd::arithmetic::div_mod::lemma_small_mod(r as nat, isa::p2(128) as nat);
+    super::alu::lemma_pc4(s.pc);
+    super::alu::lemma_pc4((s.pc + 4) as u64);
+    // scvtf d0, w0
+    assert(isa::datasize(isa::Width::W32) == 32);
+    assert(isa::x_read(s, 0, 32) == x as int);
+    let s1 = isa::State { vreg: s.vreg.update(0, r as u128), pc: (s.pc + 4) as u64, ..s };
+    assert(isa::step(s, i1) == Some(s1));
+    // fmov x0, d0
+    assert(isa::v_read(s1, 0, 64) == r as int);
+    let s2 = isa::State { r: s1.r.update(0, r), pc: (s.pc + 8) as u64, ..s1 };
+    assert(isa::step(s1, i2) == Some(s2));
+    super::runseq::run2(s, i1, i2, s1, s2);
+}
+
 } // verus!

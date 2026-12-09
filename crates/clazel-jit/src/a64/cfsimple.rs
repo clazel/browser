@@ -339,7 +339,10 @@ pub proof fn lemma_tmpl_straight(op: Op, nl: nat, h: nat)
                     assert(false);
                 },
                 lir::UnOp::F64ConvertI32S => {
-                    assert(false);
+                    assert forall|k: int| 0 <= k < cvt_mid().len() implies straight(#[trigger] cvt_mid()[k]) by {
+                        assert(k == 0 || k == 1);
+                    }
+                    lemma_shape_straight(seq![(x0(), t)], cvt_mid(), t);
                 },
                 lir::UnOp::F64ConvertI32U => {
                     assert(false);

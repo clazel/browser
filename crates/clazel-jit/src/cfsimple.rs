@@ -180,6 +180,16 @@ pub proof fn lemma_mids_straight(o: lir::IBin, c: lir::ICmp, sz: x64::Size, v: l
     }
 }
 
+/// The middle of `f64.convert_i32_s` is straight.
+pub proof fn lemma_cvt_mid_straight()
+    ensures
+        all_straight(cvt_mid()),
+{
+    assert forall|k: int| 0 <= k < cvt_mid().len() implies straight(#[trigger] cvt_mid()[k]) by {
+        assert(k == 0 || k == 1);
+    }
+}
+
 /// The middle of an `f64` operator is straight: no memory, no jump, and it
 /// writes only `rax` and two XMM registers.
 pub proof fn lemma_fp_mid_straight(o: lir::FBin)
@@ -314,7 +324,8 @@ pub proof fn lemma_tmpl_straight(op: Op, nl: nat, h: nat)
                     assert(false);
                 },
                 lir::UnOp::F64ConvertI32S => {
-                    assert(false);
+                    lemma_cvt_mid_straight();
+                    lemma_shape_straight(seq![(rax(), t)], cvt_mid(), t);
                 },
                 lir::UnOp::F64ConvertI32U => {
                     assert(false);

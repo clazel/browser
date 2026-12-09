@@ -682,6 +682,20 @@ hypotheses.*
   Mixed int32 and double operands still exit (next).
 - Test262: the same outcome three ways, no fault.
 
+*Status (2026-12-09, seventh slice): mixed int32 and double operands.*
+- **Back ends (J.9):** `f64.convert_i32_s` has a template on both
+  instruction sets (`cvtsi2sd`/`movq`; `scvtf`/`fmov`), emitted, validated
+  and proven to refine LIR's instruction under the second half of
+  `fp_is_hw` / `fp_is_hw_a64` (LIR's uninterpreted `f64_of_int` on an `i32`
+  read as the processor's conversion).
+- **Front end (J.10):** the fast path of `Add`, `Sub`, `Mul` and `Div` now
+  takes any two Numbers that are not both int32s, converting an int32
+  operand; proven in `front::dblops` under `contract::lowers`' antecedents
+  `fp_is_number` and the new `cvt_is_number` (front modelling choice 10:
+  LIR's `f64_of_int` on an int32 is the semantics' `i32_to_f64`). All the
+  hypotheses are listed in `crates/clazel-jit/README.md`; the guarantees
+  are conditional on them. `Div` of two int32s still exits.
+
 ### J.11 Code cache, memory bounds, measurement, hostile pages (M)
 
 - Bound the code bytes per renderer. When the cache is full, evict and fall

@@ -218,7 +218,13 @@ pub proof fn lemma_tmpl_no_jumps(op: Op, nl: nat, h: nat)
                         assert(false);
                     },
                     lir::UnOp::F64ConvertI32S => {
-                        assert(false);
+                        lemma_shape1(rax(), t, crate::templates::cvt_mid(), t);
+                        assert(code =~= seq![
+                            crate::templates::load_slot(rax(), t),
+                            crate::templates::cvt_mid()[0],
+                            crate::templates::cvt_mid()[1],
+                            crate::templates::store_slot(t, rax()),
+                        ]);
                     },
                     lir::UnOp::F64ConvertI32U => {
                         assert(false);

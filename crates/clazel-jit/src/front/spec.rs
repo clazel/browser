@@ -100,16 +100,16 @@
 //!    about doubles only (`is_double`); an int32 operand is converted first
 //!    (modelling choice 10).
 //! 10. **LIR's `f64.convert_i32_s` is the semantics' int32-to-double
-//!    conversion** ([`cvt_is_number`]). The fast path converts an int32
-//!    operand when the other is a double (`Number` operations on the
-//!    doubles the int32s stand for, `num_bits`). LIR's `f64_of_int` is
-//!    uninterpreted (its modelling choice 6); the bytecode machine's
-//!    `f64_of_int` is defined (an int32 is exact in a double). So, as
-//!    choice 9, the relation is **an explicit hypothesis of
-//!    [`crate::front::contract::lowers`], not an axiom**; the back ends
-//!    state the target's conversion (`cvtsi2sd`, `SCVTF`) as part of their
-//!    own hypothesis. It is not proven here that the processors' conversion
-//!    is the exact one.
+//!     conversion** ([`cvt_is_number`]). The fast path converts an int32
+//!     operand when the other is a double (`Number` operations on the
+//!     doubles the int32s stand for, `num_bits`). LIR's `f64_of_int` is
+//!     uninterpreted (its modelling choice 6); the bytecode machine's
+//!     `f64_of_int` is defined (an int32 is exact in a double). So, as
+//!     choice 9, the relation is **an explicit hypothesis of
+//!     [`crate::front::contract::lowers`], not an axiom**; the back ends
+//!     state the target's conversion (`cvtsi2sd`, `SCVTF`) as part of their
+//!     own hypothesis. It is not proven here that the processors' conversion
+//!     is the exact one.
 
 /// The bytecode machine's semantics, re-exported so that this crate's
 /// modules read one namespace.

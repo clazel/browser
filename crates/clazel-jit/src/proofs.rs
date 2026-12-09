@@ -1248,6 +1248,68 @@ pub proof fn lemma_case_bin_f64(
     }
 }
 
+/// `f64.convert_i32_s`, under the hypothesis that LIR's conversion is the
+/// processor's ([`fp_is_hw`]).
+#[verifier::rlimit(500)]
+pub proof fn lemma_case_cvt(
+    lay: lir::Layout,
+    cu: spec_fn(nat) -> nat,
+    a: lir::St,
+    a2: lir::St,
+    m: x64::State,
+    nl: nat,
+    h: nat,
+    fuel: nat,
+)
+    requires
+        fop_ok(Op::Un(lir::UnOp::F64ConvertI32S), nl, h),
+        fp_is_hw(),
+        case_pre(lay, a, a2, m, nl, h, super::templates::tmpl(Op::Un(lir::UnOp::F64ConvertI32S), nl, h), Op::Un(lir::UnOp::F64ConvertI32S)@, fuel),
+    ensures
+        super::contract::refines_post(
+            lay,
+            a2,
+            m,
+            nl,
+            super::templates::tmpl(Op::Un(lir::UnOp::F64ConvertI32S), nl, h),
+            run_seq(cu, m, super::templates::tmpl(Op::Un(lir::UnOp::F64ConvertI32S), nl, h)),
+        ),
+{
+    lemma_scratch_regs();
+    super::steps::lemma_abi_consts();
+    let t = (nl + h - 1) as nat;
+    match a.stack[(h - 1) as int] {
+        lir::Val::I32(x) => {
+            let v = lir::Val::F64(lir::f64_of_int(lir::signed_of(32, x as int)));
+            assert(a2 == a.with_stack(lir::below(a.stack, 1).push(v)));
+            super::agree::lemma_agree_replace(a, a2, nl, h, 1, v);
+            let ls = seq![(rax(), t)];
+            let mid = super::templates::cvt_mid();
+            let w = lir::val_bits(v);
+            assert(w == cvt_hw(x));
+            assert(super::templates::tmpl(Op::Un(lir::UnOp::F64ConvertI32S), nl, h) == super::templates::shape(ls, mid, t));
+            lemma_loads_ok1(ls[0].0, t, nl, a.stack.len());
+            assert(slot_val(a, nl, t) == a.stack[(h - 1) as int]);
+            assert(super::skel::mid_prop(cu, a, nl, ls, mid, w)) by {
+                assert forall|s: x64::State| super::skel::mid_pre(a, nl, ls, mid, s) implies super::skel::mid_goal(
+                    cu,
+                    mid,
+                    w,
+                    s,
+                ) by {
+                    assert(s.rgf[ls[0].0 as int] as nat == x as nat);
+                    assert(s.rgf[0] == x as u64);
+                    super::fpmid::lemma_mid_cvt(cu, s, x);
+                }
+            }
+            super::skel::lemma_shape(cu, lay, a, a2, m, nl, ls, mid, t, w);
+        },
+        _ => {
+            assert(false);
+        },
+    }
+}
+
 /// **The refinement of an `f64` arithmetic instruction's template**, under
 /// the hypothesis that LIR's `f64` operators are the processor's
 /// ([`fp_is_hw`]): as [`lemma_op_refines`] for the others.
@@ -1283,6 +1345,7 @@ pub proof fn lemma_fop_refines(op: Op, nl: nat, h: nat)
                 assert(case_pre(lay, a, a2, m, nl, h, super::templates::tmpl(op, nl, h), op@, fuel));
                 match op {
                     Op::Bin(lir::BinOp::F64(o)) => lemma_case_bin_f64(lay, cu, a, a2, m, nl, h, o, fuel),
+                    Op::Un(lir::UnOp::F64ConvertI32S) => lemma_case_cvt(lay, cu, a, a2, m, nl, h, fuel),
                     _ => {
                         assert(false);
                     },

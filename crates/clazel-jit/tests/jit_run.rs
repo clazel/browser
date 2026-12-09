@@ -188,6 +188,25 @@ fn double_arithmetic_runs_in_compiled_code() -> Result<(), String> {
     Ok(())
 }
 
+/// Mixed int32 and double operands take the fast path, converting the
+/// int32: a loop of them runs compiled without leaving to the handler.
+#[test]
+fn mixed_int_double_arithmetic_runs_in_compiled_code() -> Result<(), String> {
+    let src = "function f(n) { var s = 0.5; for (var i = 0; i < n; i++) { s = s + i; s = s * 0.5 - i * 0.25; s = 2 * s + 1; } return s; } var r = f(5000);";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if !off.starts_with("Double") {
+        return Err(format!("not a double: {off}"));
+    }
+    if st.refused != 0 || st.faults != 0 || st.back_edges < 4999 || st.entries > 10 {
+        return Err(format!("the mixed loop did not run compiled: {st:?}"));
+    }
+    Ok(())
+}
+
 /// The double fast path's edge cases give the interpreter's bits: a NaN
 /// result (made canonical), infinities, `-0`, and int32 and mixed operands,
 /// which take the int32 lowering or exit.

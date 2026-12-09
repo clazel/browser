@@ -97,9 +97,12 @@
 //!   [`fpmid::lemma_mid_fp`]) are proven, the last under
 //!   [`spec::fp_is_hw_a64`] (LIR's `f64` operators read as `FPAdd` and the
 //!   rest), a hypothesis of [`cfproofs::lemma_ctmpl_refines`] for programs
-//!   that are not [`crate::cfspec::refined`].
+//!   that are not [`crate::cfspec::refined`]. `f64.convert_i32_s` likewise
+//!   (`scvtf d0, w0; fmov x0, d0`: [`templates::cvt_mid`],
+//!   [`fpmid::lemma_mid_cvt`]), under the second half of the same hypothesis
+//!   (LIR's `f64_of_int` on an `i32` read as `SCVTF`, [`spec::cvt_hw`]).
 //! - **Not done:** blocks with parameters or results; `f64` comparison and
-//!   conversion; rotates; a frame beyond 31 slots.
+//!   the other conversions; rotates; a frame beyond 31 slots.
 //!
 //! # What is not (of the first slice)
 //!

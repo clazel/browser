@@ -271,7 +271,11 @@ pub proof fn lemma_tmpl_no_jumps(op: Op, nl: nat, h: nat)
                     assert(false);
                 },
                 lir::UnOp::F64ConvertI32S => {
-                    assert(false);
+                    let cm = cvt_mid();
+                    assert forall|k: int| 0 <= k < cm.len() implies !is_jump(#[trigger] cm[k]) by {
+                        assert(k == 0 || k == 1);
+                    }
+                    lemma_shape_no_jumps(ls, cm, t);
                 },
                 lir::UnOp::F64ConvertI32U => {
                     assert(false);

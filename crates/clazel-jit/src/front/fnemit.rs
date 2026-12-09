@@ -755,14 +755,46 @@ fn dbl_val(f: FBin) -> Vec<Node> {
 
 /// `lower::dbl_try`.
 fn dbl_try(f: FBin, dst: u32, a: u32, b: u32) -> Option<Node> {
-    let mut store = store_ins(reg_off(dst)?, dbl_val(f));
-    store.push(Node::Br(1));
+    let mut arm = cvt_sel(1);
+    arm.extend(cvt_sel(2));
+    arm.extend(store_ins(reg_off(dst)?, dbl_val(f)));
+    arm.push(Node::Br(1));
     let mut v = operands_ins(a, b)?;
-    v.extend(dbl_test(1));
-    v.extend(dbl_test(2));
-    v.push(bin32(IBin::And));
-    v.push(if_(chain(store), op(Op::Nop)));
+    v.extend(num_test());
+    v.push(if_(chain(arm), op(Op::Nop)));
     Some(chain(v))
+}
+
+/// `lower::num_test`.
+fn num_test() -> Vec<Node> {
+    let mut v = dbl_test(1);
+    v.extend(tag_test(1));
+    v.push(bin32(IBin::Or));
+    v.extend(dbl_test(2));
+    v.extend(tag_test(2));
+    v.push(bin32(IBin::Or));
+    v.push(bin32(IBin::And));
+    v.extend(tag_test(1));
+    v.extend(tag_test(2));
+    v.push(bin32(IBin::And));
+    v.push(un(UnOp::I32Eqz));
+    v.push(bin32(IBin::And));
+    v
+}
+
+/// `lower::cvt_sel`.
+fn cvt_sel(x: usize) -> Vec<Node> {
+    let mut v = vec![
+        local_get(x),
+        un(UnOp::I32WrapI64),
+        un(UnOp::F64ConvertI32S),
+        un(UnOp::I64ReinterpretF64),
+        local_get(x),
+    ];
+    v.extend(tag_test(x));
+    v.push(op(Op::Select));
+    v.push(local_set(x));
+    v
 }
 
 /// `lower::lower_dbl`.
