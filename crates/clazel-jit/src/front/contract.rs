@@ -46,6 +46,19 @@
 //!   is never stuck from a related state; LIR's typing judgment is not applied.
 //! - **A whole function, a call, a return, tiering and entry at a loop
 //!   head.** One op at a time.
+//!
+//! # Property access ([`lowers_p`])
+//!
+//! `GetProp` and `SetProp` read and write the heap, which [`rel`] does not
+//! represent. Their statement, [`lowers_p`], is [`lowers`] with
+//! [`super::propspec::rel_p`] for [`rel`] (the frame, plus the object table,
+//! the slot store and the running function's inline-cache table in LIR
+//! regions 1 to 3) and [`super::propspec::outcome_refines_p`] for
+//! [`outcome_refines`] (the heap related after the step, and a handler exit
+//! allowed to carry no operand). Its hypotheses are the same three. The
+//! other ops' statement is unchanged; that their lowerings also keep regions
+//! 1 to 3 (they store only into region 0) is not stated, and is needed when
+//! the per-op statements are composed over a whole function.
 
 #[allow(unused_imports)]
 use super::spec::*;
@@ -67,6 +80,18 @@ pub open spec fn lowers(c: js::Code, op: js::Op, pc: nat, lbl: nat, code: lir::I
             lbl,
             lir::eval(lay, code, st, fuel),
         )
+}
+
+/// `code` is a correct lowering of the property op `op` (see "Property
+/// access" in the module doc).
+pub open spec fn lowers_p(c: js::Code, op: js::Op, pc: nat, lbl: nat, code: lir::Instr) -> bool {
+    forall|lay: lir::Layout, s: js::State, st: lir::St, fuel: nat|
+        #![trigger lir::eval(lay, code, st, fuel), super::propspec::rel_p(lay, s, st)]
+        fuel >= lower_fuel() && super::propspec::rel_p(lay, s, st) && st.stack == Seq::<
+            lir::Val,
+        >::empty() && js::state_wf(s) && js::cur_code(s) == c && s.pc == pc && js::fetch(s) == op
+            && handler_complete(s, op) && fp_is_number() && cvt_is_number()
+            ==> super::propspec::outcome_refines_p(lay, s, op, lbl, lir::eval(lay, code, st, fuel))
 }
 
 } // verus!

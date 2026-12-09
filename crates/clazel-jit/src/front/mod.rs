@@ -146,6 +146,7 @@ pub mod lirmem;
 pub mod lower;
 pub mod numord;
 pub mod proofs;
+pub mod propspec;
 pub mod run;
 pub mod spec;
 pub mod trace;

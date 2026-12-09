@@ -78,6 +78,11 @@
 //!     `Add`, `Sub`, `Mul` and `Div` ([`super::lower::lower_dbl`], the
 //!     front end's modelling choice 9), so the layout has nothing of its own
 //!     for it.
+//! 15. **`GetProp` and `SetProp` are compiled inline** ([`inline`]), with
+//!     their lowerings through the inline cache ([`super::propspec`]); they
+//!     are not [`straight`], so the `pc` local is set before each. The host
+//!     enters with regions 1 to 3 holding the object table, the slot store
+//!     and the function's cache table as [`super::propspec::rel_p`] says.
 //!
 //! # What is not here
 //!
@@ -155,7 +160,7 @@ pub open spec fn straight(op: js::Op) -> bool {
 /// (a handler op's lowering is only its exit, which a stop does as well), and
 /// a jump only forward (modelling choice 10).
 pub open spec fn inline(op: js::Op, pc: nat) -> bool {
-    &&& super::lower::lowered(op)
+    &&& (super::lower::lowered(op) || super::propspec::prop_op(op))
     &&& !(js::op_class(op) is Handler)
     &&& match jump_target(op) {
         Some(t) => t > pc,
