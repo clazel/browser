@@ -110,7 +110,7 @@ pub open spec fn lowers_p(c: js::Code, op: js::Op, pc: nat, lbl: nat, code: lir:
 pub open spec fn lowers_c(c: js::Code, op: js::Op, pc: nat, code: lir::Instr) -> bool {
     forall|lay: lir::Layout, s: js::State, st: lir::St, fuel: nat|
         #![trigger lir::eval(lay, code, st, fuel), super::callspec::rel_c(lay, s, st)]
-        fuel >= lower_fuel() && super::callspec::rel_c(lay, s, st) && st.stack == Seq::<lir::Val>::empty()
+        fuel >= super::callspec::call_fuel() && super::callspec::rel_c(lay, s, st) && st.stack == Seq::<lir::Val>::empty()
             && js::state_wf(s) && js::cur_code(s) == c && s.pc == pc && js::fetch(s) == op
             && handler_complete(s, op) ==> super::callspec::outcome_refines_c(
             lay,

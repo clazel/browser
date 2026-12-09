@@ -88,6 +88,14 @@ pub open spec fn max_fill() -> nat {
     16
 }
 
+/// The fuel from which [`super::contract::lowers_c`] speaks: a lowering of
+/// `Call` is a chain of a few hundred instructions, longer than the other
+/// lowerings' ([`lower_fuel`]). Fuel is only the measure of `eval`'s
+/// recursion; compiled code has none.
+pub open spec fn call_fuel() -> nat {
+    1024
+}
+
 /// The little-endian word at byte `off` of the call cache.
 pub open spec fn cword(lay: lir::Layout, m: lir::Mem, off: nat) -> nat {
     lir::read_le(m, lay[call_region() as int].base + off, 8)
