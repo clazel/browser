@@ -13,17 +13,31 @@ bytes is a function of the crate that proves it, at that crate's own tier.
 
 ## The page's scripts and event loop (item 7.17)
 
-The graphical renderer (`run_graphics`, `page/`) hands the parsed tree to
-`clazel-web`'s page (`scripting::Page::for_document`: HTML's script processing
-over the generated WebIDL bindings) and keeps it running:
+The graphical renderer (`run_graphics`, `page/`) gives the document's bytes,
+as its `Body` frames arrive, to `clazel-web`'s page
+(`scripting::Page::for_stream`: the HTML parser over an input stream that
+grows, HTML's script processing over the generated WebIDL bindings) and keeps
+it running:
 
-- **Before the first paint** the document's scripts run, in tree order, with
-  the processing model of item 7.15 (`async`, `defer`, `nomodule`,
-  parser-blocking scripts, modules, `document.currentScript`, the load events).
+- **As the response arrives** (`page/incoming.rs`): the content type and the
+  encoding are decided from the first 1445 bytes (MIME Sniffing's resource
+  header, which holds the encoding prescan's 1024), or the whole body if it
+  is shorter, the same decisions the whole body gives; then each piece is
+  decoded up to its last whole character (a CR waits for the next piece, so
+  a CR LF split between two is one newline) and parsed, and the document's
+  scripts run as the parser reaches them, with the processing model of item
+  7.15 (`async`, `defer`, `nomodule`, parser-blocking scripts, modules,
+  `document.currentScript`, `document.write` at the insertion point, the
+  load events). The parser reads a piece up to 64 characters short of its
+  end until `BodyEnd` (`clazel-treebuilder`'s `Incremental::append`). A
+  linked sheet is fetched once the parser has reached its `link`. Nothing
+  is painted before `BodyEnd` and the sheets linked by then.
   An external script is a `FetchScript { request, url }` (the page's own ids
   from 1, the absolute URL); the kernel's `ScriptResponse`, `ScriptBody`,
-  `ScriptEnd` or `ScriptFailed` give it back. A page waits for no script to be
-  painted: a script that arrives later changes the page and it is painted again.
+  `ScriptEnd` or `ScriptFailed` give it back. Once the response has ended, a
+  page waits for no script to be painted: a script that arrives later (or the
+  rest of a document whose parser it blocked) changes the page and it is
+  painted again.
 - **The event loop** (`Scripts::tick`, run by the renderer's loop between the
   kernel's messages): timers (`setTimeout`, `setInterval`), tasks, microtasks
   (`queueMicrotask`, promise jobs) and `requestAnimationFrame` callbacks (run
@@ -32,8 +46,8 @@ over the generated WebIDL bindings) and keeps it running:
 - **After a script changed the document** the style sources and the title are
   collected again (`Page::settle`), the page is laid out and painted again, and
   `Title` is sent if it changed. A linked sheet answered earlier is read again
-  from what it answered; a `link` that a script adds is not fetched (it is as a
-  failed one).
+  from what it answered; a `link` that a script adds is fetched, once per
+  `href`.
 - **The kernel's messages from script**: `location.href = …` is `Navigate`;
   `history.pushState` and `replaceState` are `UpdateUrl`; `document.cookie` and
   `localStorage` are Phase 2's messages, each read waiting for its answer in the
@@ -47,12 +61,7 @@ over the generated WebIDL bindings) and keeps it running:
   it), so the loop gets a turn between the kernel's messages; where the
   descriptor is not a socket (Windows), timers run when a message arrives.
 
-What is not done: scripts see the whole document, not the part the parser had
-built when it reached them, and `document.write` in a parser-inserted script is
-reported and does nothing (the incremental driver cannot hand its tree to a
-script to change; `clazel-web/src/scripting/parser.rs` says what it needs); a
-`script` element that a script inserts does not run (item 7.13's insertion
-steps); `fetch()` and `XMLHttpRequest` (item 7.16's `Fetch`); a pending
+What is not done: `fetch()` and `XMLHttpRequest` (item 7.16's `Fetch`); a pending
 `requestAnimationFrame` animation is not kept going without another event.
 
 **Events and input** (item 7.14, `clazel-web`'s `scripting::input`): in a page

@@ -207,7 +207,7 @@ proof fn lemma_jtf_exit(c: u32, k: usize, nl: nat, h: nat, offs: Seq<int>)
 /// A straight-line instruction: no branch.
 proof fn lemma_jtf_op(o: Op, nl: nat, h: nat, offs: Seq<int>)
     requires
-        op_ok(o, nl, h),
+        cop_ok(o, nl, h),
     ensures
         jt_facts(Node::Op(o), nl, h, offs),
 {

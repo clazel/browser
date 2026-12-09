@@ -64,11 +64,12 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
     after the load starts a script-created parser on an empty document.
   - `module`: module scripts' HTML half (the module map, "fetch a single
     module script" with its MIME type check, HostLoadImportedModule,
-    "fetch the descendants of and link", "run a module script"). The engine
-    half (`parse_module`, linking, evaluation, promises) is
-    `NotImplemented` in `clazel-js` today, so a module script ends in an
-    engine report and an `error` event; dynamic `import()` and top-level
-    `await` wait on the same engine pieces.
+    "fetch the descendants of and link", "run a module script",
+    `import.meta`'s `url` and `resolve`). The engine half (ParseModule,
+    LoadRequestedModules, Link, Evaluate with top-level `await`, `import()`)
+    is `clazel-js`'s. A graph whose imports are still being fetched waits
+    for its loading promise, which each finished fetch can settle. Import
+    maps (Phase 8) and JSON and CSS modules are not built.
   - `javascript_url`: "evaluate a javascript: URL" in the page.
   - `time`: `performance.now()`, coarsened to 100 µs.
   - `globals`: the minimum the scripts need before item 7.12's bindings,
@@ -82,7 +83,13 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
   `Lent::give_back`, which checks the tree with `Arena::check_wf` and the
   parser's own invariants and refuses, aborting the parser, a tree a
   script left unfit), so scripts run as the parser reaches them and
-  `document.write` writes into the input stream. Script elements that
+  `document.write` writes into the input stream. `Page::for_stream` (item
+  7.17, the renderer's page) does the same for a response that is still
+  arriving: `Page::append_input` adds each decoded piece to the end of the
+  input stream (`Incremental::append`) and runs the page on, and
+  `Page::end_input` puts the explicit "EOF" character after the last, so a
+  script runs before the rest of the document has arrived; a piece that
+  comes after `document.open` replaced the parser is dropped. Script elements that
   scripts insert, or give children or a `src`, are prepared when the
   native function that did it returns; those `innerHTML` makes never run.
 
@@ -161,8 +168,7 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
     `new Document()`, `createHTMLDocument`: the arena is one document, which
     is most of what the WPT `dom/nodes` tests that fail need), `createElementNS`
     and `setAttributeNS` outside Infra §8's six namespaces,
-    `dataset.name`, `list[0]` and `map.name` (named and indexed properties
-    need the engine's exotic dispatch, which the VM does not call yet), the
+    the Document's named properties (`document.someName`), the
     HTML element interfaces beyond the eight the bindings expose,
     `TreeWalker`/`NodeIterator`, `Selection`, shadow trees and custom
     elements.

@@ -744,3 +744,69 @@ fn the_global_object_is_the_same_whenever_the_bindings_come() -> Test {
     assert_eq!(late, early);
     Ok(())
 }
+
+impl Harness {
+    /// A page whose response arrives in pieces (`Page::for_stream`, item
+    /// 7.17).
+    fn streaming() -> Result<Harness> {
+        let clock = TestClock::default();
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let page = Page::for_stream(
+            DocumentOptions {
+                url: URL.to_owned(),
+                encoding: Encoding::Utf8,
+                limits: limits(),
+                clock: Box::new(clock.clone()),
+                hooks: Box::new(Hooks(Arc::clone(&seen))),
+            },
+            false,
+        )?;
+        Ok(Harness { page, clock, seen })
+    }
+
+    fn append(&mut self, piece: &str) -> Result<Progress> {
+        let input: Vec<u32> = piece.chars().map(u32::from).collect();
+        self.page.append_input(&input)
+    }
+}
+
+/// A response in pieces (item 7.17): a script runs once the parser has
+/// read past it, before the rest of the response has arrived, and sees only
+/// the part of the document parsed so far; `document.write` writes at the
+/// insertion point, before what arrives later; the page is loaded only after
+/// the end, and takes nothing after it.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time"
+)]
+fn a_response_in_pieces_runs_its_scripts_as_they_arrive() -> Test {
+    let mut h = Harness::streaming()?;
+    assert_eq!(
+        h.append("<!DOCTYPE html><body><p id=a>a</p><scr")?,
+        Progress::Waiting
+    );
+    // The script's end tag has arrived, and 64 characters after it.
+    let after = format!(
+        "ipt>var r = document.getElementById('b') === null ? 'early' : 'late';\
+         document.write('<p id=w>w</p>');</script><!--{}-->",
+        "x".repeat(64)
+    );
+    assert_eq!(h.append(&after)?, Progress::Waiting);
+    assert_eq!(h.r()?, "early");
+    assert_eq!(h.text_of("w")?, "w");
+    assert_eq!(h.append("<p id=b>b</p>")?, Progress::Waiting);
+    assert_eq!(h.page.end_input()?, Progress::Loaded);
+    assert_eq!(h.text_of("b")?, "b");
+    // The body: `a`, the script, the written `w`, the comment, `b`.
+    let body = |arena: &clazel_dom::exec::Arena| {
+        let html = arena.children(0).last().copied().unwrap_or(0);
+        let body = arena.children(html).last().copied().unwrap_or(0);
+        arena.children(body).len()
+    };
+    assert_eq!(h.page.with_document(body)?, 5);
+    // Nothing more is taken after the end.
+    assert_eq!(h.append("<p id=c>c</p>")?, Progress::Loaded);
+    assert_eq!(h.page.with_document(body)?, 5);
+    Ok(())
+}

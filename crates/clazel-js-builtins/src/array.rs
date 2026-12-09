@@ -118,7 +118,7 @@ fn get_at(vm: &mut Vm, o: Value, k: f64) -> Result<Value, Abrupt> {
 /// `HasProperty(O, ToString(k))`, §7.3.12†.
 fn has_at(vm: &mut Vm, o: Value, k: f64) -> Result<bool, Abrupt> {
     let key = pk(vm, k)?;
-    Ok(vm.heap().find(o, key)?.is_some())
+    vm.has_property(o, key)
 }
 
 /// `Set(O, ToString(k), v, true)`, §7.3.4†.
@@ -212,7 +212,7 @@ fn get_species(_vm: &mut Vm, this: Value, _args: &[Value]) -> Result<Value, Abru
 /// 6. If IsConstructor(C) is false, throw a TypeError exception.
 /// 7. Return ? Construct(C, « 𝔽(length) »).
 fn species_create(vm: &mut Vm, original: Value, length: f64) -> Result<Value, Abrupt> {
-    if !vm.is_array(original) {
+    if !vm.is_array_checked(original)? {
         return vm.array_create(length, None);
     }
     let kc = crate::util::key(vm, "constructor")?;
@@ -300,7 +300,7 @@ fn array_constructor(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value,
 
 /// `Array.isArray ( arg )`, §23.1.2.2†: Return ? IsArray(arg) (§7.2.2†).
 fn is_array(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
-    Ok(Value::boolean(vm.is_array(arg(args, 0))))
+    Ok(Value::boolean(vm.is_array_checked(arg(args, 0))?))
 }
 
 /// `Array.of ( ...items )`, §23.1.2.3†:
@@ -746,7 +746,7 @@ fn is_concat_spreadable(vm: &mut Vm, o: Value) -> Result<bool, Abrupt> {
     if spreadable != Value::UNDEFINED {
         return Ok(vm.to_boolean(spreadable));
     }
-    Ok(vm.is_array(o))
+    vm.is_array_checked(o)
 }
 
 /// `Array.prototype.join ( separator )`, §23.1.3.18†:

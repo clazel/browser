@@ -135,6 +135,14 @@ pub open spec fn op_ok(op: Op, nl: nat, h: nat) -> bool {
     }
 }
 
+/// As [`crate::spec::cop_ok`], with this module's [`max_slots`]: [`op_ok`],
+/// or an `f64` arithmetic instruction ([`crate::spec::is_fop`]) whose frame
+/// fits. Its template is translated and accepted, with no refinement proven.
+pub open spec fn cop_ok(op: Op, nl: nat, h: nat) -> bool {
+    op_ok(op, nl, h) || (crate::spec::is_fop(op) && nl + h <= max_slots() && crate::spec::pops(op)
+        <= h && nl + crate::spec::height_after_op(op, h) <= max_slots())
+}
+
 /// Every instruction of `ops` has a template at its place in the program, for
 /// `nl` locals and a stack that starts at height `h`, and the starting frame
 /// fits.

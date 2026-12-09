@@ -86,7 +86,9 @@
 //! # What is not
 //!
 //! - **Not lowered** (each is a later slice, with its reason):
-//!   - `f64` arithmetic: LIR's `f64` operators are uninterpreted functions
+//!   - `f64` arithmetic, per op. The whole-function layout has a double fast
+//!     path for `Add`, `Sub`, `Mul` and `Div` ([`fnspec`]'s modelling choice
+//!     14), stated and tested, not proven. Per op: LIR's `f64` operators are uninterpreted functions
 //!     (`f64_add`) and the bytecode semantics' rounding is a different
 //!     uninterpreted function (`f64_add_finite`); relating them needs an
 //!     axiom this crate does not add. So the doubles of `Add`, `Sub` and
@@ -103,9 +105,13 @@
 //!     an abstract map and the cache table a `Seq` of entries, with no byte
 //!     layout (phase-7.md 7.5 has not fixed one), so there is nothing in
 //!     LIR's memory to relate them to.
-//!   - `Call`, `Return` (they move `fp`), `Loop` (reads the termination flag),
-//!     `GetException`, `GetArgc` (they read state with no byte home yet), and
-//!     `ThrowIfHole`.
+//!   - `Call`, `Return` (they move `fp`), `GetException`, `GetArgc` (they
+//!     read state with no byte home yet), and `ThrowIfHole`.
+//!   - `Loop` has no per-op lowering (it reads the termination flag and
+//!     counts a back-edge, neither of which is frame state). The
+//!     whole-function layout compiles it instead, as a back-edge that
+//!     spends a fuel local the host sets from the VM's step budget
+//!     ([`fnspec`]'s modelling choice 10); stated, not proven.
 //!   - The newer bytecode ops of the unmerged branches (#224, #227, #230,
 //!     #234): they are not in `main`'s `step`.
 //! - **The whole function is stated, not proven.** [`fnspec`] lays out a

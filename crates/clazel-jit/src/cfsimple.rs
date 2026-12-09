@@ -180,10 +180,21 @@ pub proof fn lemma_mids_straight(o: lir::IBin, c: lir::ICmp, sz: x64::Size, v: l
     }
 }
 
+/// The middle of an `f64` operator is straight: no memory, no jump, and it
+/// writes only `rax` and two XMM registers.
+pub proof fn lemma_fp_mid_straight(o: lir::FBin)
+    ensures
+        all_straight(fp_mid(o)),
+{
+    assert forall|k: int| 0 <= k < fp_mid(o).len() implies straight(#[trigger] fp_mid(o)[k]) by {
+        assert(k == 0 || k == 1 || k == 2 || k == 3);
+    }
+}
+
 /// **A template of a straight-line instruction is straight.**
 pub proof fn lemma_tmpl_straight(op: Op, nl: nat, h: nat)
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
     ensures
         all_straight(tmpl(op, nl, h)),
 {
@@ -250,8 +261,9 @@ pub proof fn lemma_tmpl_straight(op: Op, nl: nat, h: nat)
                         t,
                     );
                 },
-                lir::BinOp::F64(_) => {
-                    assert(false);
+                lir::BinOp::F64(o) => {
+                    lemma_fp_mid_straight(o);
+                    lemma_shape_straight(seq![(rax(), t), (rcx(), t + 1)], fp_mid(o), t);
                 },
                 lir::BinOp::F64Cmp(_) => {
                     assert(false);

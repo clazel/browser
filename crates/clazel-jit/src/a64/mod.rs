@@ -90,8 +90,14 @@
 //!   [`cfaccept`]: an exit sequence of 3, the bounds-check sequence of 7,
 //!   single instructions), the scan over them ([`cfuacc`], [`cfuacc2`],
 //!   [`cfsimple`]), and where branches land ([`cfjt`], [`cfbs`]).
-//! - **Not done:** blocks with parameters or results; `f64` arithmetic;
-//!   rotates; a frame beyond 31 slots.
+//! - **`f64` arithmetic: translated and accepted, not refined.** As on
+//!   x86-64 (see the crate header): `fmov` both operands to `d0`/`d1`,
+//!   `fadd` and the rest, `fmov` back ([`templates::fp_mid`]); the emitter
+//!   and the validator's acceptance are proven, the refinement is not, and
+//!   [`cfproofs::lemma_ctmpl_refines`] states it for
+//!   [`crate::cfspec::refined`] programs only.
+//! - **Not done:** blocks with parameters or results; `f64` comparison and
+//!   conversion; rotates; a frame beyond 31 slots.
 //!
 //! # What is not (of the first slice)
 //!
@@ -99,10 +105,9 @@
 //!   emitter** is checked by `tests/validator_a64.rs` (every template, 3000
 //!   generated programs), not proven; the control-flow emitter is proven
 //!   above.
-//! - **Not covered by any template:** `f64` arithmetic, comparison and
-//!   conversion (LIR's `f64` operators are uninterpreted functions, so a
-//!   refinement to `FADD` and the rest would need an axiom this crate does not
-//!   add); rotates (`clazel-a64`'s subset has no `RORV`); a frame beyond 31
+//! - **Not covered by any template of the first slice:** `f64` arithmetic
+//!   (the control-flow back end has it, unrefined, above), comparison and
+//!   conversion; rotates (`clazel-a64`'s subset has no `RORV`); a frame beyond 31
 //!   slots (it needs the region frame and the bounds-check sequence on every
 //!   access).
 //! - **No tier is claimed** (`tier` stays 0): the crate has no independent

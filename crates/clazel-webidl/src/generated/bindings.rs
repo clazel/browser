@@ -29,7 +29,7 @@
 // - Document.createCDATASection: interface CDATASection is not exposed
 // - Document.createNodeIterator: interface NodeIterator is not exposed
 // - Document.createTreeWalker: interface TreeWalker is not exposed
-// - Document (anonymous Getter): indexed and named properties need exotic objects
+// - Document (anonymous Getter): the Document's named properties (HTML §3.1.6†) are not implemented
 // - Document.currentScript: interface HTMLScriptElement is not exposed
 // - Document.all: interface HTMLAllCollection is not exposed
 // - Document.customElementRegistry: interface CustomElementRegistry is not exposed
@@ -67,9 +67,6 @@
 // - HTMLElement.onpointerrawupdate: [SecureContext] (no secure contexts yet)
 // - NodeList iterable: needs Symbol.iterator
 // - DOMTokenList iterable: needs Symbol.iterator
-// - DOMStringMap (anonymous Getter): indexed and named properties need exotic objects
-// - DOMStringMap (anonymous Setter): indexed and named properties need exotic objects
-// - DOMStringMap (anonymous Deleter): indexed and named properties need exotic objects
 // - Window.navigation: interface Navigation is not exposed
 // - Window.customElements: interface CustomElementRegistry is not exposed
 // - Window.locationbar: interface BarProp is not exposed
@@ -78,7 +75,7 @@
 // - Window.scrollbars: interface BarProp is not exposed
 // - Window.statusbar: interface BarProp is not exposed
 // - Window.toolbar: interface BarProp is not exposed
-// - Window (anonymous Getter): indexed and named properties need exotic objects
+// - Window (anonymous Getter): [Global]: the named properties object (WebIDL §3.7.4†) is not made
 // - Window.postMessage: a sequence of objects
 // - Window.getComputedStyle: interface CSSStyleProperties is not exposed
 // - Window.event: a union with undefined
@@ -110,6 +107,7 @@ use clazel_js::{Args, Key, Local, Result, Scope, ValueKind};
 
 use crate::convert::{self, DomString, IntegerFlags};
 use crate::install;
+use crate::legacy;
 use crate::overload::{self, Arg, Overload, TypeSet};
 use crate::platform::{self, ObjectKey, Platform};
 
@@ -3010,6 +3008,13 @@ pub trait NamedNodeMapImpl: Platform {
     fn remove_named_item_ns<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _namespace: Option<DomString>, _local_name: DomString) -> Result<ObjectKey> {
         Err(platform::not_implemented::<Self>(scope, "NamedNodeMap.removeNamedItemNS"))
     }
+    /// The supported property names (WebIDL §3.9†), in order. The default
+    /// is none, so that an interface whose named properties the platform
+    /// does not implement behaves as an ordinary object.
+    fn supported_property_names<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Vec<DomString>> {
+        let _ = scope;
+        Ok(Vec::new())
+    }
 }
 
 /// What the platform implements for `interface HTMLElement : Element`. Each method's
@@ -3382,6 +3387,13 @@ pub trait HTMLCollectionImpl: Platform {
     fn named_item<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _name: DomString) -> Result<Option<ObjectKey>> {
         Err(platform::not_implemented::<Self>(scope, "HTMLCollection.namedItem"))
     }
+    /// The supported property names (WebIDL §3.9†), in order. The default
+    /// is none, so that an interface whose named properties the platform
+    /// does not implement behaves as an ordinary object.
+    fn supported_property_names<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Vec<DomString>> {
+        let _ = scope;
+        Ok(Vec::new())
+    }
 }
 
 /// What the platform implements for `interface DOMTokenList`. Each method's
@@ -3432,6 +3444,25 @@ pub trait DOMTokenListImpl: Platform {
 /// What the platform implements for `interface DOMStringMap`. Each method's
 /// default throws a `NotSupportedError`.
 pub trait DOMStringMapImpl: Platform {
+    /// `getter DOMString(DOMString name)`, a special operation with no name (WebIDL §3.9†).
+    fn named_getter<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _name: DomString) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "DOMStringMap's named getter"))
+    }
+    /// `setter undefined(DOMString name, DOMString value)`, a special operation with no name (WebIDL §3.9†).
+    fn named_setter<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _name: DomString, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "DOMStringMap's named setter"))
+    }
+    /// `deleter undefined(DOMString name)`, a special operation with no name (WebIDL §3.9†).
+    fn named_deleter<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _name: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "DOMStringMap's named deleter"))
+    }
+    /// The supported property names (WebIDL §3.9†), in order. The default
+    /// is none, so that an interface whose named properties the platform
+    /// does not implement behaves as an ordinary object.
+    fn supported_property_names<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Vec<DomString>> {
+        let _ = scope;
+        Ok(Vec::new())
+    }
 }
 
 /// What the platform implements for `interface MutationObserver`. Each method's
@@ -18443,6 +18474,116 @@ fn get_user_activation_is_active<'s, P: AllInterfaces>(scope: &mut Scope<'s>, ar
     let r = <P as UserActivationImpl>::is_active(scope, this)?;
     let v = scope.boolean(r);
     Ok(v)
+}
+
+/// `NamedNodeMap`'s indexed property getter (WebIDL §3.9†): `None` for an
+/// index that is not a supported property index, which are `0` to
+/// `length - 1` (§3.2.? "Interfaces that support indexed properties must
+/// define an integer-typed attribute named length").
+fn legacy_named_node_map_indexed_getter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, index: u32) -> Result<Option<Local<'s>>> {
+    if index >= <P as NamedNodeMapImpl>::length(scope, this)? {
+        return Ok(None);
+    }
+    let x = <P as NamedNodeMapImpl>::item(scope, this, index)?;
+    Ok(Some(match x { Some(x) => convert::from_interface::<P>(scope, x)?, None => scope.null() }))
+}
+
+/// `NamedNodeMap`'s named property getter (WebIDL §3.9†).
+fn legacy_named_node_map_named_getter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString) -> Result<Local<'s>> {
+    let x = <P as NamedNodeMapImpl>::get_named_item(scope, this, name)?;
+    Ok(match x { Some(x) => convert::from_interface::<P>(scope, x)?, None => scope.null() })
+}
+
+/// `NamedNodeMap`'s supported property names (WebIDL §3.9†).
+fn legacy_named_node_map_supported_names<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<Vec<DomString>> {
+    <P as NamedNodeMapImpl>::supported_property_names(scope, this)
+}
+
+/// `NodeList`'s indexed property getter (WebIDL §3.9†): `None` for an
+/// index that is not a supported property index, which are `0` to
+/// `length - 1` (§3.2.? "Interfaces that support indexed properties must
+/// define an integer-typed attribute named length").
+fn legacy_node_list_indexed_getter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, index: u32) -> Result<Option<Local<'s>>> {
+    if index >= <P as NodeListImpl>::length(scope, this)? {
+        return Ok(None);
+    }
+    let x = <P as NodeListImpl>::item(scope, this, index)?;
+    Ok(Some(match x { Some(x) => convert::from_interface::<P>(scope, x)?, None => scope.null() }))
+}
+
+/// `HTMLCollection`'s indexed property getter (WebIDL §3.9†): `None` for an
+/// index that is not a supported property index, which are `0` to
+/// `length - 1` (§3.2.? "Interfaces that support indexed properties must
+/// define an integer-typed attribute named length").
+fn legacy_html_collection_indexed_getter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, index: u32) -> Result<Option<Local<'s>>> {
+    if index >= <P as HTMLCollectionImpl>::length(scope, this)? {
+        return Ok(None);
+    }
+    let x = <P as HTMLCollectionImpl>::item(scope, this, index)?;
+    Ok(Some(match x { Some(x) => convert::from_interface::<P>(scope, x)?, None => scope.null() }))
+}
+
+/// `HTMLCollection`'s named property getter (WebIDL §3.9†).
+fn legacy_html_collection_named_getter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString) -> Result<Local<'s>> {
+    let x = <P as HTMLCollectionImpl>::named_item(scope, this, name)?;
+    Ok(match x { Some(x) => convert::from_interface::<P>(scope, x)?, None => scope.null() })
+}
+
+/// `HTMLCollection`'s supported property names (WebIDL §3.9†).
+fn legacy_html_collection_supported_names<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<Vec<DomString>> {
+    <P as HTMLCollectionImpl>::supported_property_names(scope, this)
+}
+
+/// `DOMTokenList`'s indexed property getter (WebIDL §3.9†): `None` for an
+/// index that is not a supported property index, which are `0` to
+/// `length - 1` (§3.2.? "Interfaces that support indexed properties must
+/// define an integer-typed attribute named length").
+fn legacy_dom_token_list_indexed_getter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, index: u32) -> Result<Option<Local<'s>>> {
+    if index >= <P as DOMTokenListImpl>::length(scope, this)? {
+        return Ok(None);
+    }
+    let x = <P as DOMTokenListImpl>::item(scope, this, index)?;
+    Ok(Some(match x { Some(x) => convert::from_dom_string(scope, &x), None => scope.null() }))
+}
+
+/// `DOMStringMap`'s named property getter (WebIDL §3.9†).
+fn legacy_dom_string_map_named_getter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString) -> Result<Local<'s>> {
+    let x = <P as DOMStringMapImpl>::named_getter(scope, this, name)?;
+    Ok(convert::from_dom_string(scope, &x))
+}
+
+/// `DOMStringMap`'s supported property names (WebIDL §3.9†).
+fn legacy_dom_string_map_supported_names<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<Vec<DomString>> {
+    <P as DOMStringMapImpl>::supported_property_names(scope, this)
+}
+
+/// `DOMStringMap`'s named property setter (WebIDL §3.9.? "invoke a named
+/// property setter", step 4: the value converted to the IDL type).
+fn legacy_dom_string_map_named_setter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString, v: Local<'s>) -> Result<()> {
+    let a1 = convert::dom_string(scope, v, false)?;
+    <P as DOMStringMapImpl>::named_setter(scope, this, name, a1)?;
+    Ok(())
+}
+
+/// `DOMStringMap`'s named property deleter (WebIDL §3.9.3† step 2.2).
+fn legacy_dom_string_map_named_deleter<'s, P: AllInterfaces>(scope: &mut Scope<'s>, this: ObjectKey, name: DomString) -> Result<()> {
+    <P as DOMStringMapImpl>::named_deleter(scope, this, name)?;
+    Ok(())
+}
+
+/// The special operations of `interface` (WebIDL §3.9†), for a wrapper
+/// that is a legacy platform object: `None` for an interface that supports
+/// neither indexed nor named properties.
+#[must_use]
+pub fn legacy_hooks<P: AllInterfaces>(interface: InterfaceId) -> Option<legacy::LegacyHooks> {
+    match interface {
+        InterfaceId::NamedNodeMap => Some(legacy::LegacyHooks { indexed_getter: Some(legacy_named_node_map_indexed_getter::<P>), indexed_setter: None, named: Some(legacy::NamedHooks { getter: legacy_named_node_map_named_getter::<P>, supported: legacy_named_node_map_supported_names::<P>, setter: None, deleter: None, unenumerable: true, override_builtins: false }) }),
+        InterfaceId::NodeList => Some(legacy::LegacyHooks { indexed_getter: Some(legacy_node_list_indexed_getter::<P>), indexed_setter: None, named: None }),
+        InterfaceId::HTMLCollection => Some(legacy::LegacyHooks { indexed_getter: Some(legacy_html_collection_indexed_getter::<P>), indexed_setter: None, named: Some(legacy::NamedHooks { getter: legacy_html_collection_named_getter::<P>, supported: legacy_html_collection_supported_names::<P>, setter: None, deleter: None, unenumerable: true, override_builtins: false }) }),
+        InterfaceId::DOMTokenList => Some(legacy::LegacyHooks { indexed_getter: Some(legacy_dom_token_list_indexed_getter::<P>), indexed_setter: None, named: None }),
+        InterfaceId::DOMStringMap => Some(legacy::LegacyHooks { indexed_getter: None, indexed_setter: None, named: Some(legacy::NamedHooks { getter: legacy_dom_string_map_named_getter::<P>, supported: legacy_dom_string_map_supported_names::<P>, setter: Some(legacy_dom_string_map_named_setter::<P>), deleter: Some(legacy_dom_string_map_named_deleter::<P>), unenumerable: false, override_builtins: true }) }),
+        _ => None,
+    }
 }
 
 /// Defines the `[LegacyUnforgeable]` attributes and operations of

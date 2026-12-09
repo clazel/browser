@@ -65,7 +65,18 @@
 //!   on its own: a CR at the end of one `document.write` and an LF at the
 //!   start of the next are two newlines, not one.
 //! - **The explicit "EOF" character** is at the end of the input stream:
-//!   `document.close` puts it there, and nothing else inserts one.
+//!   `document.close` puts it there, and so does the renderer when a
+//!   document's response has ended (item 7.17); nothing else inserts one.
+//! - **A response that arrives in pieces** ([`Incremental::append`], item
+//!   7.17): a document parser is made with the input it has (`closed`
+//!   false), each piece is appended to the end of the input stream, and the
+//!   explicit "EOF" character is put after the last. Until then the
+//!   tokenizer stops [`LOOKAHEAD`] characters short of the end, so that a
+//!   step that reads ahead never takes the end of what has arrived for the
+//!   end of the input; the standard's tokenizer waits for the characters
+//!   instead. Each piece is preprocessed on its own, as an inserted text is:
+//!   a caller that ends a piece with a CR keeps it for the next piece (the
+//!   renderer does).
 //!
 //! **Lending the document.** Scripts run between two pumps change the
 //! document through bindings that are not proven. [`Incremental::lend`]
@@ -95,6 +106,13 @@ use clazel_html::tokenizer::spec::State;
 use vstd::prelude::*;
 
 verus! {
+
+/// How many characters of an input stream without the explicit "EOF"
+/// character the tokenizer leaves unread at its end, while it waits for
+/// more ([`Incremental::append`]): more than any one step reads ahead of its
+/// position (the longest named character reference is 32 characters after
+/// the `&`; "DOCTYPE", "[CDATA[", "PUBLIC" and "SYSTEM" are 7 or fewer).
+pub const LOOKAHEAD: usize = 64;
 
 /// Why [`Incremental::pump`] returned.
 pub enum Pause {
@@ -393,6 +411,42 @@ impl Incremental {
         true
     }
 
+    /// Adds `text`, decoded characters of the document's response that
+    /// arrived (HTML §13.2.3†), to the end of the input stream, preprocessed
+    /// (§13.2.3.5†) on its own (`contract::incremental_append_ensures`).
+    /// Returns false and changes nothing if the input stream already ends
+    /// with the explicit "EOF" character, or would be longer than `usize`
+    /// can count. The insertion point, if defined, stays where it is: it is
+    /// before the end.
+    pub fn append(&mut self, text: &[u32]) -> (r: bool)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            crate::contract::incremental_append_ensures(old(self)@, final(self)@),
+    {
+        self.append_raw(text)
+    }
+
+    /// [`Incremental::append`], of a parser whose document may be lent.
+    fn append_raw(&mut self, text: &[u32]) -> (r: bool)
+        requires
+            old(self).rest_inv(),
+        ensures
+            final(self).rest_inv(),
+            final(self).parser == old(self).parser,
+    {
+        if self.closed {
+            return false;
+        }
+        let mut text = preprocess_exec(text);
+        if self.input.len().checked_add(text.len()).is_none() {
+            return false;
+        }
+        self.input.append(&mut text);
+        true
+    }
+
     /// Lends the document out (to a page's scripts, Phase 7 item 7.15)
     /// and keeps the rest of the parser, as a [`Lent`], until
     /// [`Lent::give_back`] (`contract::incremental_lend_ensures`).
@@ -518,9 +572,18 @@ impl Incremental {
                     if self.tokenizer.stopped(&self.input) {
                         Tok::EndOfFile
                     } else {
+                        // Without the explicit "EOF" character, the tokenizer
+                        // is not stepped within `LOOKAHEAD` characters of the
+                        // end: a step that reads ahead (a named character
+                        // reference, a markup declaration) would otherwise
+                        // take the end of what has arrived for the end of the
+                        // input (module docs).
                         let at_limit = match self.insertion_point {
                             Some(ip) => self.tokenizer.pos >= ip,
-                            None => !self.closed && self.tokenizer.pos >= self.input.len(),
+                            None => !self.closed && match self.input.len().checked_sub(self.tokenizer.pos) {
+                                Some(rest) => rest < LOOKAHEAD,
+                                None => true,
+                            },
                         };
                         if at_limit {
                             proof {
@@ -677,6 +740,17 @@ impl Lent {
             final(self)@ == old(self)@,
     {
         self.inner.insert_raw(text)
+    }
+
+    /// [`Incremental::append`].
+    pub fn append(&mut self, text: &[u32]) -> (r: bool)
+        requires
+            old(self).inv(),
+        ensures
+            final(self).inv(),
+            crate::contract::incremental_append_ensures(old(self)@, final(self)@),
+    {
+        self.inner.append_raw(text)
     }
 }
 

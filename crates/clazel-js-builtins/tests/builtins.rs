@@ -273,7 +273,9 @@ fn object_keys_create_and_define_property() -> Result<(), String> {
             "var k = Object.keys({ b: 1, 10: 2, a: 3, 2: 4 }); var r = k[0] + k[1] + k[2] + k[3];",
             "210ba",
         ),
-        ("var r = Object.keys('ab').length;", "0"),
+        // A String exotic object's indices are own enumerable properties
+        // (§10.4.3.3† [[OwnPropertyKeys]], §10.4.3.5† StringGetOwnProperty).
+        ("var r = Object.keys('ab').length;", "2"),
         (
             "var o = Object.create({ p: 1 }); o.q = 2; var k = Object.keys(o); var r = k.length + k[0];",
             "1q",

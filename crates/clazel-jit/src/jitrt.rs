@@ -25,6 +25,17 @@
 //! the interpreter's frames"); handing the VM's own slots over needs the
 //! value type's layout fixed (`repr(transparent)`), a later change.
 //!
+//! # Loops
+//!
+//! Compiled code takes a `Loop` back-edge itself while its fuel local
+//! ([`fnemit::FUEL_LOCAL`]) is non-zero (`fnspec`'s modelling choice 10).
+//! The host enters with the smaller of [`FUEL_PER_ENTRY`] and the VM's
+//! [`TierFrame::back_edge_budget`] (zero when the `Terminator` is set), and
+//! reports the back-edges taken, which the VM charges to its step budget as
+//! its own `Loop` would. So an endless loop in compiled code returns to the
+//! interpreter at least every [`FUEL_PER_ENTRY`] turns, and the interpreter's
+//! `Loop` checks the `Terminator` there.
+//!
 //! # Modes
 //!
 //! [`Mode::On`] compiles a function after
@@ -46,7 +57,7 @@
 
 use crate::front::fnemit::{self, Compiled};
 use clazel_js_heap::value::Value;
-use clazel_js_vm::interp::{Tier, TierFrame};
+use clazel_js_vm::interp::{Tier, TierFrame, TierRan};
 use clazel_sys::{CODE_START, CodeError, CodeRegion, Context, Validated};
 use std::collections::HashMap;
 
@@ -60,6 +71,12 @@ pub const REGION_BYTES: usize = 16 << 20;
 
 /// The first context word of the frame slots (`spec::frame_off` / 8).
 const FRAME_WORD: usize = 33;
+
+/// The most `Loop` back-edges one entry into compiled code may take
+/// (`fnspec`'s modelling choice 10): then the code stops at the next one,
+/// the interpreter's `Loop` checks the `Terminator` and the step budget, and
+/// the code is entered again. It bounds how long a `Terminator` waits.
+pub const FUEL_PER_ENTRY: u64 = 1 << 16;
 
 /// When functions are compiled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,8 +116,10 @@ pub struct JitStats {
     pub entries: u64,
     /// Ops compiled code completed before it exited (the `pc` it reached
     /// minus the one it was entered at, summed: forward jumps count their
-    /// distance).
+    /// distance, and back-edges nothing).
     pub ops_run: u64,
+    /// `Loop` back-edges compiled code took.
+    pub back_edges: u64,
     /// Runs discarded because the code left through an exit it should not
     /// have (a failed bounds check, a bad resume index).
     pub faults: u64,
@@ -216,7 +235,7 @@ impl Jit {
 }
 
 impl Tier for Jit {
-    fn run(&mut self, at: TierFrame<'_>) -> Option<u32> {
+    fn run(&mut self, at: TierFrame<'_>) -> Option<TierRan> {
         let cold = !matches!(
             self.fns.get(&at.code),
             Some(FnState::Ready { .. } | FnState::Never)
@@ -243,6 +262,7 @@ impl Tier for Jit {
             return None;
         }
         let resume = (*compiled.starts.get(p)?)?;
+        let fuel = at.back_edge_budget.min(FUEL_PER_ENTRY);
         let n = at.function.instrs.len();
         let region = region.as_ref()?;
         // Copy the frame in.
@@ -259,6 +279,7 @@ impl Tier for Jit {
                 *w.get_mut(FRAME_WORD.checked_add(j)?)? = 0;
             }
             *w.get_mut(FRAME_WORD.checked_add(fnemit::RESUME_LOCAL)?)? = u64::from(resume);
+            *w.get_mut(FRAME_WORD.checked_add(fnemit::FUEL_LOCAL)?)? = fuel;
         }
         stats.entries = stats.entries.saturating_add(1);
         // `buf` is not touched by Rust between here and the return of
@@ -269,8 +290,14 @@ impl Tier for Jit {
             Err(_) => return fault(fns, stats, at.code),
         };
         let pc = *ctx.words().get(FRAME_WORD.checked_add(fnemit::PC_LOCAL)?)?;
+        let left = *ctx
+            .words()
+            .get(FRAME_WORD.checked_add(fnemit::FUEL_LOCAL)?)?;
         let known = code == u64::from(fnemit::STOP_CODE) || code < 105;
         let pc_ok = usize::try_from(pc).is_ok_and(|q| q <= n);
+        let Some(back_edges) = fuel.checked_sub(left) else {
+            return fault(fns, stats, at.code);
+        };
         if !known || !pc_ok {
             return fault(fns, stats, at.code);
         }
@@ -287,13 +314,14 @@ impl Tier for Jit {
         stats.ops_run = stats
             .ops_run
             .saturating_add(u64::from(pc.saturating_sub(at.pc)));
-        Some(pc)
+        stats.back_edges = stats.back_edges.saturating_add(back_edges);
+        Some(TierRan { pc, back_edges })
     }
 }
 
 /// A run that left through an unexpected exit: discard it, and never enter
 /// the function again.
-fn fault(fns: &mut HashMap<u32, FnState>, stats: &mut JitStats, code: u32) -> Option<u32> {
+fn fault(fns: &mut HashMap<u32, FnState>, stats: &mut JitStats, code: u32) -> Option<TierRan> {
     stats.faults = stats.faults.saturating_add(1);
     fns.insert(code, FnState::Never);
     None

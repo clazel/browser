@@ -192,8 +192,8 @@ pub fn same_value(vm: &Vm, a: Value, b: Value) -> bool {
 ///
 /// # Errors
 /// [`Abrupt::Internal`] if the prototype chain is corrupt.
-pub fn has_property(vm: &Vm, obj: Value, k: Key) -> Result<bool, Abrupt> {
-    Ok(vm.heap().find(obj, k)?.is_some())
+pub fn has_property(vm: &mut Vm, obj: Value, k: Key) -> Result<bool, Abrupt> {
+    vm.has_property(obj, k)
 }
 
 /// The own-property test of `[[GetOwnProperty]]` for the objects this slice
@@ -201,8 +201,8 @@ pub fn has_property(vm: &Vm, obj: Value, k: Key) -> Result<bool, Abrupt> {
 ///
 /// # Errors
 /// [`Abrupt::Internal`] if the prototype chain is corrupt.
-pub fn has_own_property(vm: &Vm, obj: Value, k: Key) -> Result<bool, Abrupt> {
-    Ok(vm.heap().find(obj, k)?.is_some_and(|f| f.own))
+pub fn has_own_property(vm: &mut Vm, obj: Value, k: Key) -> Result<bool, Abrupt> {
+    vm.has_own_property(obj, k)
 }
 
 /// The prototype a native error, wrapper or other object gets: the intrinsic
@@ -292,21 +292,12 @@ pub fn species_constructor(vm: &mut Vm, o: Value, default: Value) -> Result<Valu
 /// (OrdinaryOwnPropertyKeys, §10.1.11.1†): the array indices in ascending
 /// order, then the other String keys in creation order, then the Symbol keys
 /// in creation order.
-#[must_use]
-pub fn own_property_keys(vm: &Vm, obj: Value) -> Vec<Key> {
-    let mut keys: Vec<Key> = vm
-        .heap()
-        .own_properties(obj)
-        .into_iter()
-        .map(|(k, _, _)| k)
-        .collect();
-    keys.extend(
-        vm.heap()
-            .own_symbol_properties(obj)
-            .into_iter()
-            .map(|(k, _, _)| k),
-    );
-    keys
+///
+/// # Errors
+/// What a Proxy's trap or the embedder throws (`[[OwnPropertyKeys]]` of
+/// `clazel_js_vm::exotic`).
+pub fn own_property_keys(vm: &mut Vm, obj: Value) -> Result<Vec<Key>, Abrupt> {
+    vm.own_property_keys(obj)
 }
 
 /// Defines an accessor property of `obj` that is not enumerable and is

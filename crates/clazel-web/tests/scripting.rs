@@ -513,40 +513,64 @@ fn javascript_urls() -> Result<()> {
 
 // ---- Module scripts ---------------------------------------------------------------------
 
-/// Module scripts reach the engine: an inline one is a `ParseModule`, which
-/// `clazel-js` does not have yet (an engine report, and the element's
-/// result is null: `error`); an external one is fetched with mode "cors"
-/// and goes the same way; `nomodule` classic scripts are skipped and
-/// classic scripts after them run.
+/// Module scripts run: an inline one is parsed, its import fetched (mode
+/// "cors") and linked; an external one is fetched the same way; both are
+/// deferred, so they run after the parser, in order, after the classic
+/// script; `import.meta.url` is each one's base URL; `nomodule` classic
+/// scripts are skipped.
 #[test]
-fn module_scripts_reach_the_engine() -> Result<()> {
+fn module_scripts_run() -> Result<()> {
     let mut h = Harness::new(concat!(
-        "<script type=module>log('module')</script>",
+        "<script type=module>import { v } from './dep.mjs'; log('module ' + v + ' ' + typeof import.meta.resolve)</script>",
         "<script type=module src=m.mjs></script>",
         "<script nomodule>log('nomodule')</script>",
         "<script>log('classic')</script>",
     ))?;
-    h.files.insert(
-        "https://example.test/dir/m.mjs".to_owned(),
-        support::File {
-            content_type: "text/javascript",
-            body: "log('external module')".to_owned(),
-        },
-    );
+    for (url, body) in [
+        (
+            "https://example.test/dir/dep.mjs",
+            "export const v = 'dep';",
+        ),
+        (
+            "https://example.test/dir/m.mjs",
+            "log('external ' + import.meta.url + ' ' + import.meta.resolve('./x.mjs'))",
+        ),
+    ] {
+        h.files.insert(
+            url.to_owned(),
+            support::File {
+                content_type: "text/javascript",
+                body: body.to_owned(),
+            },
+        );
+    }
     assert_eq!(h.run()?, Progress::Waiting);
     assert_eq!(h.logged(), ["classic"]);
-    assert_eq!(h.requested, ["https://example.test/dir/m.mjs"]);
+    assert_eq!(
+        h.requested,
+        [
+            "https://example.test/dir/dep.mjs",
+            "https://example.test/dir/m.mjs"
+        ]
+    );
     assert_eq!(
         h.answer("https://example.test/dir/m.mjs")?,
-        Progress::Loaded
+        Progress::Waiting
     );
     assert_eq!(h.logged(), ["classic"]);
-    let refusals = engine(&h.reports);
-    assert_eq!(refusals.len(), 2, "{refusals:?}");
-    assert!(
-        refusals.iter().all(|r| r.contains("parse_module")),
-        "{refusals:?}"
+    assert_eq!(
+        h.answer("https://example.test/dir/dep.mjs")?,
+        Progress::Loaded
     );
+    assert_eq!(
+        h.logged(),
+        [
+            "classic",
+            "module dep function",
+            "external https://example.test/dir/m.mjs https://example.test/dir/x.mjs"
+        ]
+    );
+    assert!(engine(&h.reports).is_empty(), "{:?}", h.reports);
     Ok(())
 }
 

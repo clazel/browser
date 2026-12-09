@@ -48,7 +48,7 @@ use super::cfspec::*;
 use super::cftemplates::*;
 #[cfg(verus_only)]
 use super::contract::*;
-use super::emit::{emit_exit, emit_op, ex_load, ex_store, op_ok_exec, pops_exec, pushes_exec};
+use super::emit::{cop_ok_exec, emit_exit, emit_op, ex_load, ex_store, pops_exec, pushes_exec};
 #[allow(unused_imports)]
 use super::spec::*;
 #[cfg(verus_only)]
@@ -815,7 +815,7 @@ fn analyze(n: &Node, nl: usize, h: usize, labs: &[usize]) -> (r: Option<(Option<
     let room = add_u(nl, h) <= 31;
     match n {
         Node::Op(o) => {
-            let ok = op_ok_exec(o, nl, h);
+            let ok = cop_ok_exec(o, nl, h);
             if !ok {
                 return None;
             }
@@ -1429,7 +1429,8 @@ fn encode_code(code: &[isa::Instr]) -> (bytes: Vec<u8>)
     bytes
 }
 
-/// **Every emitted blob refines its program.** If the emitter answers with
+/// **Every emitted blob refines its program**, if the program has no `f64`
+/// arithmetic ([`refined`]). If the emitter answers with
 /// `bytes`, the encoded body is [`ctmpl`] of the program with the return label
 /// at its end, which refines it.
 pub proof fn lemma_emitted_refines(n: Node, nl: usize, exit_code: u16, bytes: Seq<u8>)
@@ -1439,13 +1440,13 @@ pub proof fn lemma_emitted_refines(n: Node, nl: usize, exit_code: u16, bytes: Se
         cf_prog_ok(n, nl as nat),
         exists|body: Seq<isa::Instr>|
             #![trigger all_valid_instrs(body)]
-            all_valid_instrs(body) && cf_refines(
+            all_valid_instrs(body) && (refined(n) ==> cf_refines(
                 n@,
                 nl as nat,
                 0,
                 seq![code_len(body) as int],
                 body,
-            ) && clazel_codecheck::a64::spec::decodes_to(bytes, body + exit_seq(exit_code)),
+            )) && clazel_codecheck::a64::spec::decodes_to(bytes, body + exit_seq(exit_code)),
 {
 }
 

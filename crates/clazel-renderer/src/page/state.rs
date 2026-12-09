@@ -12,6 +12,12 @@
 //!     are the requests to send. Contract: the wait is ready exactly when no
 //!     requested link is unanswered; a link whose `media` does not match is
 //!     never waited for.
+//!   - `SheetWait::resume(sources, device, cache, failed, awaited)`: the
+//!     sources of a document that changed (item 7.17). Contract: a link
+//!     whose `href` is in `cache` is loaded from it, one in `failed` or whose
+//!     `media` does not match is failed, and every other link is pending;
+//!     the `href`s returned are those of pending links not `awaited`, each
+//!     once, which the caller fetches.
 //!   - `SheetWait::answer(index, response)`: the kernel's answer for one
 //!     request (a body, or a failure, which includes the kernel's timeout).
 //!     Contract: that link is answered (loaded or failed, by

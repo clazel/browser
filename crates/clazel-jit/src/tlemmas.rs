@@ -103,10 +103,42 @@ pub proof fn lemma_ls_valid(r: u8, j: nat)
     lemma_slot_valid(j);
 }
 
+/// Every instruction of an `f64` operator's template at slot `t` is in the
+/// subset.
+pub proof fn lemma_fp_tmpl_valid(o: lir::FBin, t: nat, ls: Seq<(u8, nat)>)
+    requires
+        t + 1 < max_slots(),
+        ls == seq![(rax(), t), (rcx(), t + 1)],
+    ensures
+        forall|k: int|
+            0 <= k < super::templates::shape(ls, super::templates::fp_mid(o), t).len()
+                ==> x64::valid_instr(
+                #[trigger] super::templates::shape(ls, super::templates::fp_mid(o), t)[k],
+            ),
+{
+    let m = super::templates::fp_mid(o);
+    let code = super::templates::shape(seq![(rax(), t), (rcx(), t + 1)], m, t);
+    lemma_shape2(rax(), t, rcx(), t + 1, m, t);
+    lemma_ls_valid(0, t);
+    lemma_ls_valid(1, t + 1);
+    assert(code =~= seq![
+        super::templates::load_slot(rax(), t),
+        super::templates::load_slot(rcx(), t + 1),
+        m[0],
+        m[1],
+        m[2],
+        m[3],
+        super::templates::store_slot(t, rax()),
+    ]);
+    assert forall|k: int| 0 <= k < code.len() implies x64::valid_instr(#[trigger] code[k]) by {
+        assert(k == 0 || k == 1 || k == 2 || k == 3 || k == 4 || k == 5 || k == 6);
+    }
+}
+
 /// Every instruction of a template is in the subset.
 pub proof fn lemma_tmpl_valid(op: Op, nl: nat, h: nat)
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
     ensures
         forall|k: int| 0 <= k < super::templates::tmpl(op, nl, h).len() ==> x64::valid_instr(#[trigger] super::templates::tmpl(op, nl, h)[k]),
 {
@@ -209,8 +241,8 @@ pub proof fn lemma_tmpl_valid(op: Op, nl: nat, h: nat)
                             super::templates::store_slot(t, rax()),
                         ]);
                     },
-                    lir::BinOp::F64(_) => {
-                        assert(false);
+                    lir::BinOp::F64(o) => {
+                        lemma_fp_tmpl_valid(o, t, seq![(rax(), t), (rcx(), t + 1)]);
                     },
                     lir::BinOp::F64Cmp(_) => {
                         assert(false);

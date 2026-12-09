@@ -162,8 +162,8 @@ fn import_entries() -> Result<(), String> {
 
 /// §16.2.3.2† ExportEntries and ParseModule's partition (§16.2.1.6.1† steps 9
 /// and 10): a declaration or `export { a as b }` of a local binding is a local
-/// export; a re-export of an import, `export { x } from`, and `export * as n
-/// from` are indirect; `export * from` is a star export.
+/// export; a re-export of an import (a namespace import's as `all`, step
+/// 10.a.ii.2), `export { x } from`, and `export * as n from` are indirect; `export * from` is a star export.
 #[test]
 fn export_entries() -> Result<(), String> {
     let m = module(
@@ -192,7 +192,7 @@ fn export_entries() -> Result<(), String> {
     assert_eq!(
         names(&m.local_export_entries),
         [
-            "v", "w", "l", "c", "f", "K", "af", "g", "q", "p", "ns", "str name"
+            "v", "w", "l", "c", "f", "K", "af", "g", "q", "p", "str name"
         ]
     );
     for e in &m.local_export_entries {
@@ -204,7 +204,7 @@ fn export_entries() -> Result<(), String> {
     assert_eq!(q.local_name, Some(units("p")));
     assert_eq!(
         names(&m.indirect_export_entries),
-        ["i", "j", "y", "z", "all"]
+        ["i", "j", "ns", "y", "z", "all"]
     );
     // `export { i }` re-exports the import `i` of module 0.
     let i = at(&m.indirect_export_entries, 0)?;
@@ -212,10 +212,14 @@ fn export_entries() -> Result<(), String> {
     assert_eq!(i.import_name, Some(ExportImportName::Name(units("i"))));
     assert!(i.local_name.is_none());
     // `export { x as y } from 'c'`: request 2, import name x.
-    let y = at(&m.indirect_export_entries, 2)?;
+    // `export { ns }` of `import * as ns from 'b'`: request 1, all.
+    let ns = at(&m.indirect_export_entries, 2)?;
+    assert_eq!(ns.module_request, Some(1));
+    assert_eq!(ns.import_name, Some(ExportImportName::All));
+    let y = at(&m.indirect_export_entries, 3)?;
     assert_eq!(y.module_request, Some(2));
     assert_eq!(y.import_name, Some(ExportImportName::Name(units("x"))));
-    let all = at(&m.indirect_export_entries, 4)?;
+    let all = at(&m.indirect_export_entries, 5)?;
     assert_eq!(all.import_name, Some(ExportImportName::All));
     assert_eq!(m.star_export_entries.len(), 1);
     let star = at(&m.star_export_entries, 0)?;

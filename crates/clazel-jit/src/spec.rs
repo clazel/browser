@@ -240,6 +240,35 @@ pub open spec fn op_ok(op: Op, nl: nat, h: nat) -> bool {
     }
 }
 
+/// An `f64` arithmetic instruction (`f64.add`, `sub`, `mul`, `div`). The
+/// control-flow back ends translate it (`cf_flow`, [`cop_ok`]), but no
+/// refinement of it is proven, on either instruction set: LIR's `f64_add`
+/// and the rest are one uninterpreted function each (`clazel-lir`'s
+/// modelling choice 6), and x86-64's `addsd` and A64's `fadd` give
+/// different NaNs for the same operands (the default NaN's sign differs),
+/// so no one function is refined by both. So [`op_ok`], which every
+/// refinement statement is written over, does not include it.
+pub open spec fn is_fop(op: Op) -> bool {
+    match op {
+        Op::Bin(lir::BinOp::F64(_)) => true,
+        _ => false,
+    }
+}
+
+/// [`is_fop`], well formed at a stack of height `h` with `nl` locals, as
+/// [`op_ok`] says of the other binary instructions.
+pub open spec fn fop_ok(op: Op, nl: nat, h: nat) -> bool {
+    is_fop(op) && nl + h <= max_slots() && pops(op) <= h && nl + height_after_op(op, h)
+        <= max_slots()
+}
+
+/// **The instruction has a control-flow template**: [`op_ok`] (a template
+/// proven to refine it), or [`fop_ok`] (a template that is translated and
+/// accepted by the validator, with no refinement proven).
+pub open spec fn cop_ok(op: Op, nl: nat, h: nat) -> bool {
+    op_ok(op, nl, h) || fop_ok(op, nl, h)
+}
+
 /// The stack height after the program `ops`, started at height `h`.
 pub open spec fn height_after(ops: Seq<Op>, h: nat) -> nat
     decreases ops.len(),

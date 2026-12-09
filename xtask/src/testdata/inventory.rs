@@ -33,7 +33,8 @@ use sha2::{Digest, Sha256};
 use super::hash::to_hex;
 
 /// The directories and files of the WPT checkout that exit criterion 2 of
-/// phase-7.md lists, as paths from its root, plus `testharness.js`.
+/// phase-7.md lists, as paths from its root, plus `testharness.js` and
+/// `testdriver.js` (item 7.17's cookie tests).
 pub const WPT_WEB_ROOTS: &[&str] = &[
     "dom/nodes",
     "dom/events",
@@ -44,7 +45,10 @@ pub const WPT_WEB_ROOTS: &[&str] = &[
     "fetch/api/basic",
     "fetch/api/cors",
     "xhr",
+    "cookies",
+    "webstorage",
     "resources/testharness.js",
+    "resources/testdriver.js",
 ];
 
 /// TodoMVC's three implementations and the behaviour spec they share.

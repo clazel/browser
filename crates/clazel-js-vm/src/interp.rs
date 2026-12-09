@@ -414,10 +414,28 @@ impl Default for Config {
 /// of that op, and the interpreter runs it as it would have anyway. So a tier
 /// may do only what the ops it ran would have done to the frame, and nothing
 /// to the rest of the machine; it returns `None` when it ran nothing.
+///
+/// The one exception is a `Loop` back-edge, which also counts toward the
+/// function's tiering counter and spends the step budget ([`Vm::set_budget`]).
+/// The tier may take at most [`TierFrame::back_edge_budget`] of them (none
+/// when the [`Terminator`] is set), and reports how many it took
+/// ([`TierRan::back_edges`]); the loop charges them as its own `Loop` would
+/// have. A back-edge the tier does not take, it stops at, and the
+/// interpreter's `Loop` checks the flag and the budget there.
 pub trait Tier: Send + std::fmt::Debug {
     /// Run compiled code for `at`'s function from `at.pc`, if there is any;
-    /// the `pc` the interpreter goes on from, or `None` if nothing ran.
-    fn run(&mut self, at: TierFrame<'_>) -> Option<u32>;
+    /// where the interpreter goes on from, or `None` if nothing ran.
+    fn run(&mut self, at: TierFrame<'_>) -> Option<TierRan>;
+}
+
+/// What a [`Tier`] ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TierRan {
+    /// The op the interpreter runs next.
+    pub pc: u32,
+    /// The `Loop` back-edges the compiled code took, at most
+    /// [`TierFrame::back_edge_budget`].
+    pub back_edges: u64,
 }
 
 /// What [`Tier::run`] is handed: the running function and its frame.
@@ -430,6 +448,10 @@ pub struct TierFrame<'a> {
     pub entries: u64,
     /// How many loop back-edges it took.
     pub back_edges: u64,
+    /// How many `Loop` back-edges the tier may take before it must leave the
+    /// next one to the interpreter: `0` when the [`Terminator`] is set, else
+    /// the step budget ([`Vm::set_budget`]).
+    pub back_edge_budget: u64,
     /// The function's bytecode.
     pub function: &'a FunctionCode,
     consts: &'a [ConstVal],
@@ -505,6 +527,11 @@ pub struct Vm {
     /// Makes the functions of a lazy accessor pair, see
     /// [`Vm::set_lazy_accessor_maker`].
     pub(crate) lazy_accessor_maker: Option<LazyAccessorMaker>,
+    /// The embedder's internal methods of its exotic objects, see
+    /// [`Vm::set_exotic_hook`].
+    pub(crate) exotic_hook: Option<crate::exotic::ExoticHook>,
+    /// The module records, see [`crate::link`].
+    pub(crate) modules: crate::link::Modules,
     /// The embedder's answers about the clock and the time zone, see
     /// [`Vm::set_world_hook`].
     pub(crate) world_hook: Option<WorldHook>,
@@ -603,6 +630,8 @@ impl Vm {
             atoms,
             embedder: None,
             lazy_accessor_maker: None,
+            exotic_hook: None,
+            modules: crate::link::Modules::default(),
             world_hook: None,
             host: crate::host::HostState::default(),
             tier: None,
@@ -884,6 +913,7 @@ impl Vm {
                 all.extend_from_slice(args);
                 self.call(b.target, b.this, &all)
             }
+            Some(ObjKind::Proxy { .. }) => self.proxy_call(callee, this, args),
             Some(ObjKind::Closure { code, .. }) => {
                 let saved = (self.fp, self.pc, self.cur, self.top);
                 let entered = self.enter_closure(callee, code, this, args, None, KIND_PLAIN);
@@ -1142,6 +1172,11 @@ impl Vm {
         let (Ok(code), Ok(pc)) = (u32::try_from(self.cur), u32::try_from(self.pc)) else {
             return;
         };
+        let back_edge_budget = if self.terminator.is_set() {
+            0
+        } else {
+            self.budget
+        };
         let Some(frame) = self.region.window_mut(self.fp, size) else {
             return;
         };
@@ -1150,14 +1185,21 @@ impl Vm {
             pc,
             entries: f.entries,
             back_edges: f.back_edges,
+            back_edge_budget,
             function: &f.code,
             consts: &f.consts,
             frame,
         };
-        if let Some(next) = tier.run(at)
-            && let Ok(next) = usize::try_from(next)
+        if let Some(ran) = tier.run(at)
+            && let Ok(next) = usize::try_from(ran.pc)
         {
             self.pc = next;
+            // The back-edges the code took, charged as `Loop` charges them.
+            let taken = ran.back_edges.min(back_edge_budget);
+            self.budget = self.budget.saturating_sub(taken);
+            if let Some(f) = self.codes.get_mut(self.cur) {
+                f.back_edges = f.back_edges.saturating_add(taken);
+            }
         }
     }
 
@@ -1314,6 +1356,12 @@ impl Vm {
             Some(ObjKind::Native(i)) => {
                 self.charge()?;
                 let v = self.invoke_native(i, f, t, &vals, Value::UNDEFINED)?;
+                self.w(dst, v)?;
+                Ok(false)
+            }
+            Some(ObjKind::Proxy { call: true, .. }) => {
+                self.charge()?;
+                let v = self.proxy_call(f, t, &vals)?;
                 self.w(dst, v)?;
                 Ok(false)
             }
@@ -1607,7 +1655,7 @@ impl Vm {
                     );
                 }
                 let key = self.coerce_property_key(k)?;
-                let found = self.heap.find(o, key)?.is_some();
+                let found = self.has_property(o, key)?;
                 self.w(dst, Value::boolean(found))?;
             }
             Instr::NewObject { dst } => {
@@ -2137,6 +2185,11 @@ impl Vm {
             // Generators, async functions and the iteration ops of `yield*`
             // and `for await` (`crate::suspend`).
             other => {
+                // The module ops (`crate::link`), out of line so that this
+                // function's frame does not grow.
+                if let Some(flow) = self.step_module(&other)? {
+                    return Ok(flow);
+                }
                 return match self.step_suspend(&other)? {
                     Some(flow) => Ok(flow),
                     None => Err(Abrupt::NotYet(op_name(&other))),

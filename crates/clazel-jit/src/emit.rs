@@ -262,6 +262,38 @@ pub(crate) fn op_ok_exec(op: &Op, nl: usize, h: usize) -> (r: bool)
     }
 }
 
+/// `cop_ok`: [`op_ok_exec`], or an `f64` arithmetic instruction whose frame
+/// fits (`fop_ok`).
+pub(crate) fn cop_ok_exec(op: &Op, nl: usize, h: usize) -> (r: bool)
+    ensures
+        r == cop_ok(*op, nl as nat, h as nat),
+{
+    proof {
+        super::tlemmas::lemma_abi_consts_t();
+    }
+    if op_ok_exec(op, nl, h) {
+        return true;
+    }
+    if !matches!(op, Op::Bin(lir::BinOp::F64(_))) {
+        return false;
+    }
+    // An `f64` operator pops two and pushes one.
+    nl <= 31 && h <= sub_u(31, nl) && h >= 2
+}
+
+/// The SSE2 operator of an `f64` operator (`templates::fp_op_of`).
+fn fp_op_exec(o: &lir::FBin) -> (r: x64::BinOp)
+    ensures
+        r == super::templates::fp_op_of(*o),
+{
+    match o {
+        lir::FBin::Add => x64::BinOp::Add,
+        lir::FBin::Sub => x64::BinOp::Sub,
+        lir::FBin::Mul => x64::BinOp::Mul,
+        lir::FBin::Div => x64::BinOp::Div,
+    }
+}
+
 // ----------------------------------------------------------------------------
 // Templates
 // ----------------------------------------------------------------------------
@@ -270,7 +302,7 @@ pub(crate) fn op_ok_exec(op: &Op, nl: usize, h: usize) -> (r: bool)
 #[verifier::rlimit(500)]
 pub(crate) fn emit_op(op: &Op, nl: usize, h: usize, out: &mut Vec<x64::Instr>)
     requires
-        op_ok(*op, nl as nat, h as nat),
+        cop_ok(*op, nl as nat, h as nat),
     ensures
         final(out)@ == old(out)@ + super::templates::tmpl(*op, nl as nat, h as nat),
 {
@@ -423,9 +455,26 @@ pub(crate) fn emit_op(op: &Op, nl: usize, h: usize, out: &mut Vec<x64::Instr>)
                         assert(out@ =~= old_out + super::templates::tmpl(*op, nl as nat, h as nat));
                     }
                 },
-                lir::BinOp::F64(_) => {
+                lir::BinOp::F64(o) => {
+                    out.push(ex_load(0, t));
+                    out.push(ex_load(1, add_u(t, 1)));
+                    out.push(x64::Instr::MovqToXmm { dst: 0, src: 0 });
+                    out.push(x64::Instr::MovqToXmm { dst: 1, src: 1 });
+                    out.push(
+                        x64::Instr::FpArith { fop: fp_op_exec(o), dst: 0, xsrc: x64::XmmSrc::Reg(1) },
+                    );
+                    out.push(x64::Instr::MovqFromXmm { dst: 0, src: 0 });
+                    out.push(ex_store(t, 0));
                     proof {
-                        assert(false);
+                        super::tlemmas::lemma_shape2(
+                            rax(),
+                            t as nat,
+                            rcx(),
+                            (t + 1) as nat,
+                            super::templates::fp_mid(*o),
+                            t as nat,
+                        );
+                        assert(out@ =~= old_out + super::templates::tmpl(*op, nl as nat, h as nat));
                     }
                 },
                 lir::BinOp::F64Cmp(_) => {

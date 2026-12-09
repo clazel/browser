@@ -63,8 +63,8 @@ impl Vm {
 
     /// HasProperty ( O, P ), §7.3.11, over an object's own properties and
     /// its prototype chain.
-    fn has_property_key(&self, obj: Value, key: Key) -> Result<bool, Abrupt> {
-        Ok(self.heap.find(obj, key)?.is_some())
+    fn has_property_key(&mut self, obj: Value, key: Key) -> Result<bool, Abrupt> {
+        self.has_property(obj, key)
     }
 
     /// HasBinding ( N ) of an Object Environment Record with
@@ -298,7 +298,11 @@ impl Vm {
         // 19 to 27 and 29: the eval context runs the code, over lexEnv's outer
         // environment `env`; its `this` is the caller's, which the code reads
         // through the record, or the global object's.
+        let base = u32::try_from(self.codes.len()).map_err(|_| Abrupt::OutOfMemory)?;
         let loaded = self.load(&compiled.program)?;
+        // The eval context's ScriptOrModule is the running context's
+        // (PerformEval step 19).
+        self.inherit_referrer(base);
         let main = usize::try_from(loaded.main).map_err(|_| Abrupt::Internal("script index"))?;
         let closure = self.new_closure(main, env)?;
         let global = self.global;
@@ -616,7 +620,11 @@ impl Vm {
         // "anonymous" (the declaration's name), and 30 to 32: a generator's
         // and an async generator's `prototype`, MakeConstructor of a normal
         // function (the closure's own, as for any function of its kind).
+        let base = u32::try_from(self.codes.len()).map_err(|_| Abrupt::OutOfMemory)?;
         let loaded = self.load(&program)?;
+        // OrdinaryFunctionCreate: "Set F.[[ScriptOrModule]] to
+        // GetActiveScriptOrModule()."
+        self.inherit_referrer(base);
         let main = usize::try_from(loaded.main).map_err(|_| Abrupt::Internal("function index"))?;
         let f = self.new_closure(main, Value::UNDEFINED)?;
         if self.heap.is_object(proto) {

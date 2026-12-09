@@ -88,75 +88,63 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_001.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Async property on a dynamically-created script is true by default: assert_true: expected true got undefined",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_002.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Test 'async' attribute are reflected in the async property with setAttribute: assert_true: expected true got false",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_003.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: An async script does not block the parser while downloading: assert_equals: expected \"21\" but got \"2\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_004.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: async script executes as soon as possible after a download is complete: assert_equals: expected \"21\" but got \"\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_005.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: A script element with both async and defer set should execute asynchronously: assert_in_array: value \"24\" not in array [\"2134\", \"2341\"]",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_006.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: dynamically created external script executes asynchronously: assert_equals: expected \"321\" but got \"3\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_007.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Ordered async script execution when script.async == false: assert_equals: expected \"312\" but got \"3\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_008.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Async script element execution delays the window's load event: assert_equals: expected \"213\" but got \"23\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_009.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_010.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Removing an async script before execution: assert_equals: expected \"4123\" but got \"4\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/async_011.htm",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: An empty parser-inserted script element should return async=true: assert_true: expected true got undefined",
     ),
     (
         "html/semantics/scripting-1/the-script-element/change-src-attr-prepare-a-script.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/changing-src.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/data-url.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/dynamically-created-defer-script.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/emptyish-script-elements.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/014.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/015a.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/020.html",
@@ -179,10 +167,6 @@ const KNOWN: &[(&str, &str)] = &[
         "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
-        "html/semantics/scripting-1/the-script-element/execution-timing/027.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
         "html/semantics/scripting-1/the-script-element/execution-timing/028.html",
         "navigating to a `javascript:` URL through `location` does not run its script",
     ),
@@ -195,23 +179,11 @@ const KNOWN: &[(&str, &str)] = &[
         "Document.forms is not implemented in clazel-web",
     ),
     (
-        "html/semantics/scripting-1/the-script-element/execution-timing/032.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/033.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
         "html/semantics/scripting-1/the-script-element/execution-timing/034.html",
         "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/035.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/036.html",
         "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
@@ -223,64 +195,8 @@ const KNOWN: &[(&str, &str)] = &[
         "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
-        "html/semantics/scripting-1/the-script-element/execution-timing/048.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
         "html/semantics/scripting-1/the-script-element/execution-timing/050.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/056.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/057.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/058.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/059.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/060.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/061.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/062.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/063.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/064.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/065.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/066.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/067.html",
-        "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/069.html",
-        "harness TIMEOUT: not yet diagnosed",
+        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/070.html",
@@ -311,10 +227,6 @@ const KNOWN: &[(&str, &str)] = &[
         "`getElementsByTagName(...)[i]` is undefined: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
     ),
     (
-        "html/semantics/scripting-1/the-script-element/execution-timing/078.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
         "html/semantics/scripting-1/the-script-element/execution-timing/079.html",
         "navigating to a `javascript:` URL through `location` does not run its script",
     ),
@@ -324,7 +236,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/082.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: ",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/083.html",
@@ -392,11 +304,11 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-external-module-import.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-external-module-noimport.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-external-noimport.html",
@@ -408,11 +320,11 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-module-import.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-module-noimport.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "getComputedStyle is not bound (clazel-web has no style system)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/106-noimport.html",
@@ -436,15 +348,7 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/111.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/112.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/execution-timing/116.html",
-        "harness TIMEOUT: not yet diagnosed",
+        "wrong script order; probable cause: scripts run in tree order after the whole page is parsed (Page::for_document), not as the parser reaches them: removing async attribute at runtime: assert_array_equals: lengths differ, expected array [\"external script #1\", \"external script #2\"] length",
     ),
     (
         "html/semantics/scripting-1/the-script-element/execution-timing/120.html",
@@ -544,51 +448,31 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/load-error-events-1.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/load-error-events-2.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/load-error-events-3.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT: src, 200, parser-inserted, no defer, no async: assert_unreached: Error event should not be fired. Reached unreachable code",
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror-module.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "Window.postMessage is not implemented in clazel-web",
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-window-onerror.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "Window.postMessage is not implemented in clazel-web",
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror-module.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "workers are not built",
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/checkpoint-after-workerglobalscope-onerror.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "workers are not built",
     ),
     (
         "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-1.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-2.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-3.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/microtasks/evaluation-order-4.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "harness OK: Classic script queueing a microtask then throwing an exception: a classic script's exception is reported after the microtask checkpoint, not before it (the module cases pass): assert_array_equals: expected property 1 to be \"global-error\" but got \"microtask\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/moving-between-documents-during-evaluation.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Script moved between documents during evaluation: HTMLElement.innerText is not implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/nomodule-reflect.html",
@@ -596,111 +480,87 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/semantics/scripting-1/the-script-element/nomodule-set-on-async-classic-script.html",
-        "module scripts: link/evaluate is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/nomodule-set-on-external-module-script.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "harness OK: An asynchronously loaded classic script with noModule set to false must run: assert_true: expected true got false (the noModule IDL attribute is not bound)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-classic-scripts.html",
-        "module scripts: link/evaluate is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/nomodule-set-on-inline-module-script.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/promise-reject-and-remove.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: An inline classic script element dynamically inserted after noModule was set to false must run.: assert_true: expected true got false (the noModule IDL attribute is not bound)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/remove-src-attr-prepare-a-script.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Removing the `src` content attribute does not 'prepare' the script: HTMLElement.innerText is not implemented",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-charset-01.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Script @type: unknown parameters: undefined is not a function",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-charset-02.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: assumption: document encoding is windows-1250: assert_equals: expected \"windows-1250\" but got \"UTF-8\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-charset-03.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Script changing @charset: undefined is not a function",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-crossorigin.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/script-defer.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "an HTMLScriptElement IDL attribute (async/noModule) is not bound",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-error-status-fires-error.html",
         "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
-        "html/semantics/scripting-1/the-script-element/script-for-event.html",
-        "harness OK: Script 0: Cannot read properties of undefined (reading 'getAttribute')",
-    ),
-    (
-        "html/semantics/scripting-1/the-script-element/script-not-executed-after-shutdown.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
-    ),
-    (
         "html/semantics/scripting-1/the-script-element/script-not-found-not-executed.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Script that does not 404: assert_equals: expected \"script executed\" but got \"script not executed\"",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-onerror-insertion-point-1.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-onerror-insertion-point-2.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-onload-insertion-point.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-referrerpolicy-idl.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Missing/invalid/null referrerPolicy should reflect as the empty string: assert_equals: Missing content attribute should reflect as empty expected (string) \"\" bu",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-supports.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Type of HTMLScriptElement.supports is function: HTMLScriptElement is not defined",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-text-modifications-csp.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Modify inline script element's text after prepare-a-script before evaluation (CSP): assert_equals: <script>'s textContent should be already modified expected \"t",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-text-modifications.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Modify inline script element's text after prepare-a-script before evaluation: assert_equals: <script>'s textContent should be already modified expected \"t.unrea",
     ),
     (
         "html/semantics/scripting-1/the-script-element/script-text.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Getter: assert_equals: expected (string) \"  TEXT  \" but got (undefined) undefined",
     ),
     (
         "html/semantics/scripting-1/the-script-element/scripting-enabled.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "document.implementation is not bound",
     ),
     (
         "html/semantics/scripting-1/the-script-element/src-empty-or-invalid-error-event-queued.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness TIMEOUT with no failing subtest or exception reported (not yet diagnosed)",
     ),
     (
         "html/semantics/scripting-1/the-script-element/svg-script-fragment-parsed-not-executed-on-clone.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "harness OK: Sanity check: a normally-created SVG <script> runs when inserted: assert_true: A normally-created, connected SVG script should run expected true got undefined",
     ),
     (
         "html/webappapis/microtask-queuing/queue-microtask-cross-realm-callback-report-exception.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "needs an iframe's window (`frames[0].onerror`): nested browsing contexts are not built",
     ),
     (
         "html/webappapis/microtask-queuing/queue-microtask-exceptions.any.js",
@@ -712,15 +572,15 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "html/webappapis/timers/setinterval-cross-realm-callback-report-exception.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "needs an iframe's window (`frames[0].onerror`): nested browsing contexts are not built",
     ),
     (
         "html/webappapis/timers/settimeout-cross-realm-callback-report-exception.html",
-        "testharness.js stops at `metas[i].name`: indexed access on an HTMLCollection needs the VM's exotic dispatch, which clazel-js-vm does not have yet",
+        "needs an iframe's window (`frames[0].onerror`): nested browsing contexts are not built",
     ),
     (
         "html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html",
-        "module scripts: Scope::parse_module (link/evaluate) is not implemented in clazel-js",
+        "harness OK: a timer scheduled during a microtask checkpoint inherits the nesting level of the task that just ran: assert_less_than: Timer should not be clamped to 4ms expected a number less than 4 but got 10",
     ),
 ];
 

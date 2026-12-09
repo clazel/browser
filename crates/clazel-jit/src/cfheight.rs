@@ -26,7 +26,7 @@ pub proof fn lemma_op_height_off(
     fuel: nat,
 )
     requires
-        op_ok(op, nl, h),
+        cop_ok(op, nl, h),
         hb + a.stack.len() == h,
         lir::eval(lay, op@, a, fuel) == lir::Outcome::Normal(a2),
     ensures

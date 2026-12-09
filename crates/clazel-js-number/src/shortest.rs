@@ -53,7 +53,7 @@ pub fn mul_shift(m: u64, mul: u128, j: i64) -> u64 {
 }
 
 /// The number of times 5 divides `v` (0 for `v = 0`).
-fn pow5_factor(v: u64) -> i64 {
+pub(crate) fn pow5_factor(v: u64) -> i64 {
     let mut v = v;
     let mut c = 0i64;
     while v != 0 && v.is_multiple_of(5) {
@@ -88,8 +88,14 @@ pub fn d2d(ieee_mantissa: u64, ieee_exponent: u32, t: &Tables) -> (u64, i32) {
     )
 }
 
-/// [`d2d`] with the two tables as lookup functions (the Kani harness gives
+/// [`d2d`] with the two tables as lookup functions (the Kani harnesses give
 /// them arbitrary entries).
+///
+/// Ryū's steps 1 to 3 are [`d2d_interval`]; step 4 is a loop of
+/// [`trailing_step`] then [`vm_zero_step`] (when an exact tie is possible) or
+/// of [`general_step`] (otherwise), and the rounding of [`trailing_round`] or
+/// [`general_round`]. Each loop step divides `vp` (or `vm`) by ten and stops
+/// once it cannot, and each step has a harness on every state.
 #[must_use]
 pub fn d2d_with(
     ieee_mantissa: u64,
@@ -97,6 +103,54 @@ pub fn d2d_with(
     inv_split: impl Fn(usize) -> u128,
     split: impl Fn(usize) -> u128,
 ) -> (u64, i32) {
+    let iv = d2d_interval(ieee_mantissa, ieee_exponent, inv_split, split);
+    let mut st = Shorten {
+        vr: iv.vr,
+        vp: iv.vp,
+        vm: iv.vm,
+        removed: 0,
+        last_removed: 0,
+        vm_trailing: iv.vm_trailing,
+        vr_trailing: iv.vr_trailing,
+        round_up: false,
+    };
+    let output = if st.vm_trailing || st.vr_trailing {
+        while trailing_step(&mut st) {}
+        if st.vm_trailing {
+            while vm_zero_step(&mut st) {}
+        }
+        trailing_round(&st, iv.accept_bounds)
+    } else {
+        general_first_step(&mut st);
+        while general_step(&mut st) {}
+        general_round(&st)
+    };
+    (
+        output,
+        i32::try_from(iv.e10.saturating_add(st.removed)).unwrap_or(0),
+    )
+}
+
+/// Ryū's steps 1 to 3 for a double: the decimal interval `vm..vp` (scaled,
+/// `vr` its centre) of the values that read back as the double, its decimal
+/// exponent, and whether the bounds are exact (`*_trailing`).
+pub(crate) struct Interval {
+    pub(crate) vr: u64,
+    pub(crate) vp: u64,
+    pub(crate) vm: u64,
+    pub(crate) e10: i64,
+    pub(crate) vm_trailing: bool,
+    pub(crate) vr_trailing: bool,
+    pub(crate) accept_bounds: bool,
+}
+
+/// Steps 1 to 3 of [`d2d_with`].
+pub(crate) fn d2d_interval(
+    ieee_mantissa: u64,
+    ieee_exponent: u32,
+    inv_split: impl Fn(usize) -> u128,
+    split: impl Fn(usize) -> u128,
+) -> Interval {
     let (e2, m2) = if ieee_exponent == 0 {
         (1 - (BIAS + MANTISSA_BITS + 2), ieee_mantissa)
     } else {
@@ -108,7 +162,7 @@ pub fn d2d_with(
     let accept_bounds = m2 & 1 == 0;
     let mv = m2.saturating_mul(4);
     let mm_shift = u64::from(ieee_mantissa != 0 || ieee_exponent <= 1);
-    let (mut vr, mut vp, mut vm);
+    let (vr, mut vp, vm);
     let e10: i64;
     let mut vm_trailing = false;
     let mut vr_trailing = false;
@@ -157,77 +211,121 @@ pub fn d2d_with(
             vr_trailing = multiple_of_pow2(mv, q);
         }
     }
+    Interval {
+        vr,
+        vp,
+        vm,
+        e10,
+        vm_trailing,
+        vr_trailing,
+        accept_bounds,
+    }
+}
 
-    // Step 4: the shortest representation in the interval.
-    let mut removed: i64 = 0;
-    let mut last_removed: u64 = 0;
-    let output = if vm_trailing || vr_trailing {
-        loop {
-            let vp10 = vp / 10;
-            let vm10 = vm / 10;
-            if vp10 <= vm10 {
-                break;
-            }
-            let vr10 = vr / 10;
-            vm_trailing &= vm % 10 == 0;
-            vr_trailing &= last_removed == 0;
-            last_removed = vr % 10;
-            vr = vr10;
-            vp = vp10;
-            vm = vm10;
-            removed = removed.saturating_add(1);
-        }
-        if vm_trailing {
-            loop {
-                let vm10 = vm / 10;
-                if vm % 10 != 0 {
-                    break;
-                }
-                let vp10 = vp / 10;
-                let vr10 = vr / 10;
-                vr_trailing &= last_removed == 0;
-                last_removed = vr % 10;
-                vr = vr10;
-                vp = vp10;
-                vm = vm10;
-                removed = removed.saturating_add(1);
-            }
-        }
-        if vr_trailing && last_removed == 5 && vr % 2 == 0 {
-            // Exactly halfway: round to even.
-            last_removed = 4;
-        }
-        let up = (vr == vm && (!accept_bounds || !vm_trailing)) || last_removed >= 5;
-        vr.saturating_add(u64::from(up))
-    } else {
-        let mut round_up = false;
-        let vp100 = vp / 100;
-        let vm100 = vm / 100;
-        if vp100 > vm100 {
-            round_up = vr % 100 >= 50;
-            vr /= 100;
-            vp = vp100;
-            vm = vm100;
-            removed = removed.saturating_add(2);
-        }
-        loop {
-            let vp10 = vp / 10;
-            let vm10 = vm / 10;
-            if vp10 <= vm10 {
-                break;
-            }
-            round_up = vr % 10 >= 5;
-            vr /= 10;
-            vp = vp10;
-            vm = vm10;
-            removed = removed.saturating_add(1);
-        }
-        vr.saturating_add(u64::from(vr == vm || round_up))
-    };
-    (
-        output,
-        i32::try_from(e10.saturating_add(removed)).unwrap_or(0),
-    )
+/// The state of Ryū's step 4: the interval so far, how many digits were
+/// removed, the last one removed from `vr`, the exactness flags, and (in the
+/// common case) whether `vr` rounds up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Shorten {
+    pub(crate) vr: u64,
+    pub(crate) vp: u64,
+    pub(crate) vm: u64,
+    pub(crate) removed: i64,
+    pub(crate) last_removed: u64,
+    pub(crate) vm_trailing: bool,
+    pub(crate) vr_trailing: bool,
+    pub(crate) round_up: bool,
+}
+
+/// Step 4, when a bound may be exact: remove one digit while the interval
+/// still holds more than one candidate. `false` (and nothing changed) when
+/// it does not.
+pub(crate) fn trailing_step(st: &mut Shorten) -> bool {
+    let vp10 = st.vp / 10;
+    let vm10 = st.vm / 10;
+    if vp10 <= vm10 {
+        return false;
+    }
+    let vr10 = st.vr / 10;
+    st.vm_trailing &= st.vm.is_multiple_of(10);
+    st.vr_trailing &= st.last_removed == 0;
+    st.last_removed = st.vr % 10;
+    st.vr = vr10;
+    st.vp = vp10;
+    st.vm = vm10;
+    st.removed = st.removed.saturating_add(1);
+    true
+}
+
+/// Step 4, when the lower bound is exact: remove the zeros it ends in.
+/// `false` (and nothing changed) when its last digit is not zero.
+///
+/// The reference loops on `vm % 10 == 0` alone, which never ends for
+/// `vm = 0`; the lower end of the interval is never 0 for a nonzero double
+/// (the differential tests cover every subnormal's neighbourhood), so the
+/// extra `vm == 0` test only makes the step's loop finish on every state.
+pub(crate) fn vm_zero_step(st: &mut Shorten) -> bool {
+    if st.vm == 0 || !st.vm.is_multiple_of(10) {
+        return false;
+    }
+    let vm10 = st.vm / 10;
+    let vp10 = st.vp / 10;
+    let vr10 = st.vr / 10;
+    st.vr_trailing &= st.last_removed == 0;
+    st.last_removed = st.vr % 10;
+    st.vr = vr10;
+    st.vp = vp10;
+    st.vm = vm10;
+    st.removed = st.removed.saturating_add(1);
+    true
+}
+
+/// The digits after [`trailing_step`] and [`vm_zero_step`]: `vr`, rounded.
+pub(crate) fn trailing_round(st: &Shorten, accept_bounds: bool) -> u64 {
+    let mut last_removed = st.last_removed;
+    if st.vr_trailing && last_removed == 5 && st.vr.is_multiple_of(2) {
+        // Exactly halfway: round to even.
+        last_removed = 4;
+    }
+    let up = (st.vr == st.vm && (!accept_bounds || !st.vm_trailing)) || last_removed >= 5;
+    st.vr.saturating_add(u64::from(up))
+}
+
+/// Step 4 in the common case (no exact bound): two digits at once, if the
+/// interval allows.
+pub(crate) fn general_first_step(st: &mut Shorten) {
+    let vp100 = st.vp / 100;
+    let vm100 = st.vm / 100;
+    if vp100 > vm100 {
+        st.round_up = st.vr % 100 >= 50;
+        st.vr /= 100;
+        st.vp = vp100;
+        st.vm = vm100;
+        st.removed = st.removed.saturating_add(2);
+    }
+}
+
+/// Step 4 in the common case: remove one digit while the interval still
+/// holds more than one candidate. `false` (and nothing changed) when it
+/// does not.
+pub(crate) fn general_step(st: &mut Shorten) -> bool {
+    let vp10 = st.vp / 10;
+    let vm10 = st.vm / 10;
+    if vp10 <= vm10 {
+        return false;
+    }
+    st.round_up = st.vr % 10 >= 5;
+    st.vr /= 10;
+    st.vp = vp10;
+    st.vm = vm10;
+    st.removed = st.removed.saturating_add(1);
+    true
+}
+
+/// The digits after [`general_step`]: `vr`, rounded.
+pub(crate) fn general_round(st: &Shorten) -> u64 {
+    st.vr
+        .saturating_add(u64::from(st.vr == st.vm || st.round_up))
 }
 
 /// The shortest round-tripping digits of `x`, a finite positive number:

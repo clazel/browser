@@ -100,6 +100,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
     requires
         cf_flow(n, nl, h, offs.len()) is Some,
         templated(n),
+        refined(n),
         csize(n, nl, h, offs.len()) <= max_size(),
         labels_fit(offs, csize(n, nl, h, offs.len())),
     ensures

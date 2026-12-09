@@ -185,11 +185,12 @@ fn character_data_and_text_nodes() -> Test {
          var lone = d.createTextNode('q'); var w = lone.splitText(1); r.push(w.data === '', w.parentNode);\n\
          r = r.join('|');",
     )?;
-    // p.childNodes[1] is undefined: indexed access needs the engine's
-    // exotic dispatch (clazel-webidl's README), so it joins as "".
+    // p.childNodes[1] is the <b> (NodeList's indexed getter, through the
+    // engine's exotic dispatch); it joins as "[object Object]" because the
+    // interface prototypes have no @@toStringTag yet.
     assert_eq!(
         r,
-        "ab|cdef|true|2|abcdef|abcdef|IndexSizeError|3|abcdef|xy||true|"
+        "ab|cdef|true|2|abcdef|abcdef|IndexSizeError|3|abcdef|xy|[object Object]|true|"
     );
     Ok(())
 }

@@ -19,7 +19,10 @@ use std::sync::{Arc, Mutex};
 struct Shared(Arc<Mutex<Jit>>);
 
 impl Tier for Shared {
-    fn run(&mut self, at: clazel_js_vm::interp::TierFrame<'_>) -> Option<u32> {
+    fn run(
+        &mut self,
+        at: clazel_js_vm::interp::TierFrame<'_>,
+    ) -> Option<clazel_js_vm::interp::TierRan> {
         match self.0.lock() {
             Ok(mut j) => j.run(at),
             Err(_) => None,
@@ -35,10 +38,21 @@ fn run(src: &str, mode: Option<Mode>) -> Result<(String, JitStats), String> {
 
 /// As [`run`], with a code region of `bytes`.
 fn run_with(src: &str, mode: Option<Mode>, bytes: usize) -> Result<(String, JitStats), String> {
+    run_vm(src, mode, bytes, |_| {})
+}
+
+/// As [`run_with`], with `setup` applied to the VM before the script runs.
+fn run_vm(
+    src: &str,
+    mode: Option<Mode>,
+    bytes: usize,
+    setup: impl FnOnce(&mut Vm),
+) -> Result<(String, JitStats), String> {
     let c: Vec<u32> = src.chars().map(u32::from).collect();
     let ast = parse(&c, SourceGoal::Script).map_err(|_| format!("does not parse: {src}"))?;
     let p = compile_script(&ast, &c).map_err(|e| format!("{src}: {e}"))?;
     let mut vm = Vm::new(Config::default()).map_err(|e| format!("{e:?}"))?;
+    setup(&mut vm);
     let jit = mode.map(|m| Arc::new(Mutex::new(Jit::with_region_bytes(m, bytes))));
     if let Some(j) = &jit {
         vm.set_tier(Some(Box::new(Shared(Arc::clone(j)))));
@@ -76,7 +90,7 @@ const PROGRAMS: &[&str] = &[
     // Comparisons and branches.
     "function f(a, b) { if (a < b) { return 1; } else { return 2; } } var r = f(3, 4) * 10 + f(4, 3);",
     "function f(a) { return a === 3 ? 'yes' : 'no'; } var r = f(3) + f(4);",
-    // Loops: back-edges are stops, so the interpreter re-enters each turn.
+    // Loops: compiled code takes the back-edges itself.
     "function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + i; } return s; } var r = f(100);",
     "function f(n) { var s = 0; var i = 0; while (i < n) { s = (s ^ (i << 3)) | 1; i = i + 1; } return s; } var r = f(500);",
     // Bitwise ops and shifts, unsigned ones too.
@@ -92,6 +106,22 @@ const PROGRAMS: &[&str] = &[
     "function f(a) { if (a > 2) { throw a; } return a; } var r; try { f(1); f(5); } catch (e) { r = e; }",
     // Nullish and undefined jumps.
     "function f(a) { return a ?? 7; } var r = f(undefined) + f(null) + f(1);",
+    // Nested loops, `break` and `continue`, a loop whose body exits to a
+    // handler each turn, and a loop in the script itself.
+    "function f(n) { var s = 0; for (var i = 0; i < n; i++) { for (var j = 0; j < i; j++) { if (j === 5) { continue; } if (j > 20) { break; } s = s + j; } } return s; } var r = f(60);",
+    "function f(n) { var s = ''; var i = 0; do { s = s + i; i++; } while (i < n); return s; } var r = f(12);",
+    "var r = 0; for (var i = 0; i < 300; i++) { r = r + i; }",
+    // Doubles: the f64 fast path of `Add`, `Sub`, `Mul`, `Div`, with NaN,
+    // the infinities and the zeros, and mixed int32 and double operands
+    // (which exit).
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(0.1, 0.2); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(1e308, 1e308); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(-0.5, 0.5); var r = o.join(',') + (1 / o[0]) + (1 / (o[2] * 0));",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b, a / a]; } var o = f(NaN, Infinity); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b, b / b]; } var o = f(Infinity, -Infinity); var r = o.join(',');",
+    "function f(a, b) { return [a + b, a - b, a * b, a / b]; } var o = f(1.5, 2); var r = o.join(',');",
+    "function f(a, b) { return [a / b, b / a, -0 / b, a / -0]; } var o = f(3, 0); var r = o.join(',');",
+    "function f(n) { var s = 0.5; for (var i = 0; i < n; i++) { s = s * 1.0001 + 0.25 - s / 3.5; } return s; } var r = f(2000);",
     // Many functions and a long body.
     "function g(x) { var a = x + 1; var b = a + 2; var c = b + 3; var d = c + 4; var e = d + 5; return e; } var r = 0; for (var i = 0; i < 200; i++) { r = r + g(i); }",
 ];
@@ -133,8 +163,103 @@ fn compiled_code_runs_ops() -> Result<(), String> {
     if out != "Int32(999000)" {
         return Err(format!("wrong result {out}"));
     }
-    if st.compiled == 0 || st.entries < 1000 || st.ops_run < 4000 {
+    if st.compiled == 0 || st.back_edges < 999 || st.ops_run == 0 {
         return Err(format!("compiled code did not run the loop: {st:?}"));
+    }
+    Ok(())
+}
+
+/// The double fast path runs in compiled code: a loop of double arithmetic
+/// is translated (no function refused) and gives the interpreter's bits.
+#[test]
+fn double_arithmetic_runs_in_compiled_code() -> Result<(), String> {
+    let src = "function f(n) { var s = 0.1; var t = 1.5; for (var i = 0; i < n; i++) { s = s * 0.999 + t / 7.25 - 0.001; t = t - s * 0.5; } return s + t; } var r = f(5000);";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if !off.starts_with("Double") {
+        return Err(format!("not a double: {off}"));
+    }
+    if st.refused != 0 || st.faults != 0 || st.back_edges < 4999 || st.entries > 10 {
+        return Err(format!("the double loop did not run compiled: {st:?}"));
+    }
+    Ok(())
+}
+
+/// A loop longer than one entry's fuel: compiled code stops at the
+/// back-edge every `FUEL_PER_ENTRY` turns, the interpreter runs that `Loop`,
+/// and the code is entered again.
+#[test]
+fn a_long_loop_runs_in_compiled_code_across_entries() -> Result<(), String> {
+    let src =
+        "function f(n) { var i = 0; while (i < n) { i = i + 1; } return i; } var r = f(300000);";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always || off != "Int32(300000)" {
+        return Err(format!("off {off}, always {always}"));
+    }
+    let chunks = 300_000 / clazel_jit::jitrt::FUEL_PER_ENTRY;
+    if st.back_edges < 300_000 - chunks - 1 || st.entries < chunks || st.faults != 0 {
+        return Err(format!("the loop did not run in compiled code: {st:?}"));
+    }
+    Ok(())
+}
+
+/// The VM's step budget bounds the back-edges compiled code takes exactly as
+/// it bounds the interpreter's: the same run ends `Terminated` at the same
+/// point, or completes, in every mode.
+#[test]
+fn the_step_budget_counts_compiled_back_edges() -> Result<(), String> {
+    let src = "var r = 0; function f(n) { var i = 0; while (i < n) { i = i + 1; } return i; } \
+               r = f(1000); r = f(1000);";
+    for budget in [0u64, 1, 999, 1000, 1001, 1500, 2001, 2002, 5000] {
+        let set = |vm: &mut Vm| vm.set_budget(budget);
+        let (off, _) = run_vm(src, None, clazel_jit::jitrt::REGION_BYTES, set)?;
+        for mode in [Mode::On, Mode::Always] {
+            let (jit, st) = run_vm(src, Some(mode), clazel_jit::jitrt::REGION_BYTES, set)?;
+            if off != jit || st.faults != 0 {
+                return Err(format!(
+                    "budget {budget}, {mode:?}: off {off}, jit {jit}, {st:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// phase-7.md exit criterion 8: a `Terminator` stops an endless loop in JIT
+/// code. The loop runs in compiled code (its back-edges are taken there); a
+/// watchdog thread sets the flag, and the run ends `Terminated` soon after.
+#[test]
+fn a_terminator_stops_an_endless_loop_in_compiled_code() -> Result<(), String> {
+    let src = "function f() { var i = 0; while (true) { i = (i + 1) | 0; } } f(); var r = 1;";
+    let started = std::time::Instant::now();
+    let mut watchdog = None;
+    let (out, st) = run_vm(
+        src,
+        Some(Mode::Always),
+        clazel_jit::jitrt::REGION_BYTES,
+        |vm| {
+            let t = vm.terminator();
+            watchdog = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                t.terminate();
+            }));
+        },
+    )?;
+    if let Some(w) = watchdog {
+        w.join().map_err(|_| "the watchdog panicked".to_string())?;
+    }
+    if out != "abrupt Terminated" {
+        return Err(format!("not terminated: {out}"));
+    }
+    if started.elapsed() > std::time::Duration::from_secs(20) {
+        return Err(format!("terminated late: {:?}", started.elapsed()));
+    }
+    if st.back_edges == 0 || st.faults != 0 {
+        return Err(format!("the loop did not run in compiled code: {st:?}"));
     }
     Ok(())
 }

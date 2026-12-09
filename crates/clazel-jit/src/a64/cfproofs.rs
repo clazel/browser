@@ -65,7 +65,7 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
         csize(n, nl, h, offs.len()) <= max_size(),
         labels_fit(offs, csize(n, nl, h, offs.len())),
     ensures
-        cf_refines(n@, nl, h, offs, ctmpl(n, nl, h, offs)),
+        refined(n) ==> cf_refines(n@, nl, h, offs, ctmpl(n, nl, h, offs)),
         all_valid_instrs(ctmpl(n, nl, h, offs)),
     decreases n,
 {
@@ -76,7 +76,9 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
     match n {
         Node::Op(o) => {
             lemma_op_ok_agrees(o, nl, h);
-            lemma_op_cf(o, nl, h, offs);
+            if refined(n) {
+                lemma_op_cf(o, nl, h, offs);
+            }
             super::tlemmas::lemma_tmpl_valid(o, nl, h);
         },
         Node::Mem(m) => {
@@ -108,16 +110,18 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
                     assert(ob.len() == d);
                     lemma_ctmpl_refines(*b, nl, h1, ob);
                     lemma_ctmpl_len(*a, nl, h, offs);
-                    lemma_then(
-                        *a,
-                        *b,
-                        nl,
-                        h,
-                        h1,
-                        offs,
-                        ctmpl(*a, nl, h, offs),
-                        ctmpl(*b, nl, h1, ob),
-                    );
+                    if refined(n) {
+                        lemma_then(
+                            *a,
+                            *b,
+                            nl,
+                            h,
+                            h1,
+                            offs,
+                            ctmpl(*a, nl, h, offs),
+                            ctmpl(*b, nl, h1, ob),
+                        );
+                    }
                     lemma_valid_cat(ctmpl(*a, nl, h, offs), ctmpl(*b, nl, h1, ob));
                 },
                 Some(Flow::Dead) => {
@@ -125,7 +129,9 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
                     lemma_csize_then(*a, *b, nl, h, d);
                     lemma_fit_mono(offs, size, csize(*a, nl, h, d));
                     lemma_ctmpl_refines(*a, nl, h, offs);
-                    lemma_then_dead(*a, nl, h, offs, ctmpl(*a, nl, h, offs));
+                    if refined(n) {
+                        lemma_then_dead(*a, nl, h, offs, ctmpl(*a, nl, h, offs));
+                    }
                     assert(ctmpl(n, nl, h, offs) == ctmpl(*a, nl, h, offs) + ctmpl(
                         *b,
                         nl,
@@ -154,7 +160,9 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
             lemma_fit_cons(sb as int, offs, sb);
             lemma_ctmpl_refines(*b, nl, h, ob);
             lemma_ctmpl_len(*b, nl, h, ob);
-            lemma_block(*b, nl, h, offs, ctmpl(*b, nl, h, ob));
+            if refined(n) {
+                lemma_block(*b, nl, h, offs, ctmpl(*b, nl, h, ob));
+            }
         },
         Node::Loop(b) => {
             lemma_csize_loop(*b, nl, h, d);
@@ -163,7 +171,9 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
             lemma_fit_mono(offs, size, sb);
             lemma_fit_cons(0, offs, sb);
             lemma_ctmpl_refines(*b, nl, h, ob);
-            lemma_loop(*b, nl, h, offs, ctmpl(*b, nl, h, ob));
+            if refined(n) {
+                lemma_loop(*b, nl, h, offs, ctmpl(*b, nl, h, ob));
+            }
         },
         Node::If(t, e) => {
             lemma_csize_if(*t, *e, nl, h, d);
@@ -191,7 +201,9 @@ pub proof fn lemma_ctmpl_refines(n: Node, nl: nat, h: nat, offs: Seq<int>)
             }
             assert(if_offs_t(nl, h, offs, ct, ce) == ot);
             assert(if_offs_e(nl, h, offs, ct, ce) == oe);
-            lemma_if(*t, *e, nl, h, offs, ct, ce);
+            if refined(n) {
+                lemma_if(*t, *e, nl, h, offs, ct, ce);
+            }
             assert(ctmpl(n, nl, h, offs) == if_code(nl, h, ct, ce));
             lemma_cond_pre_valid(nl, h, true, st + 8);
             lemma_b_valid(se + 4);

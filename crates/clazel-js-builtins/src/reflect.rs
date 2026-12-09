@@ -3,10 +3,9 @@
 //! `has`, `isExtensible`, `ownKeys`, `preventExtensions`, `set`,
 //! `setPrototypeOf` and `@@toStringTag`.
 //!
-//! Each function is the standard's call of the object's internal method. There
-//! is no Proxy yet, so the internal methods are the ordinary ones (§10.1†)
-//! and the Array exotic `[[DefineOwnProperty]]` (§10.4.2.1†); when Proxy
-//! arrives the same functions see its traps through the VM's operations.
+//! Each function is the standard's call of the object's internal method,
+//! which the VM dispatches (`clazel_js_vm::exotic`): the ordinary one
+//! (§10.1†), an exotic object's (Array, String, Proxy) or the embedder's.
 
 use crate::object::{from_property_descriptor, to_prop_desc, to_property_descriptor};
 use crate::symbol::to_string_tag;
@@ -177,7 +176,7 @@ fn get_own_property_descriptor(vm: &mut Vm, _this: Value, args: &[Value]) -> Res
 /// 2. Return ? target.[[GetPrototypeOf]]().
 fn get_prototype_of(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     let target = target_object(vm, arg(args, 0), "getPrototypeOf")?;
-    Ok(vm.heap().proto_of(target).unwrap_or(Value::NULL))
+    vm.get_prototype_of(target)
 }
 
 /// `Reflect.has ( target, propertyKey )`, §28.1.8†:
@@ -187,7 +186,7 @@ fn get_prototype_of(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, 
 fn has(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     let target = target_object(vm, arg(args, 0), "has")?;
     let k: Key = vm.coerce_property_key(arg(args, 1))?;
-    Ok(Value::boolean(vm.heap().find(target, k)?.is_some()))
+    Ok(Value::boolean(vm.has_property(target, k)?))
 }
 
 /// `Reflect.isExtensible ( target )`, §28.1.9†:
@@ -195,7 +194,7 @@ fn has(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
 /// 2. Return ? target.[[IsExtensible]]().
 fn is_extensible(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     let target = target_object(vm, arg(args, 0), "isExtensible")?;
-    Ok(Value::boolean(vm.heap().is_extensible(target)))
+    Ok(Value::boolean(vm.is_extensible_object(target)?))
 }
 
 /// `Reflect.ownKeys ( target )`, §28.1.10†:
@@ -205,7 +204,7 @@ fn is_extensible(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abr
 fn own_keys(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     let target = target_object(vm, arg(args, 0), "ownKeys")?;
     let mut items = Vec::new();
-    for k in own_property_keys(vm, target) {
+    for k in own_property_keys(vm, target)? {
         items.push(vm.key_value(k)?);
     }
     new_array_like(vm, &items)
@@ -228,7 +227,7 @@ fn set(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     let target = target_object(vm, arg(args, 0), "set")?;
     let k = vm.coerce_property_key(arg(args, 1))?;
     let receiver = args.get(3).copied().unwrap_or(target);
-    Ok(Value::boolean(vm.ordinary_set(
+    Ok(Value::boolean(vm.internal_set(
         target,
         k,
         arg(args, 2),

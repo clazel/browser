@@ -26,8 +26,15 @@
 //! few lines of JS after `assert.js`'s contract (`ASSERT_EXTRAS`). The real
 //! `sta.js` runs before every test, and so do the harness files of
 //! `RUN_INCLUDES` that a test includes (`propertyHelper.js`,
-//! `compareArray.js`, `asyncHelpers.js`, `isConstructor.js`); a test that
+//! `compareArray.js`, `asyncHelpers.js`, `isConstructor.js`,
+//! `proxyTrapsHelper.js`, `fnGlobalObject.js`); a test that
 //! includes any other harness file is an expected failure.
+//!
+//! A test whose flags say `module` runs as a module (ParseModule, then
+//! LoadRequestedModules, Link and Evaluate, with the job queue run between)
+//! after the harness scripts. Its imports, and every `import()`, are read
+//! from the vendored files, relative to the importing file, one module per
+//! file (the `files` host below).
 //!
 //! An `async` test (its `flags` say so) runs with the real
 //! `doneprintHandle.js`: after the script the job queue runs to empty, as a
@@ -55,8 +62,9 @@ use clazel_js_heap::value::{Decoded, Value};
 use clazel_js_syntax::exec::parse;
 use clazel_js_syntax::spec::SourceGoal;
 use clazel_js_vm::bytecode::Program;
-use clazel_js_vm::compile::{CompileError, compile_script};
-use clazel_js_vm::interp::{Abrupt, Config, Tier, TierFrame, Vm};
+use clazel_js_vm::compile::{CompileError, compile_module, compile_script};
+use clazel_js_vm::interp::{Abrupt, Config, Tier, TierFrame, TierRan, Vm};
+use clazel_js_vm::module::ModuleProgram;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -93,13 +101,15 @@ static JIT_ENTRIES: AtomicU64 = AtomicU64::new(0);
 static JIT_COMPILED: AtomicU64 = AtomicU64::new(0);
 /// Runs discarded or blobs refused by the validator, summed likewise.
 static JIT_FAULTS: AtomicU64 = AtomicU64::new(0);
+/// `Loop` back-edges taken inside compiled code, summed likewise.
+static JIT_BACK_EDGES: AtomicU64 = AtomicU64::new(0);
 
 /// The JIT, counting into the statics above when its VM drops it.
 #[derive(Debug)]
 struct Counted(Jit);
 
 impl Tier for Counted {
-    fn run(&mut self, at: TierFrame<'_>) -> Option<u32> {
+    fn run(&mut self, at: TierFrame<'_>) -> Option<TierRan> {
         self.0.run(at)
     }
 }
@@ -110,6 +120,7 @@ impl Drop for Counted {
         JIT_ENTRIES.fetch_add(st.entries, Ordering::Relaxed);
         JIT_COMPILED.fetch_add(st.compiled, Ordering::Relaxed);
         JIT_FAULTS.fetch_add(st.faults.saturating_add(st.invalid), Ordering::Relaxed);
+        JIT_BACK_EDGES.fetch_add(st.back_edges, Ordering::Relaxed);
     }
 }
 
@@ -249,13 +260,15 @@ fn ignore(_vm: &mut Vm, _this: Value, _args: &[Value]) -> Result<Value, Abrupt> 
 /// includes them: `sta.js` (always), `doneprintHandle.js` (for an `async`
 /// test) and the includes the tests of generators and async functions use.
 /// Each is compiled once.
-const RUN_INCLUDES: [&str; 6] = [
+const RUN_INCLUDES: [&str; 8] = [
     "sta.js",
     "doneprintHandle.js",
     "asyncHelpers.js",
     "compareArray.js",
     "propertyHelper.js",
     "isConstructor.js",
+    "proxyTrapsHelper.js",
+    "fnGlobalObject.js",
 ];
 
 /// The harness file `name` of [`RUN_INCLUDES`], compiled once.
@@ -428,7 +441,12 @@ fn run_one(case: &Case, src: &[u32], goal: SourceGoal, jit: Option<Mode>) -> Out
     let Ok(ast) = parse(src, goal) else {
         return Outcome::Fail("does not parse".into());
     };
-    let program = match compile_script(&ast, src) {
+    let compiled = if goal == SourceGoal::Module {
+        compile_module(&ast, src).map(Compiled::Module)
+    } else {
+        compile_script(&ast, src).map(Compiled::Script)
+    };
+    let program = match compiled {
         Ok(p) => p,
         Err(CompileError::NotYetCompiled { feature, .. }) => {
             return Outcome::Xfail(format!("the compiler does not yet compile {feature}"));
@@ -453,15 +471,25 @@ fn run_one(case: &Case, src: &[u32], goal: SourceGoal, jit: Option<Mode>) -> Out
             other => Outcome::Fail(format!("harness: {other:?}")),
         };
     }
-    let script = match vm.load(&program) {
-        Ok(s) => s,
-        Err(Abrupt::NotYet(what)) => {
-            return Outcome::Xfail(format!("the VM does not yet load {what}"));
-        }
-        Err(e) => return Outcome::Fail(format!("load: {e:?}")),
-    };
+    let path = files::normal(&root().join(case.path));
+    files::start(&mut vm, &path);
     vm.set_budget(BUDGET);
-    let mut result = vm.run(&script);
+    let mut result = match program {
+        Compiled::Script(program) => match vm.load_script(&program) {
+            Ok(script) => vm.run(&script),
+            Err(Abrupt::NotYet(what)) => {
+                return Outcome::Xfail(format!("the VM does not yet load {what}"));
+            }
+            Err(e) => return Outcome::Fail(format!("load: {e:?}")),
+        },
+        Compiled::Module(program) => match vm.add_module(program) {
+            Ok(m) => {
+                files::named(m, &path);
+                files::run_module(&mut vm, m)
+            }
+            Err(e) => return Outcome::Fail(format!("load: {e:?}")),
+        },
+    };
     let negative = case.negative.filter(|(phase, _)| *phase == "runtime");
     if result.is_ok() && case.flags.contains(&"async") {
         // An `async` test reports through `$DONE` (doneprintHandle.js), from
@@ -503,6 +531,157 @@ fn run_one(case: &Case, src: &[u32], goal: SourceGoal, jit: Option<Mode>) -> Out
         }
         Err(Abrupt::Terminated) => Outcome::Fail("step budget exhausted".into()),
         Err(e) => Outcome::Fail(format!("{e:?}")),
+    }
+}
+
+/// Prints an expected failure under the path prefix that the environment
+/// variable `CLAZEL_TEST262_LIST` names, with its reason.
+fn listed(path: &str, reason: &str) {
+    if let Ok(prefix) = std::env::var("CLAZEL_TEST262_LIST")
+        && path.starts_with(&prefix)
+    {
+        println!("  xfail {path}: {reason}");
+    }
+}
+
+/// What a test compiles to.
+enum Compiled {
+    Script(Program),
+    Module(ModuleProgram),
+}
+
+/// The host of module tests: HostLoadImportedModule reads the vendored
+/// file the specifier names, relative to the importing file (Test262's
+/// INTERPRETING.md: module specifiers are paths relative to the test), and
+/// keeps one module per file.
+mod files {
+    use super::{Abrupt, SourceGoal, Value, Vm, compile_module, parse};
+    use clazel_js_builtins::promise::{State, state_of};
+    use clazel_js_vm::link::{LoadToken, ModuleId, Referrer};
+    use clazel_js_vm::module::ModuleRequest;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+    use std::path::{Component, Path, PathBuf};
+
+    #[derive(Default)]
+    struct Files {
+        /// The test's own file (the referrer of a script's `import()`).
+        test: PathBuf,
+        by_id: HashMap<ModuleId, PathBuf>,
+        by_path: HashMap<PathBuf, ModuleId>,
+    }
+
+    thread_local! {
+        static FILES: RefCell<Files> = RefCell::new(Files::default());
+    }
+
+    /// Starts a test: forgets the last one's modules and sets the hook.
+    pub(super) fn start(vm: &mut Vm, test: &Path) {
+        FILES.with(|f| {
+            *f.borrow_mut() = Files {
+                test: test.to_path_buf(),
+                ..Files::default()
+            };
+        });
+        vm.set_load_hook(load);
+    }
+
+    /// Records the file of a module.
+    pub(super) fn named(m: ModuleId, path: &Path) {
+        FILES.with(|f| {
+            let mut f = f.borrow_mut();
+            f.by_id.insert(m, path.to_path_buf());
+            f.by_path.insert(path.to_path_buf(), m);
+        });
+    }
+
+    /// `base`'s directory joined with `specifier`, `.` and `..` resolved.
+    fn resolve(base: &Path, specifier: &str) -> PathBuf {
+        normal(&base.parent().unwrap_or(base).join(specifier))
+    }
+
+    /// `path` with `.` and `..` resolved, so one file has one name.
+    pub(super) fn normal(path: &Path) -> PathBuf {
+        let mut out = PathBuf::new();
+        for c in path.components() {
+            match c {
+                Component::ParentDir => {
+                    out.pop();
+                }
+                Component::CurDir => {}
+                other => out.push(other),
+            }
+        }
+        out
+    }
+
+    /// HostLoadImportedModule: finishes at once.
+    fn load(
+        vm: &mut Vm,
+        referrer: Referrer,
+        request: &ModuleRequest,
+        token: LoadToken,
+    ) -> Result<(), Abrupt> {
+        let specifier = String::from_utf16_lossy(&request.specifier);
+        let base = FILES.with(|f| {
+            let f = f.borrow();
+            match referrer {
+                Referrer::Module(m) => f.by_id.get(&m).cloned().unwrap_or_else(|| f.test.clone()),
+                Referrer::Script(_) | Referrer::Realm => f.test.clone(),
+            }
+        });
+        let path = resolve(&base, &specifier);
+        let known = FILES.with(|f| f.borrow().by_path.get(&path).copied());
+        let result = match known {
+            Some(m) => Ok(m),
+            None => parse_file(vm, &path),
+        };
+        let result = match result {
+            Ok(m) => Ok(m),
+            Err(Abrupt::Throw(e)) => Err(e),
+            Err(other) => return Err(other),
+        };
+        vm.finish_loading_imported_module(token, result)
+    }
+
+    /// ParseModule of a vendored file.
+    fn parse_file(vm: &mut Vm, path: &Path) -> Result<ModuleId, Abrupt> {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Err(vm.type_error("no such module file"));
+        };
+        let src: Vec<u32> = text.chars().map(u32::from).collect();
+        let Ok(ast) = parse(&src, SourceGoal::Module) else {
+            return Err(vm.syntax_error("the module does not parse"));
+        };
+        let Ok(program) = compile_module(&ast, &src) else {
+            return Err(Abrupt::NotYet(
+                "an imported module the compiler does not compile".into(),
+            ));
+        };
+        let m = vm.add_module(program)?;
+        named(m, path);
+        Ok(m)
+    }
+
+    /// Runs the jobs, then `Err` of a rejected promise's reason.
+    fn settled(vm: &mut Vm, p: Value) -> Result<(), Abrupt> {
+        vm.run_jobs()?;
+        match state_of(vm, p) {
+            Some((State::Fulfilled, _)) => Ok(()),
+            Some((State::Rejected, e)) => Err(Abrupt::Throw(e)),
+            _ => Err(Abrupt::Internal("a module promise did not settle")),
+        }
+    }
+
+    /// LoadRequestedModules, Link and Evaluate of the test's module, with
+    /// the jobs run between, as a host does.
+    pub(super) fn run_module(vm: &mut Vm, m: ModuleId) -> Result<Value, Abrupt> {
+        let loaded = vm.load_requested_modules(m)?;
+        settled(vm, loaded)?;
+        vm.link_module(m)?;
+        let evaluated = vm.evaluate_module(m)?;
+        settled(vm, evaluated)?;
+        Ok(Value::UNDEFINED)
     }
 }
 
@@ -579,7 +758,10 @@ fn bump(m: &mut BTreeMap<String, usize>, k: String) {
 /// The runs of a test: its goal and whether to prefix a Use Strict Directive.
 fn runs(case: &Case) -> Vec<(SourceGoal, bool)> {
     let has = |f: &str| case.flags.contains(&f);
-    if has("raw") || has("noStrict") {
+    if has("module") {
+        // Module code is strict, and has no directive prologue to add.
+        vec![(SourceGoal::Module, false)]
+    } else if has("raw") || has("noStrict") {
         vec![(SourceGoal::Script, false)]
     } else if has("onlyStrict") {
         vec![(SourceGoal::Script, true)]
@@ -835,6 +1017,10 @@ const FUNCTION_PROTOTYPE_GAPS: &[(&str, &str)] = &[
         "`Function.prototype.toString` (§20.2.3.5) is not installed yet, so `Object.prototype.toString` answers for it and throws no TypeError for a `this` that is not callable",
     ),
     (
+        "built-ins/Function/prototype/toString/proxy-non-callable-throws.js",
+        "`Function.prototype.toString` (§20.2.3.5) is not installed yet, so `Object.prototype.toString` answers for it and throws no TypeError for a `this` that is not callable",
+    ),
+    (
         "built-ins/GeneratorFunction/instance-restricted-properties.js",
         "%Function.prototype% is an ordinary object without the `caller` and `arguments` accessors of AddRestrictedFunctionProperties (§10.2.4†), a listed difference of the built-ins",
     ),
@@ -855,9 +1041,6 @@ fn not_run(case: &Case) -> Option<String> {
     if matches!(case.negative, Some((phase, _)) if phase == "parse" || phase == "early" || phase == "resolution")
     {
         return Some("negative parse/early test (the parser's evidence, not run)".into());
-    }
-    if case.flags.contains(&"module") {
-        return Some("module (the compiler's third slice, an open pull request)".into());
     }
     if case.path.starts_with("harness/") {
         return Some("test of the real harness files (replaced by the native harness)".into());
@@ -884,7 +1067,11 @@ fn case_outcome(case: &Case, jit: Option<Mode>) -> Result<Outcome, String> {
         }
         src.extend(body.iter().copied());
         let out = run_one(case, &src, goal, jit);
-        let mode = if strict { "strict" } else { "sloppy" };
+        let mode = match (goal, strict) {
+            (SourceGoal::Module, _) => "module",
+            (_, true) => "strict",
+            (_, false) => "sloppy",
+        };
         worst = match (worst, out) {
             (Outcome::Fail(m), _) => Outcome::Fail(m),
             (_, Outcome::Fail(m)) => Outcome::Fail(format!("{mode}: {m}")),
@@ -934,6 +1121,10 @@ fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
     );
     println!(
         "  the JIT compiled {compiled} functions and entered compiled code {entries} times; faults {faults}"
+    );
+    println!(
+        "  compiled code took {} loop back-edges itself",
+        JIT_BACK_EDGES.load(Ordering::Relaxed)
     );
     for d in &differ {
         println!("  DIFFER {d}");
@@ -988,6 +1179,7 @@ fn test262_through_the_interpreter() -> Result<(), String> {
             Outcome::Xfail(reason) => {
                 xfail = xfail.saturating_add(1);
                 tally(case.path, 1);
+                listed(case.path, &reason);
                 bump(&mut categories, reason);
             }
             Outcome::Fail(m) => {
