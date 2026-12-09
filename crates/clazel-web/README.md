@@ -265,7 +265,11 @@ Tier 0, target tier 0: safe Rust, tested, nothing proven. So far:
   `clazel-webidl`'s `DOMException`. `tests/hostile.rs` runs 7.19's flood of
   10^6 timers from script, through `clazel-js`'s public API with a test
   `setTimeout` over this loop that throws a `RangeError`
-  for now, and a page whose timers multiply for ever.
+  for now, and a page whose timers multiply for ever. An embedder sets the
+  caps of a page's loop with `scripting::Page::set_event_loop_limits` (the
+  renderer's are in its README, "Limits"); `tests/bound.rs` runs 10^6
+  `setTimeout` calls against them, and a `MutationObserver` that mutates in
+  its callback, which no cap stops and the embedder's `Terminator` ends.
 
 Item 7.1 vendored the test
 data later items run: the WPT `testharness.js` tests (`tests/data/wpt-web/`) and

@@ -312,6 +312,13 @@ impl EventLoop {
         self.limits
     }
 
+    /// Holds the loop to `limits` from now on (the embedder's choice,
+    /// phase-7.md 7.19). What is already queued stays; a cap lowered below
+    /// what is queued refuses every new one until the queue drains below it.
+    pub fn set_limits(&mut self, limits: Limits) {
+        self.limits = limits;
+    }
+
     /// The latest time the caller has given.
     pub fn now(&self) -> u64 {
         self.now
