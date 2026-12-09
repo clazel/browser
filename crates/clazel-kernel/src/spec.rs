@@ -641,7 +641,7 @@
 //! - **The host observes, the kernel decides.** The host reports
 //!   [`Event::RendererUnresponsive`] for a renderer that has left what the
 //!   host wrote to it unanswered for the host's time (10 seconds); how the
-//!   host tells is the host's (`crates/clazel/src/lib.rs`, `Host::notices`).
+//!   host tells is the host's (`clazel_renderer::renderers`).
 //!   The kernel answers with [`Output::NotResponding`] for the renderer's
 //!   tab, the "this page stopped responding" notice with its end and wait
 //!   choices, only if the tab is visible ([`renderer_unresponsive`]).

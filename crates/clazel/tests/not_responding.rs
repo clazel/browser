@@ -1,6 +1,6 @@
 //! Phase-7.md 7.0(g): a page that never yields, in real sandboxed renderers
-//! and real GPU processes, against the host's detection (`Host::notices` says
-//! what the host observes) and the kernel's notice (`theorem_not_responding`).
+//! and real GPU processes, against the host's detection (`clazel_renderer::renderers`
+//! says what the host observes) and the kernel's notice (`theorem_not_responding`).
 //!
 //! - A `while (true) {}` in a visible (sized) tab: after the host's time, the
 //!   kernel shows the notice for that tab and no other. "Wait" takes it down,
@@ -114,7 +114,7 @@ fn host(server: &Server) -> Host {
     })
     .with_gpu(move |_| Command::new(&gpu));
     host.route = Some(server.addr);
-    host.unresponsive_after = AFTER;
+    host.renderers.after = AFTER;
     host
 }
 
@@ -190,21 +190,21 @@ fn a_stuck_visible_tab_gets_the_notice_wait_shows_it_again_and_end_spares_the_ot
     let stuck = open(&mut host, "/stuck", true);
     let stuck_renderer = renderer_of(&host, stuck);
     assert!(
-        until(&mut host, |h| h.notices().contains(&stuck)),
+        until(&mut host, |h| h.renderers.notices().contains(&stuck)),
         "the stuck tab never got the notice"
     );
     assert_eq!(
-        host.notices(),
+        host.renderers.notices(),
         vec![stuck],
         "only the stuck tab has the notice"
     );
 
     // Wait: the notice goes, and comes back no sooner than the host's time.
-    host.wait_unresponsive(stuck);
-    assert!(host.notices().is_empty());
+    host.renderers.wait(stuck);
+    assert!(host.renderers.notices().is_empty());
     let waited = Instant::now();
     assert!(
-        until(&mut host, |h| h.notices().contains(&stuck)),
+        until(&mut host, |h| h.renderers.notices().contains(&stuck)),
         "the still-stuck tab never got the notice again"
     );
     assert!(
@@ -215,9 +215,11 @@ fn a_stuck_visible_tab_gets_the_notice_wait_shows_it_again_and_end_spares_the_ot
 
     // End: that renderer only.
     let live = host.live();
-    host.end_unresponsive(stuck);
+    let ended = host.renderers.renderer_of(stuck);
+    assert_eq!(ended, stuck_renderer, "the notice names the stuck renderer");
+    ended.into_iter().for_each(|id| host.end_renderer(id));
     assert_eq!(host.live(), live - 1);
-    assert!(host.notices().is_empty());
+    assert!(host.renderers.notices().is_empty());
     assert!(renderer_of(&host, stuck).is_none());
     assert!(stuck_renderer.is_some_and(|id| {
         host.log
@@ -231,7 +233,7 @@ fn a_stuck_visible_tab_gets_the_notice_wait_shows_it_again_and_end_spares_the_ot
         until(&mut host, |h| took_paint(h, good)),
         "the good tab stopped painting"
     );
-    assert!(host.notices().is_empty());
+    assert!(host.renderers.notices().is_empty());
 }
 
 #[test]
@@ -257,7 +259,10 @@ fn a_stuck_background_tab_gets_no_notice() {
         "the host never reported the stuck renderer"
     );
     pump_for(&mut host, AFTER);
-    assert!(host.notices().is_empty(), "a background tab got the notice");
+    assert!(
+        host.renderers.notices().is_empty(),
+        "a background tab got the notice"
+    );
     assert!(server.seen.lock().is_ok_and(|s| s.len() == 1));
     assert_eq!(host.live(), 1, "the kernel ended the renderer");
     host.end_renderer(id);
@@ -296,7 +301,10 @@ fn a_busy_page_that_yields_never_gets_the_notice() {
             key: 0,
         });
         pump_for(&mut host, AFTER / 3);
-        assert!(host.notices().is_empty(), "the busy tab got the notice");
+        assert!(
+            host.renderers.notices().is_empty(),
+            "the busy tab got the notice"
+        );
     }
     let reported = format!("renderer {id}: no answer for");
     let later = host.log.get(from..).unwrap_or_default();

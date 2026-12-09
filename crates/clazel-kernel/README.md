@@ -525,7 +525,7 @@ and the blocklist. The kernel must not depend on `clazel-gpu`, and does not.
 ## A page that stopped responding (phase-7.md 7.0(g))
 
 The host's new event `RendererUnresponsive { id }` (the host's observation,
-`clazel::Host::notices`) and the kernel's new output `NotResponding { tab }`,
+`clazel_renderer::renderers`) and the kernel's new output `NotResponding { tab }`,
 the notice with its end and wait choices.
 
 ### Decisions (taken here, from the plan's goals; each is also in `src/spec.rs`)

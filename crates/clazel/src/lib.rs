@@ -7,22 +7,17 @@
 //! `clazel-net`'s Driver. A `Show` (item 4.12) or `Paint` (5.18) waits in `shown` for the loop.
 //! Item 5.23: GPU processes are `launch::Gpus`, which `with_gpu` turns on; the shell routes.
 //! Item 5.19: sub-fetch connections run on the same Driver, numbered by `clazel_net::SubConns`.
-//! Phase-7.md 7.0(g): a renderer that leaves the host's frames unanswered for
-//! `unresponsive_after` is reported to the kernel ([`Host::notices`] has the rule).
 
-use std::collections::HashMap;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use clazel_ipc::frame::codec::payload_length;
-use clazel_ipc::message::codec::{Msg, decode_framed};
 use clazel_kernel::exec::real_urls::{RealFetch, step_real};
-use clazel_kernel::exec::records::{
-    EventRecord, OutputRecord, StateRecord, TabViewportRecord, init_record,
-};
+use clazel_kernel::exec::records::{EventRecord, OutputRecord, StateRecord, init_record};
 use clazel_net::{ChainVerifier, Driver, Op, Report, SubConns, read_frames};
-use clazel_renderer::launch::{self, GpuReport, Gpus, Link, describe};
+use clazel_renderer::launch::{self, GpuReport, Gpus};
+use clazel_renderer::renderers::Renderers;
 
 /// What a socket's reader thread reports; the id is the socket's (a GPU process's, its renderer's).
 enum Ev {
@@ -43,7 +38,8 @@ pub struct Host {
     sub: SubConns,
     /// A fixed kernel clock (seconds since 1601) for tests; `None`: wall clock.
     pub clock: Option<u64>,
-    table: HashMap<u64, Link>,
+    /// The renderers (before `gpus`, so dropped first), and phase-7.md 7.0(g)'s notices.
+    pub renderers: Renderers,
     tx: Sender<Ev>,
     rx: Receiver<Ev>,
     command: Box<dyn FnMut(u64) -> Command>,
@@ -52,34 +48,6 @@ pub struct Host {
     pub log: Vec<String>,
     /// The kernel's `Show` and `Paint` outputs not yet taken, oldest first.
     pub shown: Vec<OutputRecord>,
-    /// Phase-7.md 7.0(g): how long a frame the host wrote to a renderer may go unanswered
-    /// before the host reports the renderer to the kernel (10 seconds; tests shorten it).
-    pub unresponsive_after: Duration,
-    /// The renderers with a frame from the host unanswered, by id.
-    quiet: HashMap<u64, Quiet>,
-    /// The tabs showing the kernel's "this page stopped responding" notice, with the
-    /// renderer it is about, oldest first.
-    notices: Vec<(u64, u64)>,
-}
-
-/// Phase-7.md 7.0(g): a renderer with a frame from the host unanswered since `since`.
-struct Quiet {
-    since: Instant,
-    /// The host has given the kernel the tab's size again, which a renderer that reads
-    /// answers with a paint.
-    probed: bool,
-    /// The host has told the kernel the renderer is not responding.
-    reported: bool,
-}
-
-impl Quiet {
-    fn new() -> Quiet {
-        Quiet {
-            since: Instant::now(),
-            probed: false,
-            reported: false,
-        }
-    }
 }
 
 fn code_points(s: &str) -> Vec<u32> {
@@ -97,15 +65,12 @@ impl Host {
             sub: SubConns::default(),
             gpus: Gpus::new(tx.clone(), Ev::Gpu),
             clock: None,
-            table: HashMap::new(),
+            renderers: Renderers::default(),
             tx,
             rx,
             command: Box::new(command),
             log: Vec::new(),
             shown: Vec::new(),
-            unresponsive_after: Duration::from_secs(10),
-            quiet: HashMap::new(),
-            notices: Vec::new(),
         }
     }
 
@@ -123,7 +88,7 @@ impl Host {
 
     /// Live renderers.
     pub fn live(&self) -> usize {
-        self.table.len()
+        self.renderers.ids().len()
     }
 
     fn say(&mut self, line: String) {
@@ -164,7 +129,7 @@ impl Host {
                     }
                 }
                 OutputRecord::ToRenderer { id, bytes } => {
-                    if !self.send(id, &bytes) {
+                    if !self.renderers.send(id, &bytes, &mut self.log) {
                         dead.push((id, "cannot write"));
                     }
                 }
@@ -184,7 +149,7 @@ impl Host {
                 }
                 OutputRecord::Close { conn } => self.net_op(conn, Op::Close, &mut failed),
                 show @ OutputRecord::Show { .. } => self.shown.push(show),
-                OutputRecord::NotResponding { tab } => self.notice(tab),
+                OutputRecord::NotResponding { tab } => self.renderers.notice(tab, &mut self.log),
                 // The Sub* outputs are carried out above. Item 5.17c: the kernel answers only
                 // `GpuExited`, `GpuSoftware` and `GpuSiteExit` with the others; this host sends
                 // none yet (no software mode; a GPU process's end is only logged, `Gpus::gone`).
@@ -203,8 +168,7 @@ impl Host {
         }
     }
 
-    /// Give the driver an operation of the kernel; a failure is reported to
-    /// the kernel after its outputs are carried out.
+    /// Give the driver an operation of the kernel; a failure is reported after its outputs.
     fn net_op(&mut self, conn: u64, op: Op, failed: &mut Vec<u64>) {
         let (ok, line) = self.net.apply(conn, op, self.route);
         line.into_iter().for_each(|l| self.say(l));
@@ -220,8 +184,7 @@ impl Host {
         }
     }
 
-    /// The user opens a tab at `url` with a script (`clazel-renderer`'s
-    /// format), committed at once as a user script.
+    /// The user opens a tab at `url` with a script (`clazel-renderer`'s), committed at once.
     pub fn open_tab(&mut self, url: &str, script: &str) {
         let (url, script) = (code_points(url), Some(script.as_bytes().to_vec()));
         self.event(EventRecord::OpenTab { url, script });
@@ -239,8 +202,7 @@ impl Host {
         self.gpus.take_frame(id, slot)
     }
 
-    /// The user navigates tab `tab` to `url`: the kernel asks for the page,
-    /// and the document is what the network serves.
+    /// The user navigates tab `tab` to `url`: the kernel asks the network for the page.
     pub fn navigate_tab(&mut self, tab: u64, url: &str) {
         let url = code_points(url);
         self.event(EventRecord::NavigateTab { tab, url });
@@ -255,36 +217,15 @@ impl Host {
                 let _ = tx.send(Ev::Gone(id, why));
             }
         });
-        self.table.insert(id, link);
+        self.renderers.add(id, link);
         Ok(())
     }
 
-    /// Write a frame to a renderer; false if its socket failed. The renderer's wait for an
-    /// answer (7.0(g)) runs from the first frame written since its last answer, so frames
-    /// the host keeps writing (a user clicking on a stuck page) do not put it off.
-    fn send(&mut self, id: u64, frame: &[u8]) -> bool {
-        let Some(link) = self.table.get_mut(&id) else {
-            return true;
-        };
-        let ok = link.send(frame);
-        self.quiet.entry(id).or_insert_with(Quiet::new);
-        self.say(format!("renderer {id} <- {}", describe(frame)));
-        ok
-    }
-
-    /// Close the socket, wait up to `grace` for the process to exit on its
-    /// own, then kill it; report how it ended and what it wrote to stderr. Its GPU process too.
+    /// End a renderer and its GPU process, each given `grace` to exit on its own, and log how.
     fn reap(&mut self, id: u64, why: &str, grace: Duration) {
         let gpu = self.gpus.finish(id, why, grace);
         gpu.into_iter().for_each(|l| self.say(l));
-        self.quiet.remove(&id);
-        self.notices.retain(|&(_, r)| r != id);
-        let Some(link) = self.table.remove(&id) else {
-            return;
-        };
-        let (status, stderr) = link.finish(grace);
-        let note = launch::note(&stderr);
-        self.say(format!("renderer {id} exited: {why}; {status}{note}"));
+        self.renderers.finish(id, why, grace, &mut self.log);
     }
 
     /// A renderer is gone (or never started): tell the kernel.
@@ -293,173 +234,43 @@ impl Host {
         self.event(EventRecord::RendererExited { id });
     }
 
-    /// Phase-7.md 7.0(g): the user's word to end renderer `id`, whose page
-    /// stopped responding. The process is killed at once (a page stuck in a
-    /// loop never reads the closed socket), and the kernel is told it exited,
-    /// as for any other exit; other renderers are not touched. Does nothing
-    /// for a renderer the host no longer has.
+    /// 7.0(g): the user's word to end renderer `id`, at once; the kernel is told it exited.
     pub fn end_renderer(&mut self, id: u64) {
-        if self.table.contains_key(&id) {
+        if self.renderers.has(id) {
             self.reap(id, "ended on the user's word", Duration::ZERO);
             self.event(EventRecord::RendererExited { id });
         }
     }
 
-    /// Phase-7.md 7.0(g): the tabs showing the kernel's "this page stopped responding"
-    /// notice, oldest first. The user answers each with [`Host::end_unresponsive`] or
-    /// [`Host::wait_unresponsive`].
-    ///
-    /// **What "not responding" is here.** A renderer whose event loop turns reads its
-    /// channel, but the host cannot see a read: no safe call tells it how much of what it
-    /// wrote is still unread (`UnixStream::peek` is unstable, and a CPU-time call would
-    /// need `clazel-sys`). So the host observes the nearest thing it can: the first frame it
-    /// wrote to the renderer since its last answer, followed for [`Host::unresponsive_after`]
-    /// by no frame from the renderer and no `FrameReady` from its GPU process (drawn from a
-    /// list only the renderer sends). A page may read and have nothing to say (a click on
-    /// still text),
-    /// so at half the time the host first gives the kernel the tab's size again (a
-    /// `Resize` with the kernel's own viewport for it): a renderer that reads answers that
-    /// with a paint, which its GPU process answers with `FrameReady`. A tab with no
-    /// viewport is not probed, and the kernel shows it no notice anyway. Only then is the
-    /// renderer reported (`RendererUnresponsive`), once; the kernel decides whether a tab
-    /// shows the notice. Any later frame from it, or its end, takes the notice down.
-    ///
-    /// **Where this is wrong.** A renderer that reads but cannot paint yet (a document
-    /// whose body stalls on the network for longer than the time, after the host has sent
-    /// some of it) answers no probe, and is reported though it is not stuck; its notice
-    /// goes when it paints. A host that could see unread bytes would not need the probe.
-    pub fn notices(&self) -> Vec<u64> {
-        self.notices.iter().map(|&(tab, _)| tab).collect()
-    }
-
-    /// The user's "end" on the notice of `tab`: [`Host::end_renderer`] for its renderer.
-    pub fn end_unresponsive(&mut self, tab: u64) {
-        if let Some(&(_, id)) = self.notices.iter().find(|&&(t, _)| t == tab) {
-            self.end_renderer(id);
-        }
-    }
-
-    /// The user's "wait" on the notice of `tab`: the notice goes and the renderer's wait
-    /// starts again, so a page still stuck is reported again after the whole time.
-    pub fn wait_unresponsive(&mut self, tab: u64) {
-        let Some(&(_, id)) = self.notices.iter().find(|&&(t, _)| t == tab) else {
-            return;
-        };
-        self.notices.retain(|&(t, _)| t != tab);
-        self.quiet.insert(id, Quiet::new());
-        self.say(format!("renderer {id}: the user waits"));
-    }
-
-    /// The kernel's notice for `tab`, about the renderer of the tab.
-    fn notice(&mut self, tab: u64) {
-        let renderer = self
-            .state
-            .renderers
-            .iter()
-            .find(|r| r.tab == tab)
-            .map(|r| r.id);
-        if let Some(id) = renderer
-            && !self.notices.iter().any(|&(t, _)| t == tab)
-        {
-            self.say(format!(
-                "tab {tab}: this page stopped responding (renderer {id})"
-            ));
-            self.notices.push((tab, id));
-        }
-    }
-
-    /// Renderer `id` answered (7.0(g)): its wait ends, and its notice goes.
-    fn answered(&mut self, id: u64) {
-        self.quiet.remove(&id);
-        let before = self.notices.len();
-        self.notices.retain(|&(_, r)| r != id);
-        if self.notices.len() != before {
-            self.say(format!("renderer {id} responds again; notice taken down"));
-        }
-    }
-
-    /// 7.0(g): probe or report every renderer whose wait has run long enough.
-    fn check_quiet(&mut self) {
-        let after = self.unresponsive_after;
-        let half = after.checked_div(2).unwrap_or(after);
-        let mut due: Vec<(u64, bool)> = self
-            .quiet
-            .iter()
-            .filter(|(_, q)| !q.reported)
-            .filter_map(|(&id, q)| {
-                let waited = q.since.elapsed();
-                if waited >= after {
-                    Some((id, true))
-                } else if waited >= half && !q.probed {
-                    Some((id, false))
-                } else {
-                    None
-                }
+    /// 7.0(g): report each renderer `renderers` says is due, or give the kernel its tab's size.
+    fn check_due(&mut self) {
+        let probe = |id| {
+            let r = self.state.renderers.iter().find(|r| r.id == id)?;
+            let v = self.state.viewports.iter().find(|v| v.tab == r.tab)?;
+            Some(EventRecord::Resize {
+                tab: v.tab,
+                width: v.width,
+                height: v.height,
+                scale: v.scale,
             })
-            .collect();
-        due.sort_unstable();
-        for (id, report) in due {
-            if let Some(q) = self.quiet.get_mut(&id) {
-                q.probed = true;
-                q.reported = report;
-            }
-            if report {
-                self.say(format!("renderer {id}: no answer for {after:?}"));
-                self.event(EventRecord::RendererUnresponsive { id });
-            } else {
-                self.probe(id);
-            }
-        }
-    }
-
-    /// Give the kernel the size of renderer `id`'s tab again, if it has one.
-    fn probe(&mut self, id: u64) {
-        let Some(tab) = self
-            .state
-            .renderers
-            .iter()
-            .find(|r| r.id == id)
-            .map(|r| r.tab)
-        else {
-            return;
         };
-        let size = self.state.viewports.iter().find(|v| v.tab == tab);
-        if let Some(&TabViewportRecord {
-            width,
-            height,
-            scale,
-            ..
-        }) = size
-        {
-            self.say(format!(
-                "renderer {id}: no answer yet; the tab's size again"
-            ));
-            self.event(EventRecord::Resize {
-                tab,
-                width,
-                height,
-                scale,
-            });
+        let report = |id| EventRecord::RendererUnresponsive { id };
+        for e in self.renderers.due(&mut self.log, report, probe) {
+            self.event(e);
         }
     }
 
-    /// Handle one thing a renderer's socket reported, waiting up to `wait`.
-    /// What a renderer the host no longer has sends is dropped.
+    /// Handle one thing a socket reported, waiting up to `wait`; a gone renderer's is dropped.
     pub fn pump(&mut self, wait: Duration) -> bool {
-        self.check_quiet();
+        self.check_due();
         match self.rx.recv_timeout(wait) {
-            Ok(Ev::Frame(id, bytes)) if self.table.contains_key(&id) => {
-                self.say(format!("renderer {id} -> {}", describe(&bytes)));
-                self.answered(id);
+            Ok(Ev::Frame(id, bytes)) if self.renderers.read(id, &bytes, &mut self.log) => {
                 self.event(EventRecord::FromRenderer { id, bytes });
             }
-            Ok(Ev::Gone(id, why)) if self.table.contains_key(&id) => self.exit(id, &why),
+            Ok(Ev::Gone(id, why)) if self.renderers.has(id) => self.exit(id, &why),
             Ok(Ev::Net(conn, report)) => self.net_report(conn, report),
             Ok(Ev::Gpu(id, GpuReport::Frame(bytes))) if self.gpus.has(id) => {
-                // Only a frame drawn from the renderer's list is its answer.
-                if matches!(decode_framed(&bytes), Some(Msg::FrameReady { .. })) {
-                    self.answered(id);
-                }
+                self.renderers.gpu_sent(id, &bytes, &mut self.log);
                 self.event(EventRecord::FromGpu { id, bytes });
             }
             Ok(Ev::Gpu(id, GpuReport::Pixels(frame))) => self.gpus.keep(id, frame),
@@ -480,17 +291,9 @@ impl Host {
         let end = Instant::now()
             .checked_add(limit)
             .unwrap_or_else(Instant::now);
-        while !self.table.is_empty() && Instant::now() < end {
+        while self.live() > 0 && Instant::now() < end {
             self.pump(Duration::from_millis(100));
         }
-        self.table.is_empty()
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        for id in self.table.keys().copied().collect::<Vec<_>>() {
-            self.reap(id, "host shutting down", Duration::ZERO);
-        }
+        self.live() == 0
     }
 }
