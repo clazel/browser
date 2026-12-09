@@ -14,10 +14,12 @@ clazel-js-lexer = { path = "../clazel-js-lexer" }
 
 # Verification tier (docs/VERIFICATION.md). `tier` is what is proven about the
 # shipped code today; `target-tier` is what phase-7.md's "Crates" table sets.
-# The parser and the matcher are written and tested (tests/), and
-# src/parser/proofs.rs and src/proofs.rs hold Kani harnesses for pieces of
-# them, but `tier` stays 0 until CI's full verification of them is green on a
-# pull request (CLAUDE.md rule 7) and the gaps the README lists are closed.
+# src/parser/proofs.rs and src/proofs.rs hold Kani harnesses for every step of
+# the parser's loops and most of the matcher's instruction steps, but `tier`
+# stays 0 until the steps the README lists as not covered (One, Run, BackRef
+# and LookEnd instructions, the class escape ops, backtrack, the compiler) have
+# harnesses that finish in CI and CI's full verification is green on a pull
+# request (CLAUDE.md rule 7).
 [package.metadata.clazel]
 tier = 0
 target-tier = 1

@@ -317,26 +317,28 @@ pub fn decimal_exact(d: &Decimal<'_>) -> f64 {
 /// [`decimal_exact`] with `N` limbs of big integer. `N` is a parameter so
 /// that the Kani harnesses run the same code at a small `N`; with fewer
 /// limbs than the input needs the answer is wrong but defined.
+///
+/// The composition of steps that each have a harness on every state: a
+/// loop of [`exact_digit_step`] over the digits, then either
+/// [`FixedBig::mul_pow10`] and [`round_big`], or [`FixedBig::pow10`],
+/// [`FixedBig::divrem`] and [`round_quotient`].
 #[must_use]
 pub fn decimal_exact_in<const N: usize>(d: &Decimal<'_>) -> f64 {
-    let mut big = FixedBig::<N>::zero();
-    let mut taken: usize = 0;
-    let mut dropped: i64 = 0;
-    let mut sticky = false;
+    let mut acc = ExactDigits {
+        big: FixedBig::<N>::zero(),
+        taken: 0,
+        dropped: 0,
+        sticky: false,
+    };
     for &c in d.int.iter().chain(d.frac.iter()) {
-        let v = u64::from(c.wrapping_sub(b'0'));
-        if taken == 0 && v == 0 {
-            continue;
-        }
-        if taken < MAX_SLOW_DIGITS {
-            big.mul_small(10);
-            big.add_small(v);
-            taken = taken.saturating_add(1);
-        } else {
-            dropped = dropped.saturating_add(1);
-            sticky |= v != 0;
-        }
+        exact_digit_step(&mut acc, c);
     }
+    let ExactDigits {
+        mut big,
+        taken,
+        dropped,
+        sticky,
+    } = acc;
     if big.is_zero() {
         return 0.0;
     }
@@ -361,12 +363,7 @@ pub fn decimal_exact_in<const N: usize>(d: &Decimal<'_>) -> f64 {
     }
     if e10 >= 0 {
         big.mul_pow10(u32::try_from(e10).unwrap_or(0));
-        let bl = big.bit_len();
-        if bl <= 64 {
-            return round_to_f64(big.low_u128() as u64, 0, false);
-        }
-        let (hi, st) = big.shr(bl.saturating_sub(64));
-        return round_to_f64(hi.low_u128() as u64, bl.saturating_sub(64) as i64, st);
+        return round_big(&big);
     }
     let p = FixedBig::<N>::pow10(u32::try_from(e10.saturating_neg()).unwrap_or(0));
     // Scale so the quotient has 55 or 56 bits, more than a double needs.
@@ -379,6 +376,52 @@ pub fn decimal_exact_in<const N: usize>(d: &Decimal<'_>) -> f64 {
         (big, p.shl(s.unsigned_abs()))
     };
     let (quo, rem) = FixedBig::<N>::divrem(&num, &den);
+    round_quotient(&quo, &rem, s)
+}
+
+/// The state of [`decimal_exact_in`]'s loop over the digits: the value of
+/// the significant digits taken so far, how many were taken, how many were
+/// dropped past [`MAX_SLOW_DIGITS`], and whether a dropped one was nonzero.
+pub(crate) struct ExactDigits<const N: usize> {
+    pub(crate) big: FixedBig<N>,
+    pub(crate) taken: usize,
+    pub(crate) dropped: i64,
+    pub(crate) sticky: bool,
+}
+
+/// One digit `c` (an ASCII digit) of [`decimal_exact_in`]'s loop: leading
+/// zeros are skipped, the first [`MAX_SLOW_DIGITS`] significant digits are
+/// taken (`big = big * 10 + v`), the rest only counted.
+pub(crate) fn exact_digit_step<const N: usize>(acc: &mut ExactDigits<N>, c: u8) {
+    let v = u64::from(c.wrapping_sub(b'0'));
+    if acc.taken == 0 && v == 0 {
+        return;
+    }
+    if acc.taken < MAX_SLOW_DIGITS {
+        acc.big.mul_small(10);
+        acc.big.add_small(v);
+        acc.taken = acc.taken.saturating_add(1);
+    } else {
+        acc.dropped = acc.dropped.saturating_add(1);
+        acc.sticky |= v != 0;
+    }
+}
+
+/// The nearest `f64` to the integer `big`: its top 64 bits, rounded with
+/// the bits below as the sticky bit.
+pub(crate) fn round_big<const N: usize>(big: &FixedBig<N>) -> f64 {
+    let bl = big.bit_len();
+    if bl <= 64 {
+        return round_to_f64(big.low_u128() as u64, 0, false);
+    }
+    let (hi, st) = big.shr(bl.saturating_sub(64));
+    round_to_f64(hi.low_u128() as u64, bl.saturating_sub(64) as i64, st)
+}
+
+/// The nearest `f64` to `(quo + rem / den) * 2^-s`, for the quotient and
+/// remainder of a long division whose numerator was scaled by `2^s`: a
+/// nonzero remainder is the sticky bit.
+pub(crate) fn round_quotient<const N: usize>(quo: &FixedBig<N>, rem: &FixedBig<N>, s: i64) -> f64 {
     round_to_f64(quo.low_u128() as u64, s.saturating_neg(), !rem.is_zero())
 }
 

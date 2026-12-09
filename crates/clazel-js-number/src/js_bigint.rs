@@ -29,7 +29,7 @@
 
 use crate::bigint::Big;
 use crate::format::RangeError;
-use crate::parse::is_str_whitespace;
+use crate::parse::trim_str_whitespace;
 
 /// A BigInt: an integer of unbounded size. Zero is never negative.
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
@@ -85,15 +85,18 @@ pub fn chunk_power(radix: u32) -> (u64, u32) {
 
 /// Append the digits of `v` in `radix` (2 to 36), padded with zeros on the
 /// left to `width` digits (at most 64) and at least one digit.
+///
+/// The loop is [`low_digit`] once per slot of a 64-byte buffer (so at most
+/// 64 times), stopping when nothing is left.
 pub fn push_chunk(out: &mut Vec<u8>, v: u64, radix: u32, width: u32) {
     let r = u64::from(radix);
     let mut buf = [b'0'; 64];
     let mut n = v;
     let mut used: usize = 0;
     for slot in buf.iter_mut().rev() {
-        let d = n.checked_rem(r).unwrap_or(0) as u32;
-        *slot = digit_char(d).unwrap_or(b'0');
-        n = n.checked_div(r).unwrap_or(0);
+        let (c, rest) = low_digit(n, r);
+        *slot = c;
+        n = rest;
         used = used.saturating_add(1);
         if n == 0 {
             break;
@@ -105,8 +108,31 @@ pub fn push_chunk(out: &mut Vec<u8>, v: u64, radix: u32, width: u32) {
     }
 }
 
+/// The last digit of `n` in radix `r` as a lowercase character, and what is
+/// left: `(n % r, n / r)` (a zero `r` gives `('0', 0)`, which no caller
+/// passes).
+#[must_use]
+pub fn low_digit(n: u64, r: u64) -> (u8, u64) {
+    let d = n.checked_rem(r).unwrap_or(0);
+    let c = u32::try_from(d).ok().and_then(digit_char).unwrap_or(b'0');
+    (c, n.checked_div(r).unwrap_or(0))
+}
+
+/// Digit `i` (from the least significant) of `mag` in radix `2^bits`, for
+/// `bits` in 1..=5, as a lowercase character.
+pub(crate) fn bits_digit(mag: &Big, i: u64, bits: u64) -> u8 {
+    let mut d: u32 = 0;
+    for j in 0..bits.min(5) {
+        if mag.bit(i.saturating_mul(bits).saturating_add(j)) {
+            d |= 1u32 << j;
+        }
+    }
+    digit_char(d).unwrap_or(b'0')
+}
+
 /// The digits of a magnitude in `radix` (2 to 36), most significant first
-/// (`"0"` for zero).
+/// (`"0"` for zero): [`bits_digit`] for each digit when the radix is a power
+/// of two, else chunks by [`Big::div_small`] each printed by [`push_chunk`].
 fn magnitude_digits(mag: &Big, radix: u32) -> Vec<u8> {
     if mag.is_zero() {
         return vec![b'0'];
@@ -115,17 +141,11 @@ fn magnitude_digits(mag: &Big, radix: u32) -> Vec<u8> {
     if radix.is_power_of_two() {
         // Each digit is `bits` bits of the magnitude.
         let bits = u64::from(radix.trailing_zeros());
-        let count = mag.bit_len().div_ceil(bits);
+        let count = mag.bit_len().div_ceil(bits.max(1));
         let mut i = count;
         while i > 0 {
             i = i.saturating_sub(1);
-            let mut d: u32 = 0;
-            for j in 0..bits {
-                if mag.bit(i.saturating_mul(bits).saturating_add(j)) {
-                    d |= 1u32 << j;
-                }
-            }
-            out.push(digit_char(d).unwrap_or(b'0'));
+            out.push(bits_digit(mag, i, bits));
         }
         return out;
     }
@@ -150,24 +170,33 @@ fn parse_magnitude(digits: &[u8], radix: u32) -> Option<Big> {
     let (p, k) = chunk_power(radix);
     let mut mag = Big::zero();
     for chunk in digits.chunks((k as usize).max(1)) {
-        let mut acc: u64 = 0;
-        let mut mult: u64 = 1;
-        for &b in chunk {
-            let d = digit_value(b)?;
-            if d >= radix {
-                return None;
-            }
-            // At most `k` digits, so `acc < radix^k <= u64::MAX`; `mult` is
-            // `radix^len`, and `len <= k`.
-            acc = acc
-                .wrapping_mul(u64::from(radix))
-                .wrapping_add(u64::from(d));
-            mult = mult.wrapping_mul(u64::from(radix));
-        }
+        let (acc, mult) = chunk_value(chunk, radix)?;
         mag.mul_small(if chunk.len() >= k as usize { p } else { mult });
         mag.add_small(acc);
     }
     Some(mag)
+}
+
+/// The value of the digits `chunk` in `radix`, and `radix^len`; `None` if a
+/// byte is not a digit below `radix`. Exact when the chunk has at most
+/// [`chunk_power`]'s `k` digits, as [`parse_magnitude`]'s do (the
+/// arithmetic wraps, so it is total on any chunk).
+pub(crate) fn chunk_value(chunk: &[u8], radix: u32) -> Option<(u64, u64)> {
+    let mut acc: u64 = 0;
+    let mut mult: u64 = 1;
+    for &b in chunk {
+        let d = digit_value(b)?;
+        if d >= radix {
+            return None;
+        }
+        // At most `k` digits, so `acc < radix^k <= u64::MAX`; `mult` is
+        // `radix^len`, and `len <= k`.
+        acc = acc
+            .wrapping_mul(u64::from(radix))
+            .wrapping_add(u64::from(d));
+        mult = mult.wrapping_mul(u64::from(radix));
+    }
+    Some((acc, mult))
 }
 
 impl BigInt {
@@ -276,7 +305,16 @@ fn prefix_radix(x: u8) -> u32 {
 ///       `-0` is 0n).
 #[must_use]
 pub fn string_to_bigint(s: &str) -> Option<BigInt> {
-    let t = s.trim_matches(is_str_whitespace).as_bytes();
+    string_to_bigint_bytes(s.as_bytes())
+}
+
+/// [`string_to_bigint`] on the UTF-8 bytes of the string, trimmed by
+/// [`trim_str_whitespace`] (the same trim as `str::trim_matches` with
+/// [`crate::parse::is_str_whitespace`], which `tests/trim.rs` checks on
+/// every code point), so that Kani never meets `char` decoding.
+#[must_use]
+pub fn string_to_bigint_bytes(s: &[u8]) -> Option<BigInt> {
+    let t = trim_str_whitespace(s);
     if t.is_empty() {
         return Some(BigInt::zero());
     }
