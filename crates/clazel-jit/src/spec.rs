@@ -240,17 +240,26 @@ pub open spec fn op_ok(op: Op, nl: nat, h: nat) -> bool {
     }
 }
 
-/// An `f64` arithmetic instruction (`f64.add`, `sub`, `mul`, `div`). The
-/// control-flow back ends translate it (`cf_flow`, [`cop_ok`]); its
-/// refinement holds under a hypothesis on LIR's `f64` operators
-/// ([`fp_is_hw`] here, `crate::a64::spec::fp_is_hw_a64` on A64), so
-/// [`op_ok`], which the first slice's refinement statements are written
-/// over, does not include it.
+/// An `f64` arithmetic instruction (`f64.add`, `sub`, `mul`, `div`) or the
+/// conversion `f64.convert_i32_s`. The control-flow back ends translate it
+/// (`cf_flow`, [`cop_ok`]); its refinement holds under a hypothesis on
+/// LIR's `f64` operators and conversion ([`fp_is_hw`] here,
+/// `crate::a64::spec::fp_is_hw_a64` on A64), so [`op_ok`], which the first
+/// slice's refinement statements are written over, does not include it.
 pub open spec fn is_fop(op: Op) -> bool {
     match op {
         Op::Bin(lir::BinOp::F64(_)) => true,
+        Op::Un(lir::UnOp::F64ConvertI32S) => true,
         _ => false,
     }
+}
+
+/// The x86-64 reading of `f64.convert_i32_s` of the `i32` `x`: `cvtsi2sd`
+/// with a 32-bit source as `clazel-x64` transcribes it (RTL
+/// `sse-cvt-int-to-fp`, MXCSR `0x1F80`): the source sign-extended, then
+/// rounded.
+pub open spec fn cvt_hw(x: u32) -> u64 {
+    x64::dp_sse_cvt_int_to_fp(x64::logext(32, x as int))
 }
 
 /// [`is_fop`], well formed at a stack of height `h` with `nl` locals, as
@@ -280,13 +289,17 @@ pub open spec fn fop_ok(op: Op, nl: nat, h: nat) -> bool {
 /// arithmetic ([`crate::cfspec::refined`]) needs no hypothesis. What it
 /// leaves unproven: that the two transcriptions agree except on a NaN's bits
 /// (that every target computes the same numbers).
+///
+/// Its second half is the same for `f64.convert_i32_s`: LIR's `f64_of_int`
+/// is uninterpreted too, and here it is read as `cvtsi2sd` ([`cvt_hw`]).
 pub open spec fn fp_is_hw() -> bool {
-    forall|o: lir::FBin, a: u64, b: u64|
+    &&& forall|o: lir::FBin, a: u64, b: u64|
         #[trigger] lir::fbin(o, a, b) == x64::dp_sse_add_sub_mul_div(
             crate::templates::fp_op_of(o),
             a,
             b,
         )
+    &&& forall|x: u32| #[trigger] lir::f64_of_int(lir::signed_of(32, x as int)) == cvt_hw(x)
 }
 
 /// **The instruction has a control-flow template**: [`op_ok`] (a template

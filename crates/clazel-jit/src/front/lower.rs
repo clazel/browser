@@ -308,18 +308,50 @@ pub open spec fn dbl_val(f: lir::FBin) -> Seq<lir::Instr> {
     ]
 }
 
-/// The double fast path (modelling choice 9): load the operands; if both
-/// are doubles, store the value of `f` on them in `dst` and branch out of
-/// the enclosing block (label 1, from inside the `if`).
+/// Push whether the operands in scratch locals 1 and 2 take the fast path:
+/// both are Numbers (a double or an int32), and not both int32s (those take
+/// the int32 lowering). `(d1 | i1) & (d2 | i2) & !(i1 & i2)`.
+pub open spec fn num_test() -> Seq<lir::Instr> {
+    dbl_test(1) + tag_test(1) + seq![lir::Instr::Bin(lir::BinOp::I32(lir::IBin::Or))] + dbl_test(2)
+        + tag_test(2) + seq![
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::Or)),
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+    ] + tag_test(1) + tag_test(2) + seq![
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+        lir::Instr::Un(lir::UnOp::I32Eqz),
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+    ]
+}
+
+/// Replace the word in scratch local `x` by the bits of the double its
+/// Number is (`num_bits`): if it is an int32, `f64.convert_i32_s` of its
+/// payload (modelling choice 10), else itself. `select(converted, x, x is
+/// an int32)`.
+pub open spec fn cvt_sel(x: nat) -> Seq<lir::Instr> {
+    seq![
+        lir::Instr::LocalGet(x),
+        lir::Instr::Un(lir::UnOp::I32WrapI64),
+        lir::Instr::Un(lir::UnOp::F64ConvertI32S),
+        lir::Instr::Un(lir::UnOp::I64ReinterpretF64),
+        lir::Instr::LocalGet(x),
+    ] + tag_test(x) + seq![lir::Instr::Select, lir::Instr::LocalSet(x)]
+}
+
+/// The double fast path (modelling choices 9 and 10): load the operands; if
+/// both are Numbers and not both int32s ([`num_test`]), convert an int32
+/// operand to its double ([`cvt_sel`]), store the value of `f` on the two
+/// doubles in `dst`, and branch out of the enclosing block (label 1, from
+/// inside the `if`).
 pub open spec fn dbl_try(f: lir::FBin, dst: nat, a: nat, b: nat) -> lir::Instr {
     super::run::chain(
-        operands_ins(a, b) + dbl_test(1) + dbl_test(2) + seq![
-            lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+        operands_ins(a, b) + num_test() + seq![
             lir::Instr::If(
                 bt0(),
                 Box::new(
                     super::run::chain(
-                        store_ins(reg_off(dst), dbl_val(f)).push(lir::Instr::Br(1)),
+                        (cvt_sel(1) + cvt_sel(2) + store_ins(reg_off(dst), dbl_val(f))).push(
+                            lir::Instr::Br(1),
+                        ),
                     ),
                 ),
                 Box::new(lir::Instr::Nop),

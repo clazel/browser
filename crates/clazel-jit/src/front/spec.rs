@@ -97,7 +97,19 @@
 //!    list as the assumption the JIT's back end makes; the back ends state
 //!    the target's operation as their own hypothesis
 //!    (`crate::spec::fp_is_hw`, `crate::a64::spec::fp_is_hw_a64`). It is
-//!    about doubles only (`is_double`): an int32 operand is not converted.
+//!    about doubles only (`is_double`); an int32 operand is converted first
+//!    (modelling choice 10).
+//! 10. **LIR's `f64.convert_i32_s` is the semantics' int32-to-double
+//!    conversion** ([`cvt_is_number`]). The fast path converts an int32
+//!    operand when the other is a double (`Number` operations on the
+//!    doubles the int32s stand for, `num_bits`). LIR's `f64_of_int` is
+//!    uninterpreted (its modelling choice 6); the bytecode machine's
+//!    `f64_of_int` is defined (an int32 is exact in a double). So, as
+//!    choice 9, the relation is **an explicit hypothesis of
+//!    [`crate::front::contract::lowers`], not an axiom**; the back ends
+//!    state the target's conversion (`cvtsi2sd`, `SCVTF`) as part of their
+//!    own hypothesis. It is not proven here that the processors' conversion
+//!    is the exact one.
 
 /// The bytecode machine's semantics, re-exported so that this crate's
 /// modules read one namespace.
@@ -555,6 +567,13 @@ pub open spec fn fp_is_number() -> bool {
     forall|f: lir::FBin, x: u64, y: u64|
         js::is_double(x) && js::is_double(y) ==> js::enc_double(#[trigger] lir::fbin(f, x, y))
             == js::enc_double(number_op(f, x, y))
+}
+
+/// LIR's `f64.convert_i32_s` is the bytecode machine's conversion of an
+/// int32 to the double that represents it (modelling choice 10). A
+/// hypothesis of the refinement statement; **not an axiom**.
+pub open spec fn cvt_is_number() -> bool {
+    forall|x: u32| #[trigger] lir::f64_of_int(lir::signed_of(32, x as int)) == js::i32_to_f64(x as i32)
 }
 
 /// The target of a jump op, `None` for any other.

@@ -351,6 +351,15 @@ pub open spec fn fp_mid(o: lir::FBin) -> Seq<isa::Instr> {
     ]
 }
 
+/// `scvtf d0, w0; fmov x0, d0`: `f64.convert_i32_s` of the `i32` in `w0`,
+/// its bits in `x0`. It refines LIR's under [`super::spec::fp_is_hw_a64`].
+pub open spec fn cvt_mid() -> Seq<isa::Instr> {
+    seq![
+        isa::Instr::Scvtf { sf: isa::Width::W32, d: 0, n: x0() },
+        isa::Instr::FMovGen { to_fp: false, d: x0(), n: 0 },
+    ]
+}
+
 /// The template of an integer comparison at slots `t` and `t + 1`: `ldr x0,
 /// [t]; ldr x1, [t+1]; cmp x0, x1; cset w0, cc; str x0, [t]`.
 pub open spec fn int_cmp_tmpl(c: lir::ICmp, sf: isa::Width, t: nat) -> Seq<isa::Instr> {
@@ -393,7 +402,7 @@ pub open spec fn un_tmpl(u: lir::UnOp, nl: nat, h: nat) -> Seq<isa::Instr> {
         lir::UnOp::F64ReinterpretI64 => seq![],
         lir::UnOp::I64ReinterpretF64 => seq![],
         lir::UnOp::F64Sqrt => seq![],
-        lir::UnOp::F64ConvertI32S => seq![],
+        lir::UnOp::F64ConvertI32S => shape(seq![(x0(), t)], cvt_mid(), t),
         lir::UnOp::F64ConvertI32U => seq![],
         lir::UnOp::F64ConvertI64S => seq![],
         lir::UnOp::F64ConvertI64U => seq![],
