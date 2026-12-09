@@ -1390,7 +1390,8 @@ fn encode_code(code: &[x64::Instr]) -> (bytes: Vec<u8>)
 }
 
 /// **Every emitted blob refines its program**, if the program has no `f64`
-/// arithmetic ([`refined`]). If the emitter answers with
+/// arithmetic ([`refined`]) or LIR's `f64` operators are the processor's
+/// ([`fp_is_hw`]). If the emitter answers with
 /// `bytes`, the encoded body is [`ctmpl`] of the program with the return
 /// label at its end, which refines it.
 pub proof fn lemma_emitted_refines(n: Node, nl: usize, exit_code: u32, bytes: Seq<u8>)
@@ -1400,7 +1401,7 @@ pub proof fn lemma_emitted_refines(n: Node, nl: usize, exit_code: u32, bytes: Se
         cf_prog_ok(n, nl as nat),
         exists|body: Seq<x64::Instr>|
             #![trigger all_valid_instrs(body)]
-            all_valid_instrs(body) && (refined(n) ==> cf_refines(
+            all_valid_instrs(body) && ((refined(n) || fp_is_hw()) ==> cf_refines(
                 n@,
                 nl as nat,
                 0,
@@ -1464,7 +1465,7 @@ pub fn emit_cf_blob(n: &Node, nl: usize, exit_code: u32) -> (r: Option<Vec<u8>>)
         lemma_ctmpl_valid(*n, nl as nat, 0, offs);
         lemma_ctmpl_len(*n, nl as nat, 0, offs);
         assert(labels_fit(offs, size as nat));
-        if refined(*n) {
+        if refined(*n) || fp_is_hw() {
             lemma_ctmpl_refines(*n, nl as nat, 0, offs);
         }
         crate::tlemmas::lemma_exit_valid(exit_code);

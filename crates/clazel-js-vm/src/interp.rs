@@ -410,11 +410,14 @@ impl Default for Config {
 /// function, the `pc` and the frame's slots (phase-7.md, "Shapes fixed here
 /// for the JIT": the interpreter and the JIT read and write the same slots).
 /// The tier may run compiled code for that function from `pc`. That code
-/// reads and writes only the frame, and stops at the first op it does not
-/// complete itself (an exit to the op's handler). The tier returns the `pc`
-/// of that op, and the interpreter runs it as it would have anyway. So a tier
-/// may do only what the ops it ran would have done to the frame, and nothing
-/// to the rest of the machine; it returns `None` when it ran nothing.
+/// reads and writes the frame, reads the function's inline-cache entries and
+/// the heap's object table ([`TierFrame::props`]), and writes property slots
+/// there, and it stops at the first op it does not complete itself (an exit
+/// to the op's handler). The tier returns the `pc` of that op, and the
+/// interpreter runs it as it would have anyway. So a tier may do only what
+/// the ops it ran would have done to the frame and to the objects' property
+/// values (a `SetProp` whose inline cache hits), and nothing to the rest of
+/// the machine; it returns `None` when it ran nothing.
 ///
 /// The one exception is a `Loop` back-edge, which also counts toward the
 /// function's tiering counter and spends the step budget ([`Vm::set_budget`]).
@@ -459,9 +462,20 @@ pub struct TierFrame<'a> {
     /// The frame's slots from the frame base: the header, the arguments and
     /// the registers (`frame_size` of the function).
     pub frame: &'a mut [Value],
+    ics: &'a [IcEntry],
+    /// The heap's object table and slot store (`Heap::prop_regions`), which
+    /// compiled `GetProp` and `SetProp` read, and whose slot values a
+    /// `SetProp` writes as the interpreter's cache hit would.
+    pub props: (&'a mut [u64], &'a mut [u64]),
 }
 
 impl TierFrame<'_> {
+    /// The function's inline-cache entries, `(shape, slot)` for each site in
+    /// order (shape 0: empty).
+    pub fn ic_entries(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.ics.iter().map(|e| (e.shape, e.slot))
+    }
+
     /// The value `LoadConst` of constant `k` stores, or `None` if that
     /// constant is not one the op loads (a record, or not supported).
     #[must_use]
@@ -1195,6 +1209,8 @@ impl Vm {
             function: &f.code,
             consts: &f.consts,
             frame,
+            ics: &f.ics,
+            props: self.heap.prop_regions(),
         };
         if let Some(ran) = tier.run(at)
             && let Ok(next) = usize::try_from(ran.pc)

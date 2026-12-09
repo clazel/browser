@@ -271,7 +271,8 @@ pub enum Flow {
 /// the frame limit.
 ///
 /// - A straight-line instruction: [`cop_ok`] (an `f64` arithmetic
-///   instruction has a template, but no refinement: see [`refined`]).
+///   instruction's template refines it under a hypothesis: see
+///   [`refined`]).
 /// - A memory instruction: the frame holds the stack, its operands exist, the
 ///   region is in the table (16 regions), and a `bounds_check` size is 1 to 8.
 /// - `then`: the second runs at the height the first leaves. After a first
@@ -415,9 +416,10 @@ pub open spec fn templated(n: Node) -> bool
 // Section: the state relation with a base, and the region table
 // ============================================================================
 
-/// Every straight-line instruction of `n` is one whose template is proven to
-/// refine it: none is `f64` arithmetic ([`is_fop`]). The refinement
-/// statements of the control-flow back ends are about such programs only.
+/// Every straight-line instruction of `n` is one whose template refines it
+/// with no hypothesis: none is `f64` arithmetic ([`is_fop`]). The others
+/// need the hypothesis that LIR's `f64` operators are the processor's
+/// ([`crate::spec::fp_is_hw`], `crate::a64::spec::fp_is_hw_a64`).
 pub open spec fn refined(n: Node) -> bool
     decreases n,
 {

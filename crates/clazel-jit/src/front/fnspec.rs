@@ -74,21 +74,15 @@
 //!     [`bad_resume_code`]. Neither is a handler's index (those are below
 //!     105). A failed bounds check exits with
 //!     [`super::lower::bounds_code`], which under the relation never happens.
-//! 14. **Two doubles take an `f64` fast path, in the layout.** `Add`, `Sub`,
-//!     `Mul` and `Div` ([`dbl_op`]) first test whether both operands are
-//!     doubles (their tag, `v >> 48`, is below the int32 tag `0xFFF9`; a
-//!     frame slot always holds a value, so that is `decode`'s `Double`). If
-//!     so the code computes LIR's `f64` operator on their bits, replaces a
-//!     NaN result by the canonical NaN (`enc_double`), stores it and leaves
-//!     the op ([`dbl_try`]); otherwise it runs the op's lowering (`Add`,
-//!     `Sub`, `Mul`), or is a stop (`Div`). It is in the layout, not in
-//!     [`super::lower::lower`], so the per-op refinement proofs are about
-//!     the int32 lowering alone. **Not proven:** LIR's `f64_add` and the
-//!     others are uninterpreted (`clazel-lir`'s modelling choice 6), as are
-//!     the semantics' `f64_add_finite` and the rest, so that this path
-//!     computes `Number::add` is not stated here; it is what the hardware's
-//!     IEEE 754 operation does, and the tests compare it with the
-//!     interpreter, which uses the same operation.
+//! 14. **Two doubles take an `f64` fast path**, in the per-op lowering of
+//!     `Add`, `Sub`, `Mul` and `Div` ([`super::lower::lower_dbl`], the
+//!     front end's modelling choice 9), so the layout has nothing of its own
+//!     for it.
+//! 15. **`GetProp` and `SetProp` are compiled inline** ([`inline`]), with
+//!     their lowerings through the inline cache ([`super::propspec`]); they
+//!     are not [`straight`], so the `pc` local is set before each. The host
+//!     enters with regions 1 to 3 holding the object table, the slot store
+//!     and the function's cache table as [`super::propspec::rel_p`] says.
 //!
 //! # What is not here
 //!
@@ -166,7 +160,7 @@ pub open spec fn straight(op: js::Op) -> bool {
 /// (a handler op's lowering is only its exit, which a stop does as well), and
 /// a jump only forward (modelling choice 10).
 pub open spec fn inline(op: js::Op, pc: nat) -> bool {
-    &&& super::lower::lowered(op)
+    &&& (super::lower::lowered(op) || super::propspec::prop_op(op))
     &&& !(js::op_class(op) is Handler)
     &&& match jump_target(op) {
         Some(t) => t > pc,
@@ -295,104 +289,8 @@ pub open spec fn back_edge(c: js::Code, pc: nat, t: nat) -> lir::Instr {
     )
 }
 
-// ============================================================================
-// Section: the double fast path (modelling choice 14)
-// ============================================================================
-
-/// The `f64` operator of an arithmetic op with a double fast path, and its
-/// registers `(dst, a, b)`.
-pub open spec fn dbl_op(op: js::Op) -> Option<(lir::FBin, nat, nat, nat)> {
-    match op {
-        js::Op::Add { dst, a, b } => Some((lir::FBin::Add, dst, a, b)),
-        js::Op::Sub { dst, a, b } => Some((lir::FBin::Sub, dst, a, b)),
-        js::Op::Mul { dst, a, b } => Some((lir::FBin::Mul, dst, a, b)),
-        js::Op::Div { dst, a, b } => Some((lir::FBin::Div, dst, a, b)),
-        _ => None,
-    }
-}
-
-/// Push whether scratch local `x` holds a double: its tag is below the int32
-/// tag.
-pub open spec fn dbl_test(x: nat) -> Seq<lir::Instr> {
-    seq![
-        lir::Instr::LocalGet(x),
-        super::lower::i64c(48),
-        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::ShrU)),
-        super::lower::i64c(0xFFF9),
-        super::lower::cmp64(lir::ICmp::LtU),
-    ]
-}
-
-/// Push the value of the `f64` operator `f` on the doubles in locals 1 and
-/// 2, its NaN replaced by the canonical one: `select(CANON_NAN, r, r is
-/// NaN)`, with `r` in local 3.
-pub open spec fn dbl_val(f: lir::FBin) -> Seq<lir::Instr> {
-    seq![
-        lir::Instr::LocalGet(1),
-        lir::Instr::Un(lir::UnOp::F64ReinterpretI64),
-        lir::Instr::LocalGet(2),
-        lir::Instr::Un(lir::UnOp::F64ReinterpretI64),
-        lir::Instr::Bin(lir::BinOp::F64(f)),
-        lir::Instr::Un(lir::UnOp::I64ReinterpretF64),
-        lir::Instr::LocalSet(3),
-        super::lower::i64c(js::CANON_NAN),
-        lir::Instr::LocalGet(3),
-        lir::Instr::LocalGet(3),
-        super::lower::i64c(0x7FFF_FFFF_FFFF_FFFF),
-        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::And)),
-        super::lower::i64c(0x7FF0_0000_0000_0000),
-        super::lower::cmp64(lir::ICmp::GtU),
-        lir::Instr::Select,
-    ]
-}
-
-/// The fast path: load the operands; if both are doubles, store the result
-/// to `dst` and branch out of the op's block (label 1 from inside the `if`).
-pub open spec fn dbl_try(f: lir::FBin, dst: nat, a: nat, b: nat) -> lir::Instr {
-    super::run::chain(
-        super::lower::operands_ins(a, b) + dbl_test(1) + dbl_test(2) + seq![
-            lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
-            lir::Instr::If(
-                super::lower::bt0(),
-                Box::new(
-                    super::run::chain(
-                        super::lower::store_ins(reg_off(dst), dbl_val(f)).push(lir::Instr::Br(1)),
-                    ),
-                ),
-                Box::new(lir::Instr::Nop),
-            ),
-        ],
-    )
-}
-
-/// The code of an op with a double fast path: set the `pc` local, then in a
-/// block the fast path and, after it, the op's lowering or a stop. Neither
-/// lowering of these ops branches, so the block shifts no label they use.
-pub open spec fn dbl_code(c: js::Code, op: js::Op, pc: nat) -> lir::Instr {
-    match dbl_op(op) {
-        Some((f, dst, a, b)) => super::run::then(
-            set_local(pc_local(), pc as u64),
-            lir::Instr::Block(
-                super::lower::bt0(),
-                Box::new(
-                    super::run::then(
-                        dbl_try(f, dst, a, b),
-                        if inline(op, pc) {
-                            super::lower::lower(c, op, pc, 0)
-                        } else {
-                            lir::Instr::Exit(stop_code(), seq![])
-                        },
-                    ),
-                ),
-            ),
-        ),
-        None => lir::Instr::Nop,
-    }
-}
-
-/// The code of the op at `pc` of `c`: a back-edge ([`back_edge`]); the
-/// double fast path and the lowering of an arithmetic op ([`dbl_code`]); or
-/// its lowering, with the label of its jump's target, after setting the `pc`
+/// The code of the op at `pc` of `c`: a back-edge ([`back_edge`]); or its
+/// lowering, with the label of its jump's target, after setting the `pc`
 /// local unless it is [`straight`]; or a stop.
 pub open spec fn op_code(c: js::Code, pc: nat) -> lir::Instr
     recommends
@@ -405,8 +303,6 @@ pub open spec fn op_code(c: js::Code, pc: nat) -> lir::Instr
     };
     if is_back_edge(op, pc) {
         back_edge(c, pc, lbl_target(op))
-    } else if dbl_op(op) is Some {
-        dbl_code(c, op, pc)
     } else if !inline(op, pc) {
         stop_ins(pc)
     } else if straight(op) {

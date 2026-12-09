@@ -661,6 +661,67 @@ comparisons, bitwise ops, truthiness, moves, constants, forward jumps). New:
   axiom this crate does not add. Mixed int32 and double operands still
   exit.
 
+*Status (2026-12-09, sixth slice): the `f64` path is proven, under stated
+hypotheses.*
+- **Back ends (J.9):** `emit_cf_blob`'s refinement now covers programs with
+  `f64` ops, under a hypothesis per instruction set rather than an axiom:
+  `spec::fp_is_hw` (x86-64: LIR's `f64` operators are SSE's
+  `addsd`/`subsd`/`mulsd`/`divsd` as transcribed) and
+  `a64::spec::fp_is_hw_a64` (A64: `fadd` and the rest). LIR's `fbin` stays
+  one uninterpreted function; the two hypotheses are never combined, so
+  the NaN results that differ between the targets cannot make the proof
+  unsound, and making LIR's NaN results nondeterministic was not needed.
+  **Not proven:** that the two transcriptions agree with each other or
+  with IEEE 754.
+- **Front end (J.10):** the double fast path moved from the layout into the
+  per-op lowering (`lower::lower_dbl`; `Div` is now lowered), its test is
+  exactly `is_double`, and `front::dblops` proves it refines `step` under
+  `contract::lowers`' new antecedent `fp_is_number` (front modelling choice
+  9: on two doubles, LIR's `f64` operators are the Number operations up to
+  a NaN's bits). Hypothesis, not axiom: `clazel-jit` has no `axioms.rs`.
+  Mixed int32 and double operands still exit (next).
+- Test262: the same outcome three ways, no fault.
+
+*Status (2026-12-09, seventh slice): mixed int32 and double operands.*
+- **Back ends (J.9):** `f64.convert_i32_s` has a template on both
+  instruction sets (`cvtsi2sd`/`movq`; `scvtf`/`fmov`), emitted, validated
+  and proven to refine LIR's instruction under the second half of
+  `fp_is_hw` / `fp_is_hw_a64` (LIR's uninterpreted `f64_of_int` on an `i32`
+  read as the processor's conversion).
+- **Front end (J.10):** the fast path of `Add`, `Sub`, `Mul` and `Div` now
+  takes any two Numbers that are not both int32s, converting an int32
+  operand; proven in `front::dblops` under `contract::lowers`' antecedents
+  `fp_is_number` and the new `cvt_is_number` (front modelling choice 10:
+  LIR's `f64_of_int` on an int32 is the semantics' `i32_to_f64`). All the
+  hypotheses are listed in `crates/clazel-jit/README.md`; the guarantees
+  are conditional on them. `Div` of two int32s still exits.
+
+*Status (2026-12-09, eighth slice): property get and set through inline
+caches.*
+- **The heap's byte layout** (`front::propspec`, spec committed first,
+  modelling choices 11 to 18): `clazel-js-vm`'s heap now keeps property
+  slots in one slot store and a four-word object-table entry per arena
+  index (reference, shape with an array bit, slot offset, slot count),
+  which compiled code reads as LIR regions 1 and 2; region 3 is a copy of
+  the running function's inline-cache table. The interpreter's own caches
+  read the same storage, so there is one copy of every slot.
+- **Front end (J.10):** `GetProp` and `SetProp` are lowered inline
+  (`front::proplower`): find the register's entry, test reference, cache
+  shape and slot against it (a set also misses on an array, as the
+  interpreter's cache does), then load or store the slot; every miss exits
+  to the op's handler. `front::propproofs::lemma_lower_prop_refines`
+  proves both satisfy `contract::lowers_p`, the per-op statement over the
+  relation with the heap, with no new hypothesis (`handler_complete`
+  covers the exits). **Not proven:** that the VM's tables and the
+  runtime's region table establish that relation on entry, and that the
+  other ops' lowerings leave regions 1 to 3 alone (needed to compose the
+  per-op statements over a function). A run discarded after a compiled
+  `SetProp` keeps that store (`jitrt`'s header); proven not to happen from
+  a related state, counted as a fault if it did.
+- Test262 (8637 tests locally, macOS arm64): the same outcome three ways
+  (4047 pass in every mode), 440,420 functions compiled, compiled code
+  entered 40.1 million times, 1,330,555 back-edges in compiled code, no fault.
+
 ### J.11 Code cache, memory bounds, measurement, hostile pages (M)
 
 - Bound the code bytes per renderer. When the cache is full, evict and fall

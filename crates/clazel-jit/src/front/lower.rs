@@ -85,6 +85,7 @@ pub open spec fn lowered(op: js::Op) -> bool {
             js::Op::Add { .. } => true,
             js::Op::Sub { .. } => true,
             js::Op::Mul { .. } => true,
+            js::Op::Div { .. } => true,
             js::Op::Lt { .. } => true,
             js::Op::Le { .. } => true,
             js::Op::Gt { .. } => true,
@@ -261,6 +262,112 @@ pub open spec fn lower_arith(
     )))
 }
 
+/// Push whether scratch local `x` holds a double value (`js::is_double`):
+/// its tag is below the int32 tag, and it is not a NaN other than the
+/// canonical one.
+pub open spec fn dbl_test(x: nat) -> Seq<lir::Instr> {
+    seq![
+        lir::Instr::LocalGet(x),
+        i64c(48),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::ShrU)),
+        i64c(0xFFF9),
+        cmp64(lir::ICmp::LtU),
+        lir::Instr::LocalGet(x),
+        i64c(0x7FFF_FFFF_FFFF_FFFF),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::And)),
+        i64c(0x7FF0_0000_0000_0000),
+        cmp64(lir::ICmp::LeU),
+        lir::Instr::LocalGet(x),
+        i64c(js::CANON_NAN),
+        cmp64(lir::ICmp::Eq),
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::Or)),
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+    ]
+}
+
+/// Push the value of the `f64` operator `f` on the doubles in scratch
+/// locals 1 and 2, a NaN replaced by the canonical one (`js::enc_double`):
+/// `select(CANON_NAN, r, r is NaN)`, with `r` in scratch local 3.
+pub open spec fn dbl_val(f: lir::FBin) -> Seq<lir::Instr> {
+    seq![
+        lir::Instr::LocalGet(1),
+        lir::Instr::Un(lir::UnOp::F64ReinterpretI64),
+        lir::Instr::LocalGet(2),
+        lir::Instr::Un(lir::UnOp::F64ReinterpretI64),
+        lir::Instr::Bin(lir::BinOp::F64(f)),
+        lir::Instr::Un(lir::UnOp::I64ReinterpretF64),
+        lir::Instr::LocalSet(3),
+        i64c(js::CANON_NAN),
+        lir::Instr::LocalGet(3),
+        lir::Instr::LocalGet(3),
+        i64c(0x7FFF_FFFF_FFFF_FFFF),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::And)),
+        i64c(0x7FF0_0000_0000_0000),
+        cmp64(lir::ICmp::GtU),
+        lir::Instr::Select,
+    ]
+}
+
+/// Push whether the operands in scratch locals 1 and 2 take the fast path:
+/// both are Numbers (a double or an int32), and not both int32s (those take
+/// the int32 lowering). `(d1 | i1) & (d2 | i2) & !(i1 & i2)`.
+pub open spec fn num_test() -> Seq<lir::Instr> {
+    dbl_test(1) + tag_test(1) + seq![lir::Instr::Bin(lir::BinOp::I32(lir::IBin::Or))] + dbl_test(2)
+        + tag_test(2) + seq![
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::Or)),
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+    ] + tag_test(1) + tag_test(2) + seq![
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+        lir::Instr::Un(lir::UnOp::I32Eqz),
+        lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+    ]
+}
+
+/// Replace the word in scratch local `x` by the bits of the double its
+/// Number is (`num_bits`): if it is an int32, `f64.convert_i32_s` of its
+/// payload (modelling choice 10), else itself. `select(converted, x, x is
+/// an int32)`.
+pub open spec fn cvt_sel(x: nat) -> Seq<lir::Instr> {
+    seq![
+        lir::Instr::LocalGet(x),
+        lir::Instr::Un(lir::UnOp::I32WrapI64),
+        lir::Instr::Un(lir::UnOp::F64ConvertI32S),
+        lir::Instr::Un(lir::UnOp::I64ReinterpretF64),
+        lir::Instr::LocalGet(x),
+    ] + tag_test(x) + seq![lir::Instr::Select, lir::Instr::LocalSet(x)]
+}
+
+/// The double fast path (modelling choices 9 and 10): load the operands; if
+/// both are Numbers and not both int32s ([`num_test`]), convert an int32
+/// operand to its double ([`cvt_sel`]), store the value of `f` on the two
+/// doubles in `dst`, and branch out of the enclosing block (label 1, from
+/// inside the `if`).
+pub open spec fn dbl_try(f: lir::FBin, dst: nat, a: nat, b: nat) -> lir::Instr {
+    super::run::chain(
+        operands_ins(a, b) + num_test() + seq![
+            lir::Instr::If(
+                bt0(),
+                Box::new(
+                    super::run::chain(
+                        (cvt_sel(1) + cvt_sel(2) + store_ins(reg_off(dst), dbl_val(f))).push(
+                            lir::Instr::Br(1),
+                        ),
+                    ),
+                ),
+                Box::new(lir::Instr::Nop),
+            ),
+        ],
+    )
+}
+
+/// An arithmetic op's lowering with the double fast path first: in a block,
+/// [`dbl_try`], then `rest` (the int32 lowering, or an exit). `rest` runs
+/// inside the block, so a branch in it would need its label raised by one;
+/// neither rest branches.
+pub open spec fn lower_dbl(f: lir::FBin, dst: nat, a: nat, b: nat, rest: lir::Instr) -> lir::Instr {
+    lir::Instr::Block(bt0(), Box::new(super::run::then(dbl_try(f, dst, a, b), rest)))
+}
+
 /// The LIR instruction that implements `op`, the op at `pc` of the function
 /// whose code is `c`, with `lbl` the label of a jump's target. Meaningful
 /// for the ops [`lowered`] holds of.
@@ -295,9 +402,34 @@ pub open spec fn lower(c: js::Code, op: js::Op, pc: nat, lbl: nat) -> lir::Instr
             js::Op::JumpIfNotNullish { src, .. } => super::run::chain(
                 load_ins(reg_off(src)) + nullish_rest(true, lbl),
             ),
-            js::Op::Add { dst, a, b } => lower_arith(0, dst, a, b, js::op_handler(op), pc),
-            js::Op::Sub { dst, a, b } => lower_arith(1, dst, a, b, js::op_handler(op), pc),
-            js::Op::Mul { dst, a, b } => lower_arith(2, dst, a, b, js::op_handler(op), pc),
+            js::Op::Add { dst, a, b } => lower_dbl(
+                lir::FBin::Add,
+                dst,
+                a,
+                b,
+                lower_arith(0, dst, a, b, js::op_handler(op), pc),
+            ),
+            js::Op::Sub { dst, a, b } => lower_dbl(
+                lir::FBin::Sub,
+                dst,
+                a,
+                b,
+                lower_arith(1, dst, a, b, js::op_handler(op), pc),
+            ),
+            js::Op::Mul { dst, a, b } => lower_dbl(
+                lir::FBin::Mul,
+                dst,
+                a,
+                b,
+                lower_arith(2, dst, a, b, js::op_handler(op), pc),
+            ),
+            js::Op::Div { dst, a, b } => lower_dbl(
+                lir::FBin::Div,
+                dst,
+                a,
+                b,
+                super::run::chain(exit_ins(js::op_handler(op), pc)),
+            ),
             js::Op::Lt { dst, a, b } => super::intcmp::lower_cmp(0, dst, a, b, op, pc),
             js::Op::Le { dst, a, b } => super::intcmp::lower_cmp(1, dst, a, b, op, pc),
             js::Op::Gt { dst, a, b } => super::intcmp::lower_cmp(2, dst, a, b, op, pc),
@@ -317,6 +449,8 @@ pub open spec fn lower(c: js::Code, op: js::Op, pc: nat, lbl: nat) -> lir::Instr
             js::Op::Not { dst, src } => super::truth::lower_not(dst, src, op, pc),
             js::Op::JumpIfTrue { cond, .. } => super::truth::lower_jump(false, cond, lbl, op, pc),
             js::Op::JumpIfFalse { cond, .. } => super::truth::lower_jump(true, cond, lbl, op, pc),
+            js::Op::GetProp { .. } => super::proplower::lower_prop(op, pc),
+            js::Op::SetProp { .. } => super::proplower::lower_prop(op, pc),
             _ => lir::Instr::Nop,
         }
     }

@@ -397,7 +397,13 @@ pub proof fn lemma_tmpl_valid(op: Op, nl: nat, h: nat)
                     assert(false);
                 },
                 lir::UnOp::F64ConvertI32S => {
-                    assert(false);
+                    let mid = super::templates::cvt_mid();
+                    assert(super::contract::all_valid_instrs(mid)) by {
+                        assert forall|k: int| 0 <= k < mid.len() implies isa::valid_instr(#[trigger] mid[k]) by {
+                            assert(k == 0 || k == 1);
+                        }
+                    }
+                    lemma_shape_valid(ls, mid, t);
                 },
                 lir::UnOp::F64ConvertI32U => {
                     assert(false);

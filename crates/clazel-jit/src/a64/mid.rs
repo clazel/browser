@@ -11,10 +11,11 @@ use vstd::prelude::*;
 verus! {
 
 /// What every middle establishes: register `rd` holds `w`; the register file
-/// has its 31 registers; the context register, the link register, `SP`, the
-/// vector registers and memory are as they were; `pc` advanced by `len`.
+/// has its 31 registers and the vector register file its 32 (the `f64`
+/// middle uses `d0` and `d1`); the context register, the link register,
+/// `SP` and memory are as they were; `pc` advanced by `len`.
 pub open spec fn mid_post(m: isa::State, m1: isa::State, rd: u8, w: nat, len: nat) -> bool {
-    m1.r.len() == 31 && m1.vreg == m.vreg && m1.r[rd as int] as nat == w && m1.r[abi::ctx_reg() as int]
+    m1.r.len() == 31 && m1.vreg.len() == 32 && m1.r[rd as int] as nat == w && m1.r[abi::ctx_reg() as int]
         == m.r[abi::ctx_reg() as int] && m1.r[abi::link_reg() as int] == m.r[abi::link_reg() as int]
         && m1.sp == m.sp && m1.mem == m.mem && m1.pc as int == m.pc as int + len
 }

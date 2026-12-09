@@ -240,19 +240,26 @@ pub open spec fn op_ok(op: Op, nl: nat, h: nat) -> bool {
     }
 }
 
-/// An `f64` arithmetic instruction (`f64.add`, `sub`, `mul`, `div`). The
-/// control-flow back ends translate it (`cf_flow`, [`cop_ok`]), but no
-/// refinement of it is proven, on either instruction set: LIR's `f64_add`
-/// and the rest are one uninterpreted function each (`clazel-lir`'s
-/// modelling choice 6), and x86-64's `addsd` and A64's `fadd` give
-/// different NaNs for the same operands (the default NaN's sign differs),
-/// so no one function is refined by both. So [`op_ok`], which every
-/// refinement statement is written over, does not include it.
+/// An `f64` arithmetic instruction (`f64.add`, `sub`, `mul`, `div`) or the
+/// conversion `f64.convert_i32_s`. The control-flow back ends translate it
+/// (`cf_flow`, [`cop_ok`]); its refinement holds under a hypothesis on
+/// LIR's `f64` operators and conversion ([`fp_is_hw`] here,
+/// `crate::a64::spec::fp_is_hw_a64` on A64), so [`op_ok`], which the first
+/// slice's refinement statements are written over, does not include it.
 pub open spec fn is_fop(op: Op) -> bool {
     match op {
         Op::Bin(lir::BinOp::F64(_)) => true,
+        Op::Un(lir::UnOp::F64ConvertI32S) => true,
         _ => false,
     }
+}
+
+/// The x86-64 reading of `f64.convert_i32_s` of the `i32` `x`: `cvtsi2sd`
+/// with a 32-bit source as `clazel-x64` transcribes it (RTL
+/// `sse-cvt-int-to-fp`, MXCSR `0x1F80`): the source sign-extended, then
+/// rounded.
+pub open spec fn cvt_hw(x: u32) -> u64 {
+    x64::dp_sse_cvt_int_to_fp(x64::logext(32, x as int))
 }
 
 /// [`is_fop`], well formed at a stack of height `h` with `nl` locals, as
@@ -262,9 +269,42 @@ pub open spec fn fop_ok(op: Op, nl: nat, h: nat) -> bool {
         <= max_slots()
 }
 
+/// **The hypothesis of the `f64` refinement on x86-64: LIR's `f64`
+/// operators are the processor's.** LIR's `f64_add` and the rest are
+/// uninterpreted (`clazel-lir`'s modelling choice 6): its semantics fixes no
+/// transcription of IEEE 754, and Wasm leaves the sign and payload of a NaN
+/// result to the implementation (Wasm core §4.3.3, `nans`). x86-64's
+/// `addsd` and A64's `fadd` do give different NaNs for the same operands
+/// (the default NaN's sign), so no one reading of `f64_add` is refined by
+/// both. The refinement of a program with `f64` arithmetic is therefore
+/// stated for the reading each processor gives: here, `addsd`, `subsd`,
+/// `mulsd` and `divsd` as `clazel-x64` transcribes them (RTL
+/// `sse-binary-spec`, MXCSR `0x1F80`), operands in the order the template
+/// passes them.
+///
+/// It is a **hypothesis** of the statements that use it (`emit_cf_blob`'s
+/// contract: [`crate::cfcontract::emit_cf_blob_ensures`]), not an axiom:
+/// nothing is assumed, and the two instruction sets' statements, which assume
+/// different readings, are never combined. A program without `f64`
+/// arithmetic ([`crate::cfspec::refined`]) needs no hypothesis. What it
+/// leaves unproven: that the two transcriptions agree except on a NaN's bits
+/// (that every target computes the same numbers).
+///
+/// Its second half is the same for `f64.convert_i32_s`: LIR's `f64_of_int`
+/// is uninterpreted too, and here it is read as `cvtsi2sd` ([`cvt_hw`]).
+pub open spec fn fp_is_hw() -> bool {
+    &&& forall|o: lir::FBin, a: u64, b: u64|
+        #[trigger] lir::fbin(o, a, b) == x64::dp_sse_add_sub_mul_div(
+            crate::templates::fp_op_of(o),
+            a,
+            b,
+        )
+    &&& forall|x: u32| #[trigger] lir::f64_of_int(lir::signed_of(32, x as int)) == cvt_hw(x)
+}
+
 /// **The instruction has a control-flow template**: [`op_ok`] (a template
-/// proven to refine it), or [`fop_ok`] (a template that is translated and
-/// accepted by the validator, with no refinement proven).
+/// proven to refine it), or [`fop_ok`] (a template proven to refine it under
+/// [`fp_is_hw`]).
 pub open spec fn cop_ok(op: Op, nl: nat, h: nat) -> bool {
     op_ok(op, nl, h) || fop_ok(op, nl, h)
 }

@@ -135,9 +135,39 @@ pub open spec fn op_ok(op: Op, nl: nat, h: nat) -> bool {
     }
 }
 
+/// The A64 reading of LIR's `f64` operator `o`: `FPAdd`, `FPSub`, `FPMul`,
+/// `FPDiv` as `clazel-a64` transcribes them (FPCR all zero: round to
+/// nearest, no default NaN, no flush to zero), operands in the order the
+/// template passes them.
+pub open spec fn fp_hw(o: lir::FBin, a: u64, b: u64) -> u64 {
+    match o {
+        lir::FBin::Add => isa::fp_add(a, b),
+        lir::FBin::Sub => isa::fp_sub(a, b),
+        lir::FBin::Mul => isa::fp_mul(a, b),
+        lir::FBin::Div => isa::fp_div(a, b),
+    }
+}
+
+/// **The hypothesis of the `f64` refinement on A64: LIR's `f64` operators
+/// are the processor's** ([`fp_hw`]). As [`crate::spec::fp_is_hw`], which
+/// gives the reasons: a hypothesis of `emit_cf_blob`'s contract
+/// ([`super::cfcontract::emit_cf_blob_ensures`]), not an axiom; programs
+/// without `f64` arithmetic do not need it.
+pub open spec fn fp_is_hw_a64() -> bool {
+    &&& forall|o: lir::FBin, a: u64, b: u64| #[trigger] lir::fbin(o, a, b) == fp_hw(o, a, b)
+    &&& forall|x: u32| #[trigger] lir::f64_of_int(lir::signed_of(32, x as int)) == cvt_hw(x)
+}
+
+/// The A64 reading of `f64.convert_i32_s` of the `i32` `x`: `SCVTF Dd, Wn`
+/// as `clazel-a64` transcribes it (`FixedToFP` with no fraction bits, signed,
+/// FPCR's rounding: to nearest).
+pub open spec fn cvt_hw(x: u32) -> u64 {
+    isa::fixed_to_fp(x as int, 32, 0, false, isa::fp_rounding_mode())
+}
+
 /// As [`crate::spec::cop_ok`], with this module's [`max_slots`]: [`op_ok`],
 /// or an `f64` arithmetic instruction ([`crate::spec::is_fop`]) whose frame
-/// fits. Its template is translated and accepted, with no refinement proven.
+/// fits. Its template refines it under [`fp_is_hw_a64`].
 pub open spec fn cop_ok(op: Op, nl: nat, h: nat) -> bool {
     op_ok(op, nl, h) || (crate::spec::is_fop(op) && nl + h <= max_slots() && crate::spec::pops(op)
         <= h && nl + crate::spec::height_after_op(op, h) <= max_slots())

@@ -221,8 +221,8 @@ pub open spec fn exit_ops_refines(c: u16, k: nat, nl: nat) -> bool {
 /// falling off the end, reach the exit sequence that follows), followed by the
 /// exit sequence for `exit_code`. `None` exactly when [`cf_prog_ok`] refuses.
 /// The body refines `n` when `n` is [`crate::cfspec::refined`] (no `f64`
-/// arithmetic, whose templates are translated and accepted but not proven
-/// to refine it: [`crate::spec::is_fop`]).
+/// arithmetic) or when LIR's `f64` operators are the processor's
+/// ([`super::spec::fp_is_hw_a64`], a hypothesis, not an axiom).
 pub open spec fn emit_cf_blob_ensures(
     n: Node,
     nl: usize,
@@ -232,7 +232,7 @@ pub open spec fn emit_cf_blob_ensures(
     match r {
         Some(bytes) => cf_prog_ok(n, nl as nat) && exists|body: Seq<isa::Instr>|
             #![trigger all_valid_instrs(body)]
-            all_valid_instrs(body) && (refined(n) ==> cf_refines(
+            all_valid_instrs(body) && ((refined(n) || super::spec::fp_is_hw_a64()) ==> cf_refines(
                 n@,
                 nl as nat,
                 0,

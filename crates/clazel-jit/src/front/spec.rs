@@ -83,6 +83,33 @@
 //!    shape, `handler(h, s, op) == fast_step(s, op)` wherever `fast_path`
 //!    holds, and 7.8 has to prove it of each handler. Where a lowering's exits
 //!    are exactly `!fast_path` it is not used.
+//! 9. **LIR's `f64` operators are the Number operations on doubles, up to a
+//!    NaN's bits** ([`fp_is_number`]). The double fast path of `Add`,
+//!    `Sub`, `Mul` and `Div` computes LIR's `f64.add` and the rest and
+//!    canonicalizes a NaN (`enc_double`). Both semantics leave the rounding
+//!    uninterpreted (LIR's modelling choice 6, the bytecode machine's
+//!    `f64_add_finite` and the rest), so nothing in either relates the two;
+//!    the relation is **an explicit hypothesis of
+//!    [`crate::front::contract::lowers`], not an axiom**, as
+//!    [`handler_complete`] is. It holds when the target's IEEE 754
+//!    operation is the rounding §6.1.6.1 names ("the Number value for",
+//!    roundTiesToEven), which the bytecode machine's own modelling choices
+//!    list as the assumption the JIT's back end makes; the back ends state
+//!    the target's operation as their own hypothesis
+//!    (`crate::spec::fp_is_hw`, `crate::a64::spec::fp_is_hw_a64`). It is
+//!    about doubles only (`is_double`); an int32 operand is converted first
+//!    (modelling choice 10).
+//! 10. **LIR's `f64.convert_i32_s` is the semantics' int32-to-double
+//!     conversion** ([`cvt_is_number`]). The fast path converts an int32
+//!     operand when the other is a double (`Number` operations on the
+//!     doubles the int32s stand for, `num_bits`). LIR's `f64_of_int` is
+//!     uninterpreted (its modelling choice 6); the bytecode machine's
+//!     `f64_of_int` is defined (an int32 is exact in a double). So, as
+//!     choice 9, the relation is **an explicit hypothesis of
+//!     [`crate::front::contract::lowers`], not an axiom**; the back ends
+//!     state the target's conversion (`cvtsi2sd`, `SCVTF`) as part of their
+//!     own hypothesis. It is not proven here that the processors' conversion
+//!     is the exact one.
 
 /// The bytecode machine's semantics, re-exported so that this crate's
 /// modules read one namespace.
@@ -519,6 +546,34 @@ pub open spec fn handler_of_index(n: nat) -> Option<js::HandlerId> {
 /// handlers, which phase-7.md 7.8 must prove of each; **not an axiom**.
 pub open spec fn handler_complete(s: js::State, op: js::Op) -> bool {
     js::fast_path(s, op) ==> js::handler(js::op_handler(op), s, op) == js::fast_step(s, op)
+}
+
+/// The Number operation an `f64` operator stands for (§6.1.6.1.4,
+/// §6.1.6.1.5, §6.1.6.1.7, §6.1.6.1.8).
+pub open spec fn number_op(f: lir::FBin, x: u64, y: u64) -> u64 {
+    match f {
+        lir::FBin::Add => js::number_add(x, y),
+        lir::FBin::Sub => js::number_subtract(x, y),
+        lir::FBin::Mul => js::number_multiply(x, y),
+        lir::FBin::Div => js::number_divide(x, y),
+    }
+}
+
+/// LIR's `f64` operators compute the Number operations on two doubles, up
+/// to a NaN's bits (modelling choice 9). A hypothesis of the refinement
+/// statement about the two semantics' uninterpreted roundings; **not an
+/// axiom**.
+pub open spec fn fp_is_number() -> bool {
+    forall|f: lir::FBin, x: u64, y: u64|
+        js::is_double(x) && js::is_double(y) ==> js::enc_double(#[trigger] lir::fbin(f, x, y))
+            == js::enc_double(number_op(f, x, y))
+}
+
+/// LIR's `f64.convert_i32_s` is the bytecode machine's conversion of an
+/// int32 to the double that represents it (modelling choice 10). A
+/// hypothesis of the refinement statement; **not an axiom**.
+pub open spec fn cvt_is_number() -> bool {
+    forall|x: u32| #[trigger] lir::f64_of_int(lir::signed_of(32, x as int)) == js::i32_to_f64(x as i32)
 }
 
 /// The target of a jump op, `None` for any other.

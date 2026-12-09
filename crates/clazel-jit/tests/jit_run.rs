@@ -169,6 +169,65 @@ fn compiled_code_runs_ops() -> Result<(), String> {
     Ok(())
 }
 
+/// Property gets and sets through the inline cache run in compiled code: a
+/// loop that reads and writes an object's properties stays in one entry
+/// (a property op that were a stop would leave compiled code every turn).
+#[test]
+fn property_access_runs_in_compiled_code() -> Result<(), String> {
+    let src = "function f(o, n) { var s = 0; for (var i = 0; i < n; i++) { s = s + o.x; o.y = s; o.x = o.x + 1; } return s + o.y + o.x; } var r = f({x: 3, y: 0}, 3000);";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if st.refused != 0 || st.faults != 0 || st.back_edges < 2990 || st.entries > 20 {
+        return Err(format!("the property loop did not run compiled: {st:?}"));
+    }
+    Ok(())
+}
+
+/// Cache misses and the cases the cache must not take go to the handler
+/// and give the interpreter's result: changing shapes, values that are not
+/// objects, arrays (whose `length` a set must not write as a slot),
+/// objects whose slots move as they grow, accessors, frozen objects,
+/// prototype properties, and methods.
+#[test]
+fn property_edge_cases_match_the_interpreter() -> Result<(), String> {
+    let progs = [
+        "function f(o) { return o.x; } var r = ''; var a = [{x: 1}, {y: 2, x: 3}, {x: 's'}, 5, 'str', {}, [1]]; for (var i = 0; i < 70; i++) { r = r + f(a[i % 7]); }",
+        "function f(o) { return o.x; } var r = 0; try { for (var i = 0; i < 30; i++) { r = r + f(i < 20 ? {x: i} : null); } } catch (e) { r = r + ':' + e.name; }",
+        "function f(a, v) { a.length = v; a.foo = v; return a.length + a.foo; } var r = 0; for (var i = 0; i < 50; i++) { r = r + f([1, 2, 3], i % 3); }",
+        "function f(a) { return a.length; } var r = 0; for (var i = 0; i < 50; i++) { var a = []; a[i] = 1; r = r + f(a); }",
+        "function f(o, k) { o.a = k; return o.a + o.p9; } var r = 0; for (var i = 0; i < 100; i++) { var o = {a: 0}; for (var j = 0; j < 10; j++) { o['p' + j] = j; } r = r + f(o, i); }",
+        "function f(o, k) { o.a = k; o.b = o.a + 1; return o.b; } var o = {a: 0, b: 0}; var r = 0; for (var i = 0; i < 300; i++) { r = r + f(o, i); if (i === 150) { o.c = 1; delete o.a; } }",
+        "var p = { get x() { return 7; } }; function f(o) { return o.x; } var r = 0; for (var i = 0; i < 50; i++) { r = r + f(i % 2 ? Object.create(p) : {x: 1}); }",
+        "function f(o) { o.x = 5; return o.x; } var fz = Object.freeze({x: 1}); var r = 0; for (var i = 0; i < 50; i++) { r = r + f(i % 2 ? fz : {x: 2}); }",
+        "'use strict'; function f(o) { o.x = 5; return o.x; } var fz = Object.freeze({x: 1}); var r = 0; try { for (var i = 0; i < 50; i++) { r = r + f(i < 40 ? {x: 2} : fz); } } catch (e) { r = r + e.name; }",
+        "class P { constructor() { this.a = 1; this.b = 2; } sum() { return this.a + this.b; } } var r = 0; for (var i = 0; i < 100; i++) { var q = new P(); q.a = i; r = r + q.sum(); }",
+        "function f(o) { var s = 0; for (var i = 0; i < 100; i++) { s = s + o.v; o.v = o.v * 1.5; } return s; } var r = f({v: 0.5});",
+        "var o = {x: 1}; var setter = { set x(v) { this.y = v; } }; function f(o) { o.x = 3; return o.y; } var r = ''; for (var i = 0; i < 20; i++) { r = r + f(i % 2 ? Object.create(setter) : o); }",
+    ];
+    let mut failures = Vec::new();
+    for src in progs {
+        let (off, _) = run(src, None)?;
+        let (on, _) = run(src, Some(Mode::On))?;
+        let (always, st) = run(src, Some(Mode::Always))?;
+        if off != on || off != always {
+            failures.push(format!(
+                "{src}\n  off:    {off}\n  on:     {on}\n  always: {always}"
+            ));
+        }
+        if st.faults != 0 || st.invalid != 0 || st.entries == 0 {
+            failures.push(format!("{src}: {st:?}"));
+        }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n"))
+    }
+}
+
 /// The double fast path runs in compiled code: a loop of double arithmetic
 /// is translated (no function refused) and gives the interpreter's bits.
 #[test]
@@ -184,6 +243,47 @@ fn double_arithmetic_runs_in_compiled_code() -> Result<(), String> {
     }
     if st.refused != 0 || st.faults != 0 || st.back_edges < 4999 || st.entries > 10 {
         return Err(format!("the double loop did not run compiled: {st:?}"));
+    }
+    Ok(())
+}
+
+/// Mixed int32 and double operands take the fast path, converting the
+/// int32: a loop of them runs compiled without leaving to the handler.
+#[test]
+fn mixed_int_double_arithmetic_runs_in_compiled_code() -> Result<(), String> {
+    let src = "function f(n) { var s = 0.5; for (var i = 0; i < n; i++) { s = s + i; s = s * 0.5 - i * 0.25; s = 2 * s + 1; } return s; } var r = f(5000);";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if !off.starts_with("Double") {
+        return Err(format!("not a double: {off}"));
+    }
+    if st.refused != 0 || st.faults != 0 || st.back_edges < 4999 || st.entries > 10 {
+        return Err(format!("the mixed loop did not run compiled: {st:?}"));
+    }
+    Ok(())
+}
+
+/// The double fast path's edge cases give the interpreter's bits: a NaN
+/// result (made canonical), infinities, `-0`, and int32 and mixed operands,
+/// which take the int32 lowering or exit.
+#[test]
+fn double_edge_cases_match_the_interpreter() -> Result<(), String> {
+    let src = "function f(n) { var z = 0.5 - 0.5; var nz = -0.5 * z; var inf = 1.5 / z; var acc = 0; \
+               for (var i = 0; i < n; i++) { var a = inf - inf; var b = nz * 2.5; var c = 1.5 / nz; \
+               var d = 3 / 2; var e = (i + 0.25) * 2; var g = 7 - 0.5; var h = a + b; \
+               acc = acc + (b / -inf) + c / inf + d + e + g + (h === h ? 1 : 0); } \
+               return [a, b, c, acc, 1 / b, inf * z]; } var t = f(3000); \
+               var r = '' + t[0] + ',' + t[2] + ',' + t[3] + ',' + t[4] + ',' + t[5];";
+    let (off, _) = run(src, None)?;
+    let (always, st) = run(src, Some(Mode::Always))?;
+    if off != always {
+        return Err(format!("off {off}, always {always}"));
+    }
+    if st.faults != 0 || st.compiled == 0 {
+        return Err(format!("did not run compiled: {st:?}"));
     }
     Ok(())
 }

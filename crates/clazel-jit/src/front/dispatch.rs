@@ -24,6 +24,8 @@ pub proof fn lemma_op_case(
     requires
         super::proofs::pre(c, op, pc, lay, s, st, fuel),
         super::lower::lowered(op),
+        fp_is_number(),
+        cvt_is_number(),
     ensures
         outcome_refines(lay, s, op, lbl, lir::eval(lay, super::lower::lower(c, op, pc, lbl), st, fuel)),
 {
@@ -100,15 +102,18 @@ pub proof fn lemma_op_case(
             },
             js::Op::Add { dst, a, b } => {
                 assert(jump_target(op) is None);
-                super::intops::lemma_arith_op(c, op, pc, lbl, lay, s, st, fuel, 0, dst, a, b);
+                super::dblops::lemma_dbl_arith(c, op, pc, lbl, lay, s, st, fuel, 0, dst, a, b);
             },
             js::Op::Sub { dst, a, b } => {
                 assert(jump_target(op) is None);
-                super::intops::lemma_arith_op(c, op, pc, lbl, lay, s, st, fuel, 1, dst, a, b);
+                super::dblops::lemma_dbl_arith(c, op, pc, lbl, lay, s, st, fuel, 1, dst, a, b);
             },
             js::Op::Mul { dst, a, b } => {
                 assert(jump_target(op) is None);
-                super::intops::lemma_arith_op(c, op, pc, lbl, lay, s, st, fuel, 2, dst, a, b);
+                super::dblops::lemma_dbl_arith(c, op, pc, lbl, lay, s, st, fuel, 2, dst, a, b);
+            },
+            js::Op::Div { dst, a, b } => {
+                super::dblops::lemma_dbl_div(c, op, pc, lbl, lay, s, st, fuel, dst, a, b);
             },
             js::Op::Lt { dst, a, b } => {
                 assert(jump_target(op) is None);
@@ -204,7 +209,7 @@ pub proof fn lemma_lower_refines(c: js::Code, op: js::Op, pc: nat, lbl: nat)
         #![trigger lir::eval(lay, code, st, fuel), rel(lay, s, st)]
         fuel >= lower_fuel() && rel(lay, s, st) && st.stack == Seq::<lir::Val>::empty()
             && js::state_wf(s) && js::cur_code(s) == c && s.pc == pc && js::fetch(s) == op
-            && handler_complete(s, op) implies outcome_refines(
+            && handler_complete(s, op) && fp_is_number() && cvt_is_number() implies outcome_refines(
         lay,
         s,
         op,

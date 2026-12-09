@@ -178,13 +178,23 @@ pub open spec fn fp_op_of(o: lir::FBin) -> x64::BinOp {
 }
 
 /// `movq xmm0, rax; movq xmm1, rcx; <op>sd xmm0, xmm1; movq rax, xmm0`: the
-/// `f64` operator on the bits in `rax` and `rcx`, result in `rax`. No
-/// refinement of it is proven ([`crate::spec::is_fop`]).
+/// `f64` operator on the bits in `rax` and `rcx`, result in `rax`. It
+/// refines LIR's under [`crate::spec::fp_is_hw`].
 pub open spec fn fp_mid(o: lir::FBin) -> Seq<x64::Instr> {
     seq![
         x64::Instr::MovqToXmm { dst: 0, src: rax() },
         x64::Instr::MovqToXmm { dst: 1, src: rcx() },
         x64::Instr::FpArith { fop: fp_op_of(o), dst: 0, xsrc: x64::XmmSrc::Reg(1) },
+        x64::Instr::MovqFromXmm { dst: rax(), src: 0 },
+    ]
+}
+
+/// `cvtsi2sd xmm0, eax; movq rax, xmm0`: `f64.convert_i32_s` of the `i32`
+/// in the low half of `rax`, its bits in `rax`. It refines LIR's under
+/// [`crate::spec::fp_is_hw`].
+pub open spec fn cvt_mid() -> Seq<x64::Instr> {
+    seq![
+        x64::Instr::Cvtsi2sd { sz: x64::Size::W32, dst: 0, src: rax() },
         x64::Instr::MovqFromXmm { dst: rax(), src: 0 },
     ]
 }
@@ -246,7 +256,7 @@ pub open spec fn un_tmpl(u: lir::UnOp, nl: nat, h: nat) -> Seq<x64::Instr> {
         lir::UnOp::F64ReinterpretI64 => seq![],
         lir::UnOp::I64ReinterpretF64 => seq![],
         lir::UnOp::F64Sqrt => seq![],
-        lir::UnOp::F64ConvertI32S => seq![],
+        lir::UnOp::F64ConvertI32S => shape(seq![(rax(), t)], cvt_mid(), t),
         lir::UnOp::F64ConvertI32U => seq![],
         lir::UnOp::F64ConvertI64S => seq![],
         lir::UnOp::F64ConvertI64U => seq![],

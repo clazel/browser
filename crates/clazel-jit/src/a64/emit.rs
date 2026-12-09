@@ -424,6 +424,10 @@ pub(crate) fn cop_ok_exec(op: &Op, nl: usize, h: usize) -> (r: bool)
     if op_ok_exec(op, nl, h) {
         return true;
     }
+    if matches!(op, Op::Un(lir::UnOp::F64ConvertI32S)) {
+        // The conversion pops one and pushes one.
+        return nl <= 31 && h <= sub_u(31, nl) && h >= 1;
+    }
     if !matches!(op, Op::Bin(lir::BinOp::F64(_))) {
         return false;
     }
@@ -790,8 +794,13 @@ pub(crate) fn emit_op(op: &Op, nl: usize, h: usize, out: &mut Vec<isa::Instr>)
                     }
                 },
                 lir::UnOp::F64ConvertI32S => {
+                    out.push(ex_load(0, t));
+                    out.push(isa::Instr::Scvtf { sf: isa::Width::W32, d: 0, n: 0 });
+                    out.push(isa::Instr::FMovGen { to_fp: false, d: 0, n: 0 });
+                    out.push(ex_store(t, 0));
                     proof {
-                        assert(false);
+                        super::tlemmas::lemma_shape1(x0(), t as nat, super::templates::cvt_mid(), t as nat);
+                        assert(out@ =~= old_out + super::templates::tmpl(*op, nl as nat, h as nat));
                     }
                 },
                 lir::UnOp::F64ConvertI32U => {

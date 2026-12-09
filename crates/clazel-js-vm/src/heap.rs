@@ -180,12 +180,22 @@ pub enum IterRecord {
 }
 
 /// An object: properties by shape, a prototype and a kind.
+///
+/// The property values are not in the cell: they are in the heap's slot
+/// store ([`PropStore`]), `len` of them from slot `base`, so that compiled
+/// code can read and write them (jit.md, "Regions are the only memory"). The
+/// shape and the slots change only through [`Heap`]'s methods, which keep
+/// the object table in step.
 #[derive(Debug)]
 pub struct Obj {
     /// The shape: the keys, slot indices and attributes of the properties.
-    pub shape: ShapeId,
-    /// The property values, by the shape's slot indices.
-    pub slots: Vec<Value>,
+    shape: ShapeId,
+    /// The index in the slot store of slot 0.
+    base: usize,
+    /// The number of slots.
+    len: usize,
+    /// The slots reserved from `base`.
+    cap: usize,
     /// `[[Prototype]]`: an object reference or `null`.
     pub proto: Value,
     /// What the object is.
@@ -193,6 +203,53 @@ pub struct Obj {
     /// `[[Extensible]]` (§10.1.3†): false once `Object.preventExtensions`,
     /// `seal` or `freeze` ran. No property is added to such an object.
     pub extensible: bool,
+}
+
+impl Obj {
+    /// The shape: the keys, slot indices and attributes of the properties.
+    #[must_use]
+    pub fn shape(&self) -> ShapeId {
+        self.shape
+    }
+
+    /// The number of property slots.
+    #[must_use]
+    pub fn slot_count(&self) -> usize {
+        self.len
+    }
+}
+
+/// The words of one object-table entry (`clazel-jit`'s `front::propspec`,
+/// modelling choice 12).
+const ENTRY_WORDS: usize = 4;
+
+/// The bit of an entry's second word set for an array.
+const ARRAY_BIT: u64 = 1 << 32;
+
+/// The objects' slots and the table that finds them, in the byte layout
+/// compiled code reads and writes (`clazel-jit`'s `front::propspec`, its
+/// modelling choices 11 to 14).
+///
+/// - **The slot store** holds every object's property values as `u64`
+///   value bits; an object's slots are `len` words from its `base`. When an
+///   object outgrows its reservation, its slots move to a larger one at the
+///   end; the old words are not reused (nothing is collected yet).
+/// - **The object table** has [`ENTRY_WORDS`] words per arena index `i`:
+///   the reference to the object (`enc_ref(i, generation)`), its shape id
+///   with [`ARRAY_BIT`] for an array, the byte offset of its slot 0 in the
+///   slot store (0 when it has no slots), and its slot count. A cell that is
+///   not an object has a zero entry. The entry is rewritten from the object
+///   whenever its shape or slots change (`Heap::sync_entry`); an object's
+///   kind changes only from plain to host (`Vm::into_host_object`), never
+///   to or from an array, so the array bit stays right.
+///
+/// The JIT's host hands the two to compiled code as LIR regions 1 and 2
+/// ([`Heap::prop_regions`]). Compiled code only writes slot values there,
+/// never an entry, a count or a base.
+#[derive(Debug, Default)]
+pub struct PropStore {
+    table: Vec<u64>,
+    slots: Vec<u64>,
 }
 
 /// A declarative environment (`spec::Class::Env`).
@@ -343,6 +400,8 @@ pub struct Heap {
     byte_limit: u64,
     /// Whether [`RESERVE_BYTES`] past the limit may be used now.
     reserve_open: bool,
+    /// The objects' slots and the object table.
+    props: PropStore,
 }
 
 /// The bytes a new cell counts for.
@@ -356,9 +415,7 @@ fn cell_bytes(cell: &Cell) -> u64 {
                 len.saturating_mul(2)
             }
         }
-        Cell::Object(o) => u64::try_from(o.slots.len())
-            .unwrap_or(u64::MAX)
-            .saturating_mul(8),
+        Cell::Object(o) => u64::try_from(o.len).unwrap_or(u64::MAX).saturating_mul(8),
         Cell::Env(e) => u64::try_from(e.slots.len())
             .unwrap_or(u64::MAX)
             .saturating_mul(8),
@@ -388,6 +445,177 @@ impl Heap {
             bytes: 0,
             byte_limit: u64::MAX,
             reserve_open: false,
+            props: PropStore::default(),
+        }
+    }
+
+    /// The object table and the slot store, as compiled code sees them
+    /// (LIR regions 1 and 2, `clazel-jit`'s `front::propspec`). Compiled
+    /// code may write slot values into the store; it must write only value
+    /// bits there (a slot that is not one reads as a corrupt heap).
+    pub fn prop_regions(&mut self) -> (&mut [u64], &mut [u64]) {
+        (&mut self.props.table, &mut self.props.slots)
+    }
+
+    /// Rewrites the object-table entry of the object `v` refers to from the
+    /// object ([`PropStore`]).
+    fn sync_entry(&mut self, v: Value) -> Result<(), HeapError> {
+        let r = v.as_ref().ok_or(HeapError::Corrupt)?;
+        let o = self.obj(v).ok_or(HeapError::Corrupt)?;
+        let shape = u64::from(o.shape.0)
+            | if matches!(o.kind, ObjKind::Array) {
+                ARRAY_BIT
+            } else {
+                0
+            };
+        let off = if o.len == 0 {
+            0
+        } else {
+            u64::try_from(o.base)
+                .ok()
+                .and_then(|b| b.checked_mul(8))
+                .ok_or(HeapError::Full)?
+        };
+        let len = u64::try_from(o.len).map_err(|_| HeapError::Full)?;
+        let at = usize::try_from(r.index)
+            .ok()
+            .and_then(|i| i.checked_mul(ENTRY_WORDS))
+            .ok_or(HeapError::Full)?;
+        let end = at.checked_add(ENTRY_WORDS).ok_or(HeapError::Full)?;
+        if self.props.table.len() < end {
+            self.props.table.resize(end, 0);
+        }
+        let e = self
+            .props
+            .table
+            .get_mut(at..end)
+            .ok_or(HeapError::Corrupt)?;
+        e.copy_from_slice(&[v.bits(), shape, off, len]);
+        Ok(())
+    }
+
+    /// The value in slot `i` of the object `o`.
+    fn slot_of(&self, o: &Obj, i: usize) -> Option<Value> {
+        if i >= o.len {
+            return None;
+        }
+        Value::from_bits(*self.props.slots.get(o.base.checked_add(i)?)?)
+    }
+
+    /// The values in the slots of the object `o`, in order (`None` if one
+    /// is not a value: a corrupt heap).
+    fn slots_of(&self, o: &Obj) -> Option<Vec<Value>> {
+        let end = o.base.checked_add(o.len)?;
+        self.props
+            .slots
+            .get(o.base..end)?
+            .iter()
+            .map(|&b| Value::from_bits(b))
+            .collect()
+    }
+
+    /// Replaces the slots of the object `v` refers to by `vals`, with the
+    /// shape `shape`, and rewrites its entry.
+    fn set_slots(&mut self, v: Value, shape: ShapeId, vals: &[Value]) -> Result<(), HeapError> {
+        let o = self.obj(v).ok_or(HeapError::Corrupt)?;
+        let (mut base, mut cap) = (o.base, o.cap);
+        if vals.len() > cap {
+            base = self.props.slots.len();
+            cap = vals.len();
+            let end = base.checked_add(cap).ok_or(HeapError::Full)?;
+            self.props.slots.resize(end, Value::UNDEFINED.bits());
+        }
+        let end = base.checked_add(vals.len()).ok_or(HeapError::Full)?;
+        let dst = self
+            .props
+            .slots
+            .get_mut(base..end)
+            .ok_or(HeapError::Corrupt)?;
+        for (d, x) in dst.iter_mut().zip(vals) {
+            *d = x.bits();
+        }
+        let o = self.obj_mut(v).ok_or(HeapError::Corrupt)?;
+        o.shape = shape;
+        o.base = base;
+        o.cap = cap;
+        o.len = vals.len();
+        self.sync_entry(v)
+    }
+
+    /// Appends a slot holding `value` to the object `v` refers to, with the
+    /// shape `shape`: its slots move to a reservation twice as large when
+    /// they are full.
+    fn push_slot(&mut self, v: Value, shape: ShapeId, value: Value) -> Result<(), HeapError> {
+        let o = self.obj(v).ok_or(HeapError::Corrupt)?;
+        let (mut base, len, mut cap) = (o.base, o.len, o.cap);
+        if len == cap {
+            let new_cap = cap.checked_mul(2).ok_or(HeapError::Full)?.max(4);
+            let new_base = self.props.slots.len();
+            let old_end = base.checked_add(len).ok_or(HeapError::Corrupt)?;
+            if old_end > new_base {
+                return Err(HeapError::Corrupt);
+            }
+            self.props.slots.extend_from_within(base..old_end);
+            let end = new_base.checked_add(new_cap).ok_or(HeapError::Full)?;
+            self.props.slots.resize(end, Value::UNDEFINED.bits());
+            base = new_base;
+            cap = new_cap;
+        }
+        let at = base.checked_add(len).ok_or(HeapError::Full)?;
+        let d = self.props.slots.get_mut(at).ok_or(HeapError::Corrupt)?;
+        *d = value.bits();
+        let o = self.obj_mut(v).ok_or(HeapError::Corrupt)?;
+        o.shape = shape;
+        o.base = base;
+        o.cap = cap;
+        o.len = len.checked_add(1).ok_or(HeapError::Full)?;
+        self.sync_entry(v)
+    }
+
+    /// An inline-cache hit for a get (`spec::ic_hit`): the value in `slot`
+    /// of the object `v` refers to, if its shape is `shape`; `None` for a
+    /// miss. Shape id 0 never hits.
+    #[must_use]
+    pub fn cached_get(&self, v: Value, shape: u32, slot: u32) -> Option<Value> {
+        if shape == 0 {
+            return None;
+        }
+        let o = self.obj(v)?;
+        if o.shape.0 != shape {
+            return None;
+        }
+        self.slot_of(o, usize::try_from(slot).ok()?)
+    }
+
+    /// An inline-cache hit for a set: stores `value` in `slot` of the object
+    /// `v` refers to and returns true if its shape is `shape` and it is not
+    /// an array (an array's `length` is not an ordinary data property,
+    /// §10.4.2.4†); false for a miss.
+    pub fn cached_set(&mut self, v: Value, shape: u32, slot: u32, value: Value) -> bool {
+        if shape == 0 {
+            return false;
+        }
+        let Some(o) = self.obj(v) else {
+            return false;
+        };
+        if o.shape.0 != shape || matches!(o.kind, ObjKind::Array) {
+            return false;
+        }
+        let Ok(i) = usize::try_from(slot) else {
+            return false;
+        };
+        if i >= o.len {
+            return false;
+        }
+        let Some(at) = o.base.checked_add(i) else {
+            return false;
+        };
+        match self.props.slots.get_mut(at) {
+            Some(d) => {
+                *d = value.bits();
+                true
+            }
+            None => false,
         }
     }
 
@@ -530,13 +758,17 @@ impl Heap {
     /// # Errors
     /// [`HeapError::Full`] if the arena is full.
     pub fn new_object(&mut self, proto: Value, kind: ObjKind) -> Result<Value, HeapError> {
-        self.alloc(Cell::Object(Obj {
+        let v = self.alloc(Cell::Object(Obj {
             shape: ROOT,
-            slots: Vec::new(),
+            base: 0,
+            len: 0,
+            cap: 0,
             proto,
             kind,
             extensible: true,
-        }))
+        }))?;
+        self.sync_entry(v)?;
+        Ok(v)
     }
 
     /// Allocates an Array exotic object whose `length` is `len`: the
@@ -561,7 +793,7 @@ impl Heap {
             return None;
         }
         let (slot, attrs) = self.shapes.lookup(o.shape, self.length_key)?;
-        let v = o.slots.get(usize::try_from(slot).ok()?).copied()?;
+        let v = self.slot_of(o, usize::try_from(slot).ok()?)?;
         let d = crate::numeric::num(v)?.to_f64();
         let n = d as u32;
         (f64::from(n) == d).then_some((n, attrs.0 & Attrs::WRITABLE != 0))
@@ -610,7 +842,7 @@ impl Heap {
         if !props.iter().any(|(k, _, _)| keys.contains(k)) {
             return Ok(());
         }
-        let old_slots = o.slots.clone();
+        let old_slots = self.slots_of(o).ok_or(HeapError::Corrupt)?;
         let mut shape = ROOT;
         let mut slots: Vec<Value> = Vec::with_capacity(props.len());
         for (k, slot, a) in props {
@@ -629,10 +861,7 @@ impl Heap {
             shape = next;
             slots.push(v);
         }
-        let o = self.obj_mut(obj).ok_or(HeapError::Corrupt)?;
-        o.shape = shape;
-        o.slots = slots;
-        Ok(())
+        self.set_slots(obj, shape, &slots)
     }
 
     /// The live cell a value refers to.
@@ -865,7 +1094,7 @@ impl Heap {
     #[must_use]
     pub fn slot(&self, holder: Value, slot: u32) -> Option<Value> {
         let i = usize::try_from(slot).ok()?;
-        self.obj(holder)?.slots.get(i).copied()
+        self.slot_of(self.obj(holder)?, i)
     }
 
     /// Whether the shape is a dictionary shape, which an inline cache does not
@@ -896,14 +1125,12 @@ impl Heap {
         }
         self.charge(PROPERTY_BYTES)?;
         let (next, slot) = self.shapes.add_property(shape, key, attrs)?;
-        let o = self.obj_mut(obj).ok_or(HeapError::Corrupt)?;
+        let o = self.obj(obj).ok_or(HeapError::Corrupt)?;
         let i = usize::try_from(slot).map_err(|_| HeapError::Full)?;
-        if o.slots.len() != i {
+        if o.len != i {
             return Err(HeapError::Corrupt);
         }
-        o.slots.push(value);
-        o.shape = next;
-        Ok(())
+        self.push_slot(obj, next, value)
     }
 
     /// Stores into a slot of an object.
@@ -912,11 +1139,13 @@ impl Heap {
     /// [`HeapError::Corrupt`] if there is no such slot.
     pub fn set_slot(&mut self, obj: Value, slot: u32, value: Value) -> Result<(), HeapError> {
         let i = usize::try_from(slot).map_err(|_| HeapError::Corrupt)?;
-        let s = self
-            .obj_mut(obj)
-            .and_then(|o| o.slots.get_mut(i))
-            .ok_or(HeapError::Corrupt)?;
-        *s = value;
+        let o = self.obj(obj).ok_or(HeapError::Corrupt)?;
+        if i >= o.len {
+            return Err(HeapError::Corrupt);
+        }
+        let at = o.base.checked_add(i).ok_or(HeapError::Corrupt)?;
+        let s = self.props.slots.get_mut(at).ok_or(HeapError::Corrupt)?;
+        *s = value.bits();
         Ok(())
     }
 
@@ -933,11 +1162,7 @@ impl Heap {
         let mut indices: Vec<(u32, Key, Attrs, Value)> = Vec::new();
         let mut names: Vec<(Key, Attrs, Value)> = Vec::new();
         for (k, slot, a) in self.shapes.properties(o.shape) {
-            let Some(v) = usize::try_from(slot)
-                .ok()
-                .and_then(|i| o.slots.get(i))
-                .copied()
-            else {
+            let Some(v) = usize::try_from(slot).ok().and_then(|i| self.slot_of(o, i)) else {
                 continue;
             };
             if Self::key_symbol(k).is_some() {
@@ -969,8 +1194,7 @@ impl Heap {
             .filter_map(|(k, slot, a)| {
                 let v = usize::try_from(slot)
                     .ok()
-                    .and_then(|i| o.slots.get(i))
-                    .copied()?;
+                    .and_then(|i| self.slot_of(o, i))?;
                 Some((k, a, v))
             })
             .collect()
@@ -1006,7 +1230,7 @@ impl Heap {
         }
         self.set_slot(obj, slot, value)?;
         self.obj_mut(obj).ok_or(HeapError::Corrupt)?.shape = shape;
-        Ok(())
+        self.sync_entry(obj)
     }
 
     /// Changes the `[[Prototype]]` of an object (no cycle check: the callers
@@ -1098,7 +1322,7 @@ mod tests {
         let k = h.intern_str("k")?;
         h.define(x, k, Value::TRUE, Attrs::ALL)?;
         h.define(y, k, Value::FALSE, Attrs::ALL)?;
-        assert_eq!(h.obj(x).map(|o| o.shape), h.obj(y).map(|o| o.shape));
+        assert_eq!(h.obj(x).map(Obj::shape), h.obj(y).map(Obj::shape));
         Ok(())
     }
 
@@ -1145,7 +1369,7 @@ mod tests {
         let s = h.new_str("abc")?;
         assert!(h.is_string(s));
         assert!(!h.is_object(s));
-        assert_eq!(h.obj(Value::int32(1)).map(|o| o.shape), None);
+        assert_eq!(h.obj(Value::int32(1)).map(Obj::shape), None);
         Ok(())
     }
 }

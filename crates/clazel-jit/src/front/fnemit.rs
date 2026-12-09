@@ -583,6 +583,7 @@ fn lower_jump(jf: bool, cond: u32, lbl: usize, h: u32, pc: u32) -> Option<Node> 
 const H_ADD: u32 = 0;
 const H_SUB: u32 = 1;
 const H_MUL: u32 = 2;
+const H_DIV: u32 = 3;
 const H_NEG: u32 = 6;
 const H_INC: u32 = 7;
 const H_DEC: u32 = 8;
@@ -600,6 +601,8 @@ const H_GE: u32 = 19;
 const H_STRICTEQ: u32 = 20;
 const H_NOT: u32 = 22;
 const H_TOBOOLEAN: u32 = 25;
+const H_GETPROP: u32 = 28;
+const H_SETPROP: u32 = 29;
 
 // ----------------------------------------------------------------------------
 // `fnspec`: one op, starts, the body.
@@ -673,9 +676,16 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
             v.extend(nullish_rest(true, lbl));
             Some(chain(v))
         }
-        Instr::Add { dst, a, b } => lower_arith(0, dst, a, b, H_ADD, pc),
-        Instr::Sub { dst, a, b } => lower_arith(1, dst, a, b, H_SUB, pc),
-        Instr::Mul { dst, a, b } => lower_arith(2, dst, a, b, H_MUL, pc),
+        Instr::Add { dst, a, b } => {
+            lower_dbl(FBin::Add, dst, a, b, lower_arith(0, dst, a, b, H_ADD, pc)?)
+        }
+        Instr::Sub { dst, a, b } => {
+            lower_dbl(FBin::Sub, dst, a, b, lower_arith(1, dst, a, b, H_SUB, pc)?)
+        }
+        Instr::Mul { dst, a, b } => {
+            lower_dbl(FBin::Mul, dst, a, b, lower_arith(2, dst, a, b, H_MUL, pc)?)
+        }
+        Instr::Div { dst, a, b } => lower_dbl(FBin::Div, dst, a, b, chain(exit_ins(H_DIV, pc))),
         Instr::Lt { dst, a, b } => lower_bin(cmp_val(0), dst, a, b, H_LT, pc),
         Instr::Le { dst, a, b } => lower_bin(cmp_val(1), dst, a, b, H_LE, pc),
         Instr::Gt { dst, a, b } => lower_bin(cmp_val(2), dst, a, b, H_GT, pc),
@@ -695,26 +705,159 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
         Instr::Not { dst, src } => lower_un(tr_guard(), not_val(), dst, src, H_NOT, pc),
         Instr::JumpIfTrue { cond, .. } => lower_jump(false, cond, lbl, H_TOBOOLEAN, pc),
         Instr::JumpIfFalse { cond, .. } => lower_jump(true, cond, lbl, H_TOBOOLEAN, pc),
+        Instr::GetProp { dst, obj, ic, .. } => lower_get_prop(dst, obj, ic, pc),
+        Instr::SetProp { obj, val, ic, .. } => lower_set_prop(obj, val, ic, pc),
         _ => None,
     }
 }
 
 // ----------------------------------------------------------------------------
-// `fnspec`: the double fast path (modelling choice 14).
+// `proplower`: property access through the inline cache.
 // ----------------------------------------------------------------------------
 
-/// `fnspec::dbl_op`.
-fn dbl_op(i: &Instr) -> Option<(FBin, u32, u32, u32)> {
-    match *i {
-        Instr::Add { dst, a, b } => Some((FBin::Add, dst, a, b)),
-        Instr::Sub { dst, a, b } => Some((FBin::Sub, dst, a, b)),
-        Instr::Mul { dst, a, b } => Some((FBin::Mul, dst, a, b)),
-        Instr::Div { dst, a, b } => Some((FBin::Div, dst, a, b)),
-        _ => None,
-    }
+/// `proplower::index_mask`.
+const INDEX_MASK: u64 = 0xFFFF_FFFF;
+
+/// `proplower::tbl_ld`.
+fn tbl_ld(k: u64) -> Vec<Node> {
+    vec![
+        local_get(2),
+        i64c(k.saturating_mul(8)),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 1,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+        Node::Mem(MemOp::Load {
+            region: 1,
+            ty: MTy::I64,
+        }),
+    ]
 }
 
-/// `fnspec::dbl_test`.
+/// `proplower::ic_ld`.
+fn ic_ld(off: u64) -> Vec<Node> {
+    vec![
+        i64c(off),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 3,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+        Node::Mem(MemOp::Load {
+            region: 3,
+            ty: MTy::I64,
+        }),
+    ]
+}
+
+/// The byte offset of site `ic`'s entry in the cache table.
+fn ic_off(ic: u32) -> u64 {
+    u64::from(ic).saturating_mul(16)
+}
+
+/// `proplower::find_ins`.
+fn find_ins(obj: u32, h: u32) -> Option<Vec<Node>> {
+    let mut v = load_ins(reg_off(obj)?);
+    v.extend([
+        local_tee(1),
+        i64c(INDEX_MASK),
+        bin64(IBin::And),
+        i64c(32),
+        bin64(IBin::Mul),
+        local_tee(2),
+        i64c(24),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 1,
+            size: 8,
+            code: h,
+        }),
+        op(Op::Drop),
+    ]);
+    Some(v)
+}
+
+/// `proplower::hit_ins`, with `ref_test`, `nonempty_test`, `shape_test`,
+/// `slot_test` and, for a set, `plain_test` in turn.
+fn hit_ins(ic: u32, set: bool) -> Vec<Node> {
+    let at = ic_off(ic);
+    let mut v = tbl_ld(0);
+    v.extend([local_get(1), cmp64(ICmp::Eq)]);
+    v.extend(ic_ld(at));
+    v.extend([i64c(0), cmp64(ICmp::Ne), bin32(IBin::And)]);
+    v.extend(tbl_ld(1));
+    v.extend([i64c(INDEX_MASK), bin64(IBin::And)]);
+    v.extend(ic_ld(at));
+    v.extend([cmp64(ICmp::Eq), bin32(IBin::And)]);
+    v.extend(ic_ld(at.saturating_add(8)));
+    v.extend(tbl_ld(3));
+    v.extend([cmp64(ICmp::LtU), bin32(IBin::And)]);
+    if set {
+        v.extend(tbl_ld(1));
+        v.extend([
+            i64c(32),
+            bin64(IBin::ShrU),
+            un(UnOp::I64Eqz),
+            bin32(IBin::And),
+        ]);
+    }
+    v
+}
+
+/// `proplower::slot_addr_ins`.
+fn slot_addr_ins(ic: u32) -> Vec<Node> {
+    let mut v = tbl_ld(2);
+    v.extend(ic_ld(ic_off(ic).saturating_add(8)));
+    v.extend([
+        i64c(8),
+        bin64(IBin::Mul),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 2,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+    ]);
+    v
+}
+
+/// `proplower::lower_get_prop`.
+fn lower_get_prop(dst: u32, obj: u32, ic: u32, pc: u32) -> Option<Node> {
+    let mut p = find_ins(obj, H_GETPROP)?;
+    p.extend(hit_ins(ic, false));
+    let mut val = slot_addr_ins(ic);
+    val.push(Node::Mem(MemOp::Load {
+        region: 2,
+        ty: MTy::I64,
+    }));
+    Some(guarded(
+        p,
+        H_GETPROP,
+        pc,
+        chain(store_ins(reg_off(dst)?, val)),
+    ))
+}
+
+/// `proplower::lower_set_prop`.
+fn lower_set_prop(obj: u32, val: u32, ic: u32, pc: u32) -> Option<Node> {
+    let mut p = find_ins(obj, H_SETPROP)?;
+    p.extend(hit_ins(ic, true));
+    let mut rest = slot_addr_ins(ic);
+    rest.extend(load_ins(reg_off(val)?));
+    rest.push(Node::Mem(MemOp::Store {
+        region: 2,
+        ty: MTy::I64,
+    }));
+    Some(guarded(p, H_SETPROP, pc, chain(rest)))
+}
+
+// ----------------------------------------------------------------------------
+// `lower`: the double fast path (the front end's modelling choice 9).
+// ----------------------------------------------------------------------------
+
+/// `lower::dbl_test`.
 fn dbl_test(x: usize) -> Vec<Node> {
     vec![
         local_get(x),
@@ -722,10 +865,20 @@ fn dbl_test(x: usize) -> Vec<Node> {
         bin64(IBin::ShrU),
         i64c(0xFFF9),
         cmp64(ICmp::LtU),
+        local_get(x),
+        i64c(0x7FFF_FFFF_FFFF_FFFF),
+        bin64(IBin::And),
+        i64c(0x7FF0_0000_0000_0000),
+        cmp64(ICmp::LeU),
+        local_get(x),
+        i64c(CANON_NAN),
+        cmp64(ICmp::Eq),
+        bin32(IBin::Or),
+        bin32(IBin::And),
     ]
 }
 
-/// `fnspec::dbl_val`.
+/// `lower::dbl_val`.
 fn dbl_val(f: FBin) -> Vec<Node> {
     vec![
         local_get(1),
@@ -746,26 +899,53 @@ fn dbl_val(f: FBin) -> Vec<Node> {
     ]
 }
 
-/// `fnspec::dbl_try`.
+/// `lower::dbl_try`.
 fn dbl_try(f: FBin, dst: u32, a: u32, b: u32) -> Option<Node> {
-    let mut store = store_ins(reg_off(dst)?, dbl_val(f));
-    store.push(Node::Br(1));
+    let mut arm = cvt_sel(1);
+    arm.extend(cvt_sel(2));
+    arm.extend(store_ins(reg_off(dst)?, dbl_val(f)));
+    arm.push(Node::Br(1));
     let mut v = operands_ins(a, b)?;
-    v.extend(dbl_test(1));
-    v.extend(dbl_test(2));
-    v.push(bin32(IBin::And));
-    v.push(if_(chain(store), op(Op::Nop)));
+    v.extend(num_test());
+    v.push(if_(chain(arm), op(Op::Nop)));
     Some(chain(v))
 }
 
-/// `fnspec::dbl_code`, with `rest` the op's lowering (`None`: a stop).
-fn dbl_code(i: &Instr, pc: u32, rest: Option<Node>) -> Option<Node> {
-    let (f, dst, a, b) = dbl_op(i)?;
-    let rest = rest.unwrap_or(Node::Exit(STOP_CODE, 0));
-    Some(then(
-        set_local(PC_LOCAL, u64::from(pc)),
-        Node::Block(Box::new(then(dbl_try(f, dst, a, b)?, rest))),
-    ))
+/// `lower::num_test`.
+fn num_test() -> Vec<Node> {
+    let mut v = dbl_test(1);
+    v.extend(tag_test(1));
+    v.push(bin32(IBin::Or));
+    v.extend(dbl_test(2));
+    v.extend(tag_test(2));
+    v.push(bin32(IBin::Or));
+    v.push(bin32(IBin::And));
+    v.extend(tag_test(1));
+    v.extend(tag_test(2));
+    v.push(bin32(IBin::And));
+    v.push(un(UnOp::I32Eqz));
+    v.push(bin32(IBin::And));
+    v
+}
+
+/// `lower::cvt_sel`.
+fn cvt_sel(x: usize) -> Vec<Node> {
+    let mut v = vec![
+        local_get(x),
+        un(UnOp::I32WrapI64),
+        un(UnOp::F64ConvertI32S),
+        un(UnOp::I64ReinterpretF64),
+        local_get(x),
+    ];
+    v.extend(tag_test(x));
+    v.push(op(Op::Select));
+    v.push(local_set(x));
+    v
+}
+
+/// `lower::lower_dbl`.
+fn lower_dbl(f: FBin, dst: u32, a: u32, b: u32, rest: Node) -> Option<Node> {
+    Some(Node::Block(Box::new(then(dbl_try(f, dst, a, b)?, rest))))
 }
 
 /// `fnspec::set_local`.
@@ -896,10 +1076,6 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
         } else {
             None
         };
-        if dbl_op(i).is_some() {
-            // A register out of reach is a stop, as for any other op.
-            return Some(dbl_code(i, pc, lowered).unwrap_or_else(|| stop_ins(pc)));
-        }
         Some(match lowered {
             None => stop_ins(pc),
             Some(l) if straight(i) => l,
@@ -912,7 +1088,6 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
                 && ops.get(p).is_some_and(|i| {
                     let pc = u32::try_from(p).unwrap_or(u32::MAX);
                     is_back_edge(i, pc)
-                        || dbl_op(i).is_some()
                         || (jump_target(i).is_none_or(|t| t > pc)
                             && !matches!(i, Instr::Loop { .. })
                             && lower(i, pc, 0, konst).is_some())

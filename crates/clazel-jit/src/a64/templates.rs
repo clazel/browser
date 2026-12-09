@@ -340,13 +340,22 @@ pub open spec fn fp_instr(o: lir::FBin) -> isa::Instr {
 }
 
 /// `fmov d0, x0; fmov d1, x1; <op> d0, d0, d1; fmov x0, d0`: the `f64`
-/// operator on the bits in `x0` and `x1`, result in `x0`. No refinement of it
-/// is proven ([`crate::spec::is_fop`]).
+/// operator on the bits in `x0` and `x1`, result in `x0`. It refines LIR's
+/// under [`super::spec::fp_is_hw_a64`].
 pub open spec fn fp_mid(o: lir::FBin) -> Seq<isa::Instr> {
     seq![
         isa::Instr::FMovGen { to_fp: true, d: 0, n: x0() },
         isa::Instr::FMovGen { to_fp: true, d: 1, n: x1() },
         fp_instr(o),
+        isa::Instr::FMovGen { to_fp: false, d: x0(), n: 0 },
+    ]
+}
+
+/// `scvtf d0, w0; fmov x0, d0`: `f64.convert_i32_s` of the `i32` in `w0`,
+/// its bits in `x0`. It refines LIR's under [`super::spec::fp_is_hw_a64`].
+pub open spec fn cvt_mid() -> Seq<isa::Instr> {
+    seq![
+        isa::Instr::Scvtf { sf: isa::Width::W32, d: 0, n: x0() },
         isa::Instr::FMovGen { to_fp: false, d: x0(), n: 0 },
     ]
 }
@@ -393,7 +402,7 @@ pub open spec fn un_tmpl(u: lir::UnOp, nl: nat, h: nat) -> Seq<isa::Instr> {
         lir::UnOp::F64ReinterpretI64 => seq![],
         lir::UnOp::I64ReinterpretF64 => seq![],
         lir::UnOp::F64Sqrt => seq![],
-        lir::UnOp::F64ConvertI32S => seq![],
+        lir::UnOp::F64ConvertI32S => shape(seq![(x0(), t)], cvt_mid(), t),
         lir::UnOp::F64ConvertI32U => seq![],
         lir::UnOp::F64ConvertI64S => seq![],
         lir::UnOp::F64ConvertI64U => seq![],

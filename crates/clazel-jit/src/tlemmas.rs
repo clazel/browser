@@ -317,7 +317,13 @@ pub proof fn lemma_tmpl_valid(op: Op, nl: nat, h: nat)
                         assert(false);
                     },
                     lir::UnOp::F64ConvertI32S => {
-                        assert(false);
+                        lemma_shape1(rax(), t, super::templates::cvt_mid(), t);
+                        assert(code =~= seq![
+                            super::templates::load_slot(rax(), t),
+                            super::templates::cvt_mid()[0],
+                            super::templates::cvt_mid()[1],
+                            super::templates::store_slot(t, rax()),
+                        ]);
                     },
                     lir::UnOp::F64ConvertI32U => {
                         assert(false);
