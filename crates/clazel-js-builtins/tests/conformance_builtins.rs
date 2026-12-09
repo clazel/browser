@@ -71,8 +71,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A test's row in the generated table.
-struct Case {
-    path: &'static str,
+pub(crate) struct Case {
+    pub(crate) path: &'static str,
     flags: &'static [&'static str],
     features: &'static [&'static str],
     includes: &'static [&'static str],
@@ -87,6 +87,22 @@ enum Expect {
 }
 
 include!("../../clazel-js-lexer/tests/generated/test262.rs");
+
+/// Every row of the table. This runner is also a module of
+/// `clazel-js-shell`'s `tests/same_as_browser.rs`, which runs it beside the
+/// shell's runner and checks that the two give the same results (phase-7.md
+/// exit criterion 8); that is why this, [`Case`]'s `path`, [`Outcome`] and
+/// [`case_outcome`] are `pub(crate)`.
+pub(crate) fn cases() -> &'static [Case] {
+    TEST262
+}
+
+/// Whether this file is compiled as its own test target, and not as that
+/// module of `clazel-js-shell`'s test: there this file's own tests return at
+/// once, so the suite is not run again by tests that are not that crate's.
+fn compiled_here() -> bool {
+    !module_path!().contains("::")
+}
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../clazel-js-lexer/tests/data/test262/test")
@@ -408,7 +424,7 @@ fn install_harness(vm: &mut Vm, case: &Case) -> Result<(), Abrupt> {
 
 /// What happened to one run of a test.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Outcome {
+pub(crate) enum Outcome {
     Pass,
     /// An expected failure, with its category.
     Xfail(String),
@@ -1052,7 +1068,7 @@ fn not_run(case: &Case) -> Option<String> {
 }
 
 /// One test's outcome, the worst over the runs it asks for.
-fn case_outcome(case: &Case, jit: Option<Mode>) -> Result<Outcome, String> {
+pub(crate) fn case_outcome(case: &Case, jit: Option<Mode>) -> Result<Outcome, String> {
     if let Some(reason) = not_run(case) {
         return Ok(Outcome::Xfail(reason));
     }
@@ -1088,6 +1104,9 @@ fn case_outcome(case: &Case, jit: Option<Mode>) -> Result<Outcome, String> {
 #[test]
 #[cfg_attr(miri, ignore = "reads files and maps executable memory")]
 fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
+    if !compiled_here() {
+        return Ok(());
+    }
     let (mut same, mut pass) = (0usize, 0usize);
     let mut differ: Vec<String> = Vec::new();
     for case in TEST262 {
@@ -1142,6 +1161,9 @@ fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
 #[test]
 #[cfg_attr(miri, ignore = "reads files; Miri runs the other tests")]
 fn test262_through_the_interpreter() -> Result<(), String> {
+    if !compiled_here() {
+        return Ok(());
+    }
     assert_eq!(TREE_SHA256.len(), 64);
     let (mut pass, mut xfail, mut fail) = (0usize, 0usize, 0usize);
     let mut categories: BTreeMap<String, usize> = BTreeMap::new();
@@ -1170,7 +1192,7 @@ fn test262_through_the_interpreter() -> Result<(), String> {
         }
     };
     let jit = jit_from_env();
-    for case in TEST262 {
+    for case in cases() {
         match case_outcome(case, jit)? {
             Outcome::Pass => {
                 pass = pass.saturating_add(1);

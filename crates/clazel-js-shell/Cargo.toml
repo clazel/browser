@@ -1,0 +1,37 @@
+[package]
+name = "clazel-js-shell"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A second embedder of Clazel's JavaScript engine (phase-7.md, \"The engine as a library\"): a command-line host that runs Test262, with its `$262` hooks, and scripts through clazel-js's public API alone. Never shipped in the browser."
+
+# The engine's embedding API and nothing else (`cargo xtask check` enforces
+# that an embedder names no other engine crate; see ENGINE in
+# xtask/src/status.rs).
+[dependencies]
+clazel-js = { path = "../clazel-js" }
+
+# `tests/same_as_browser.rs` runs the browser's own Test262 runner
+# (`clazel-js-builtins`' `tests/conformance_builtins.rs`, which drives the
+# interpreter directly) beside this crate's, to show that the two give the
+# same results. These crates are that runner's, not this crate's: the code
+# above names `clazel-js` only.
+[dev-dependencies]
+clazel-js-builtins = { path = "../clazel-js-builtins", version = "=0.0.0" }
+clazel-js-heap = { path = "../clazel-js-heap", version = "=0.0.0" }
+# The browser's runner can also run the JIT (`CLAZEL_JIT`); this test runs it
+# with the interpreter alone.
+clazel-jit = { path = "../clazel-jit", version = "=0.0.0" }
+clazel-js-syntax = { path = "../clazel-js-syntax", version = "=0.0.0" }
+clazel-js-vm = { path = "../clazel-js-vm", version = "=0.0.0" }
+
+# Verification tier (docs/VERIFICATION.md). Tier 0 and staying there: a test
+# host, whose evidence is the Test262 run it makes and its agreement with the
+# browser's runner (phase-7.md's Crates table).
+[package.metadata.clazel]
+tier = 0
+target-tier = 0
+
+[lints]
+workspace = true
