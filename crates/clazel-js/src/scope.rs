@@ -9,7 +9,7 @@ use clazel_js_builtins::{promise, util};
 use clazel_js_heap::shape::Attrs;
 use clazel_js_heap::string::{JsString, Key as HeapKey};
 use clazel_js_heap::value::{Decoded, Value};
-use clazel_js_syntax::exec::parse;
+use clazel_js_syntax::exec::parse_within;
 use clazel_js_syntax::spec::SourceGoal;
 use clazel_js_vm::compile::{CompileError, compile_script};
 use clazel_js_vm::heap::{HeapError, MAX_PROTO_DEPTH, ObjKind};
@@ -164,10 +164,17 @@ impl<'s> Scope<'s> {
 
     /// A heap operation's failure as this API's error.
     fn heap<T>(&mut self, result: core::result::Result<T, HeapError>) -> Result<T> {
-        result.map_err(|e| match e {
-            HeapError::Full | HeapError::TooLong => Error::OutOfMemory,
-            HeapError::Corrupt => Error::StaleHandle,
-        })
+        match result {
+            Ok(v) => Ok(v),
+            Err(HeapError::Full | HeapError::TooLong) => Err(Error::OutOfMemory),
+            Err(HeapError::Corrupt) => Err(Error::StaleHandle),
+            // phase-7.md 7.19: a chain a page built too long to walk is a
+            // `RangeError`, as it is inside the VM.
+            Err(HeapError::ChainTooLong) => Err(self.throw_error(
+                ErrorKind::RangeError,
+                clazel_js_vm::heap::PROTO_CHAIN_TOO_LONG,
+            )),
+        }
     }
 
     /// Records the error an infallible constructor could not return, for the
@@ -1626,7 +1633,10 @@ impl<'s> Scope<'s> {
         self.check_realm(realm)?;
         // ParseScript (§16.1.5): source text is code points.
         let points: Vec<u32> = source.text().chars().map(u32::from).collect();
-        let ast = match parse(&points, SourceGoal::Script) {
+        // `Limits::nesting_depth` (phase-7.md 7.19) bounds the parse itself,
+        // so the host stack it takes is the embedder's choice too.
+        let limit = usize::try_from(self.state()?.limits.nesting_depth).unwrap_or(usize::MAX);
+        let ast = match parse_within(&points, SourceGoal::Script, limit) {
             Ok(ast) => ast,
             Err(failure) => {
                 let message = match failure {
@@ -1636,13 +1646,6 @@ impl<'s> Scope<'s> {
                 return Err(self.throw_error(ErrorKind::SyntaxError, message));
             }
         };
-        // `Limits::nesting_depth` (phase-7.md 7.19): the parser's own bound
-        // is fixed (`MAX_DEPTH`), so a smaller limit is checked here, on the
-        // height of the tree it built, with the same error.
-        let limit = usize::try_from(self.state()?.limits.nesting_depth).unwrap_or(usize::MAX);
-        if ast_height(&ast) > limit {
-            return Err(self.throw_error(ErrorKind::SyntaxError, "script nested too deeply"));
-        }
         let program = match compile_script(&ast, &points) {
             Ok(program) => program,
             Err(
@@ -1707,27 +1710,4 @@ impl<'s> Scope<'s> {
         // There are no `WeakRef`s, so no target is kept.
         self.check_deferred()
     }
-}
-
-/// The height of a parsed tree: the most nodes on a path from the root to a
-/// leaf, which is what the parser's `MAX_DEPTH` bounds. The parser puts every
-/// child before its parent, so one pass in order sees each child first; no
-/// recursion, so the host stack does not depend on the source.
-fn ast_height(ast: &clazel_js_syntax::ast::Ast) -> usize {
-    let mut heights: Vec<usize> = Vec::with_capacity(ast.nodes.len());
-    for node in &ast.nodes {
-        let below = node
-            .children
-            .iter()
-            .filter_map(|&c| usize::try_from(c).ok().and_then(|c| heights.get(c)))
-            .copied()
-            .max()
-            .unwrap_or(0);
-        heights.push(below.saturating_add(1));
-    }
-    usize::try_from(ast.root)
-        .ok()
-        .and_then(|r| heights.get(r))
-        .copied()
-        .unwrap_or(0)
 }

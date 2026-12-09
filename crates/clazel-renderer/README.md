@@ -64,6 +64,58 @@ it running:
 What is not done: `fetch()` and `XMLHttpRequest` (item 7.16's `Fetch`); a pending
 `requestAnimationFrame` animation is not kept going without another event.
 
+### Limits (item 7.19)
+
+A page's scripts run within these limits, each with its error. They are the
+renderer's choice (`page::scripts::limits` and `loop_limits`; the engine
+fixes none), and every field is named, so a limit the engine adds must be
+chosen there.
+
+| Limit | Value | Past it |
+|---|---|---|
+| Heap (`heap_bytes`) | 512 MiB | `RangeError` ("Out of memory: the heap limit was reached"); the engine's `OutOfMemory` once a page that catches it spends the 64 KiB reserve too, and the page then runs no more script |
+| Value stack (`value_stack_bytes`) | 8 MiB (1 Mi slots) | `RangeError` ("Maximum call stack size exceeded") |
+| Nested native calls (`native_depth`) | 32 | `RangeError` ("Maximum call stack size exceeded") |
+| Source and JSON nesting (`nesting_depth`) | 128 | `SyntaxError` ("script nested too deeply" for a script; `eval`, `Function` and `JSON.parse` give their own message); `RangeError` for `JSON.stringify` |
+| RegExp backtrack stack (`regexp_backtrack_entries`) | 1 Mi entries | `RangeError` ("Maximum regular expression backtracking depth exceeded") |
+| JIT code (`code_bytes`) | 64 MiB | the JIT stops compiling; not an error |
+| Pending timers (`max_timers`) | 65,536 | `RangeError` from `setTimeout` and `setInterval` ("too many active timers") |
+| Queued tasks (`max_tasks`) | 65,536 | the task is refused (`TooManyTasks`) and does not run |
+| Queued microtasks (`max_microtasks`) | 1,048,576 | `RangeError` from `queueMicrotask` |
+| A prototype chain walked (the VM's `MAX_PROTO_DEPTH`, fixed) | 100,000 | `RangeError` ("Maximum prototype chain length exceeded") |
+| Fetches in flight (the kernel's `max_subfetches_at_once`, `max_subfetches_per_document`) | 8 at once, 64 a document | `ScriptFailed`, `StyleFailed` or `FetchFailed` at once; the renderer sends what the page asks, and the kernel bounds it |
+
+**Why the stack limits are these.** The renderer can make no thread once it is
+sandboxed (its seccomp list has no `clone`, phase-7.md 7.0(e)), so the engine parses and
+compiles on the renderer's main thread (`clazel_js::set_inline_parsing`), with
+the platform's stack: 8 MiB on Linux and macOS. In an unoptimised build a
+parse takes up to about 32 KiB of it for each level of `nesting_depth`, and a
+nested native call about 40 KiB; 128 levels and 32 calls fit together, with a
+deep `eval` inside 31 native calls (`crates/clazel/tests/hostile_scripts.rs`
+runs that page). The parse stops at the limit (`clazel-js-syntax`'s
+`parse_within`), so 10^6 nested brackets take no more stack than the limit does. The
+deepest script among the vendored test suites and fixture sites (React's
+TodoMVC bundle) is 55 levels high. Windows' main thread has 1 MiB, which these
+limits do not fit in an unoptimised build: open (a linker `/STACK` for the binary is the likely fix).
+
+**A page that never yields** (`while (true) {}`, `(a+)+b` on a long input, a
+`MutationObserver` that mutates in its callback, a microtask that queues
+itself) is stopped by no limit, as in other engines. Phase-7.md 7.0(g)
+decides it, with nothing added to the renderer. The host notices a renderer
+that leaves what it wrote unanswered for 10 seconds ([`renderers`](src/renderers.rs)
+says how, and where that is wrong: the host cannot see a read, so it probes
+with the tab's size, which a renderer that reads answers with a paint) and
+reports it to the kernel, which shows the "this page stopped responding"
+notice only for a visible tab (`theorem_not_responding`). The user ends the
+renderer (`Host::end_renderer`; the kernel forgets the tab as for any
+exit, and other tabs are not affected) or waits (`Renderers::wait`;
+a page still stuck gets the notice again). `crates/clazel/tests/
+not_responding.rs` runs this with real renderers and GPU processes.
+
+`crates/clazel/tests/hostile_scripts.rs` runs 7.19's hostile pages in real
+sandboxed renderers beside a well-behaved tab, whose log must be the same as
+when it runs alone.
+
 **Events and input** (item 7.14, `clazel-web`'s `scripting::input`): in a page
 that runs scripts, a click `Input` is hit-tested through layout (`Page::
 hit_test`: the deepest element or text node whose client rectangle holds the

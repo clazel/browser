@@ -68,7 +68,7 @@ pub open spec fn user_tabs_open(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns
 /// renderer of its tab: what the user sees of a tab is that domain's.
 pub open spec fn addressed_to(rules: Seq<clazel_psl::spec::Rule>, d: crate::domain::Domain, s: State, s1: State, o: Output) -> bool {
     !(o is Connect || o is Send || o is Close || o is SubConnect || o is SubSend || o is SubClose || o is GpuAllSoftware) && exists|r: Renderer|
-        (s.renderers.contains(r) || s1.renderers.contains(r)) && (if o is Show || o is Paint || o is GpuStopped {
+        (s.renderers.contains(r) || s1.renderers.contains(r)) && (if o is Show || o is Paint || o is GpuStopped || o is NotResponding {
             r.tab == crate::domain::output_id(o)
         } else {
             r.id == crate::domain::output_id(o)
@@ -100,7 +100,7 @@ pub open spec fn run_outputs_for(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFn
 /// the user about a renderer's tab (a `Show`, item 4.12), as opposed to those
 /// addressed to the network shell.
 pub open spec fn renderer_bound(o: Output) -> bool {
-    o is ToRenderer || o is Spawn || o is Kill || o is Show || o is ToGpu || o is Paint || o is GpuStopped
+    o is ToRenderer || o is Spawn || o is Kill || o is Show || o is ToGpu || o is Paint || o is GpuStopped || o is NotResponding
 }
 
 /// The renderer-bound outputs of `out`, in order. Two related runs' outputs
@@ -192,7 +192,7 @@ pub open spec fn step_consistency_statement(rules: Seq<clazel_psl::spec::Rule>, 
 /// that does not is answered with an error to the sender and changes nothing,
 /// like a message that is not a `Navigate`).
 pub open spec fn other_domain_local(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns, d: crate::domain::Domain, s1: State, e: Event) -> bool {
-    &&& (e is FromRenderer || e is FromGpu || e is SubNet || e is GpuExited)
+    &&& (e is FromRenderer || e is FromGpu || e is SubNet || e is GpuExited || e is RendererUnresponsive)
     &&& crate::domain::event_domain(rules, s1, e) matches Some(d2) && d2 != d
     &&& crate::domain::declassified(urls, s1, e) is None
 }

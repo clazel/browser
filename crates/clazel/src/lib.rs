@@ -8,7 +8,6 @@
 //! Item 5.23: GPU processes are `launch::Gpus`, which `with_gpu` turns on; the shell routes.
 //! Item 5.19: sub-fetch connections run on the same Driver, numbered by `clazel_net::SubConns`.
 
-use std::collections::HashMap;
 use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
@@ -17,7 +16,8 @@ use clazel_ipc::frame::codec::payload_length;
 use clazel_kernel::exec::real_urls::{RealFetch, step_real};
 use clazel_kernel::exec::records::{EventRecord, OutputRecord, StateRecord, init_record};
 use clazel_net::{ChainVerifier, Driver, Op, Report, SubConns, read_frames};
-use clazel_renderer::launch::{self, GpuReport, Gpus, Link, describe};
+use clazel_renderer::launch::{self, GpuReport, Gpus};
+use clazel_renderer::renderers::Renderers;
 
 /// What a socket's reader thread reports; the id is the socket's (a GPU process's, its renderer's).
 enum Ev {
@@ -38,7 +38,8 @@ pub struct Host {
     sub: SubConns,
     /// A fixed kernel clock (seconds since 1601) for tests; `None`: wall clock.
     pub clock: Option<u64>,
-    table: HashMap<u64, Link>,
+    /// The renderers (before `gpus`, so dropped first), and phase-7.md 7.0(g)'s notices.
+    pub renderers: Renderers,
     tx: Sender<Ev>,
     rx: Receiver<Ev>,
     command: Box<dyn FnMut(u64) -> Command>,
@@ -64,7 +65,7 @@ impl Host {
             sub: SubConns::default(),
             gpus: Gpus::new(tx.clone(), Ev::Gpu),
             clock: None,
-            table: HashMap::new(),
+            renderers: Renderers::default(),
             tx,
             rx,
             command: Box::new(command),
@@ -87,7 +88,7 @@ impl Host {
 
     /// Live renderers.
     pub fn live(&self) -> usize {
-        self.table.len()
+        self.renderers.ids().len()
     }
 
     fn say(&mut self, line: String) {
@@ -128,7 +129,7 @@ impl Host {
                     }
                 }
                 OutputRecord::ToRenderer { id, bytes } => {
-                    if !self.send(id, &bytes) {
+                    if !self.renderers.send(id, &bytes, &mut self.log) {
                         dead.push((id, "cannot write"));
                     }
                 }
@@ -148,6 +149,7 @@ impl Host {
                 }
                 OutputRecord::Close { conn } => self.net_op(conn, Op::Close, &mut failed),
                 show @ OutputRecord::Show { .. } => self.shown.push(show),
+                OutputRecord::NotResponding { tab } => self.renderers.notice(tab, &mut self.log),
                 // The Sub* outputs are carried out above. Item 5.17c: the kernel answers only
                 // `GpuExited`, `GpuSoftware` and `GpuSiteExit` with the others; this host sends
                 // none yet (no software mode; a GPU process's end is only logged, `Gpus::gone`).
@@ -166,8 +168,7 @@ impl Host {
         }
     }
 
-    /// Give the driver an operation of the kernel; a failure is reported to
-    /// the kernel after its outputs are carried out.
+    /// Give the driver an operation of the kernel; a failure is reported after its outputs.
     fn net_op(&mut self, conn: u64, op: Op, failed: &mut Vec<u64>) {
         let (ok, line) = self.net.apply(conn, op, self.route);
         line.into_iter().for_each(|l| self.say(l));
@@ -183,8 +184,7 @@ impl Host {
         }
     }
 
-    /// The user opens a tab at `url` with a script (`clazel-renderer`'s
-    /// format), committed at once as a user script.
+    /// The user opens a tab at `url` with a script (`clazel-renderer`'s), committed at once.
     pub fn open_tab(&mut self, url: &str, script: &str) {
         let (url, script) = (code_points(url), Some(script.as_bytes().to_vec()));
         self.event(EventRecord::OpenTab { url, script });
@@ -202,8 +202,7 @@ impl Host {
         self.gpus.take_frame(id, slot)
     }
 
-    /// The user navigates tab `tab` to `url`: the kernel asks for the page,
-    /// and the document is what the network serves.
+    /// The user navigates tab `tab` to `url`: the kernel asks the network for the page.
     pub fn navigate_tab(&mut self, tab: u64, url: &str) {
         let url = code_points(url);
         self.event(EventRecord::NavigateTab { tab, url });
@@ -218,31 +217,15 @@ impl Host {
                 let _ = tx.send(Ev::Gone(id, why));
             }
         });
-        self.table.insert(id, link);
+        self.renderers.add(id, link);
         Ok(())
     }
 
-    /// Write a frame to a renderer; false if its socket failed.
-    fn send(&mut self, id: u64, frame: &[u8]) -> bool {
-        let Some(link) = self.table.get_mut(&id) else {
-            return true;
-        };
-        let ok = link.send(frame);
-        self.say(format!("renderer {id} <- {}", describe(frame)));
-        ok
-    }
-
-    /// Close the socket, wait up to `grace` for the process to exit on its
-    /// own, then kill it; report how it ended and what it wrote to stderr. Its GPU process too.
+    /// End a renderer and its GPU process, each given `grace` to exit on its own, and log how.
     fn reap(&mut self, id: u64, why: &str, grace: Duration) {
         let gpu = self.gpus.finish(id, why, grace);
         gpu.into_iter().for_each(|l| self.say(l));
-        let Some(link) = self.table.remove(&id) else {
-            return;
-        };
-        let (status, stderr) = link.finish(grace);
-        let note = launch::note(&stderr);
-        self.say(format!("renderer {id} exited: {why}; {status}{note}"));
+        self.renderers.finish(id, why, grace, &mut self.log);
     }
 
     /// A renderer is gone (or never started): tell the kernel.
@@ -251,17 +234,43 @@ impl Host {
         self.event(EventRecord::RendererExited { id });
     }
 
-    /// Handle one thing a renderer's socket reported, waiting up to `wait`.
-    /// What a renderer the host no longer has sends is dropped.
+    /// 7.0(g): the user's word to end renderer `id`, at once; the kernel is told it exited.
+    pub fn end_renderer(&mut self, id: u64) {
+        if self.renderers.has(id) {
+            self.reap(id, "ended on the user's word", Duration::ZERO);
+            self.event(EventRecord::RendererExited { id });
+        }
+    }
+
+    /// 7.0(g): report each renderer `renderers` says is due, or give the kernel its tab's size.
+    fn check_due(&mut self) {
+        let probe = |id| {
+            let r = self.state.renderers.iter().find(|r| r.id == id)?;
+            let v = self.state.viewports.iter().find(|v| v.tab == r.tab)?;
+            Some(EventRecord::Resize {
+                tab: v.tab,
+                width: v.width,
+                height: v.height,
+                scale: v.scale,
+            })
+        };
+        let report = |id| EventRecord::RendererUnresponsive { id };
+        for e in self.renderers.due(&mut self.log, report, probe) {
+            self.event(e);
+        }
+    }
+
+    /// Handle one thing a socket reported, waiting up to `wait`; a gone renderer's is dropped.
     pub fn pump(&mut self, wait: Duration) -> bool {
+        self.check_due();
         match self.rx.recv_timeout(wait) {
-            Ok(Ev::Frame(id, bytes)) if self.table.contains_key(&id) => {
-                self.say(format!("renderer {id} -> {}", describe(&bytes)));
+            Ok(Ev::Frame(id, bytes)) if self.renderers.read(id, &bytes, &mut self.log) => {
                 self.event(EventRecord::FromRenderer { id, bytes });
             }
-            Ok(Ev::Gone(id, why)) if self.table.contains_key(&id) => self.exit(id, &why),
+            Ok(Ev::Gone(id, why)) if self.renderers.has(id) => self.exit(id, &why),
             Ok(Ev::Net(conn, report)) => self.net_report(conn, report),
             Ok(Ev::Gpu(id, GpuReport::Frame(bytes))) if self.gpus.has(id) => {
+                self.renderers.gpu_sent(id, &bytes, &mut self.log);
                 self.event(EventRecord::FromGpu { id, bytes });
             }
             Ok(Ev::Gpu(id, GpuReport::Pixels(frame))) => self.gpus.keep(id, frame),
@@ -282,17 +291,9 @@ impl Host {
         let end = Instant::now()
             .checked_add(limit)
             .unwrap_or_else(Instant::now);
-        while !self.table.is_empty() && Instant::now() < end {
+        while self.live() > 0 && Instant::now() < end {
             self.pump(Duration::from_millis(100));
         }
-        self.table.is_empty()
-    }
-}
-
-impl Drop for Host {
-    fn drop(&mut self) {
-        for id in self.table.keys().copied().collect::<Vec<_>>() {
-            self.reap(id, "host shutting down", Duration::ZERO);
-        }
+        self.live() == 0
     }
 }

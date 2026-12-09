@@ -121,6 +121,8 @@ pub enum Out {
     GpuStopped(u64, Vec<u32>),
     /// Every later GPU process in software (to the host).
     GpuAllSoftware,
+    /// The tab's page stopped responding: the notice (phase-7.md 7.0(g)).
+    NotResponding(u64),
 }
 
 /// The exec kernel, driven as the host shell would.
@@ -202,6 +204,7 @@ impl Kernel {
                 OutputRecord::SpawnGpuSoftware { id } => Out::SpawnGpuSoftware(id),
                 OutputRecord::GpuStopped { tab, url } => Out::GpuStopped(tab, url),
                 OutputRecord::GpuAllSoftware => Out::GpuAllSoftware,
+                OutputRecord::NotResponding { tab } => Out::NotResponding(tab),
                 OutputRecord::SubConnect {
                     renderer,
                     serial,

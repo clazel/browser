@@ -42,7 +42,8 @@ pub proof fn lemma_local_outputs(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFn
                 crate::domain::output_id(step(rules, urls, fetch, s, Event::FromRenderer { id, bytes }).1[k]) == id
             },
         forall|k: int|
-            0 <= k < step(rules, urls, fetch, s, Event::FromRenderer { id, bytes }).1.len() ==> !(#[trigger] step(rules, urls, fetch, s, Event::FromRenderer { id, bytes }).1[k] is GpuStopped),
+            0 <= k < step(rules, urls, fetch, s, Event::FromRenderer { id, bytes }).1.len() ==> !(#[trigger] step(rules, urls, fetch, s, Event::FromRenderer { id, bytes }).1[k] is GpuStopped)
+                && !(step(rules, urls, fetch, s, Event::FromRenderer { id, bytes }).1[k] is NotResponding),
 {
     crate::unwind_base::lemma_found_contained(s, id);
     let i = find_by_id(s.renderers, id, 0)->Some_0;
@@ -146,6 +147,8 @@ pub proof fn lemma_local_respect(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFn
         crate::subfetch_rel::lemma_local_respect_subnet(rules, urls, fetch, d, s1, s2, e);
     } else if e is GpuExited {
         crate::gpu_rel::lemma_local_respect_gpu_exit(rules, urls, fetch, d, s1, s2, e);
+    } else if e is RendererUnresponsive {
+        crate::notice_rel::lemma_local_respect_unresponsive(rules, urls, fetch, d, s1, s2, e);
     } else {
         lemma_local_respect_renderer(rules, urls, fetch, d, s1, s2, e);
     }
@@ -181,7 +184,7 @@ pub proof fn lemma_local_respect_renderer(rules: Seq<clazel_psl::spec::Rule>, ur
         if crate::noninterference::addressed_to(rules, d, s1, s1b, out1[k]) {
             assert(crate::noninterference::renderer_bound(out1[k]));
             let q = choose|q: Renderer|
-                (s1.renderers.contains(q) || s1b.renderers.contains(q)) && (if out1[k] is Show || out1[k] is Paint || out1[k] is GpuStopped {
+                (s1.renderers.contains(q) || s1b.renderers.contains(q)) && (if out1[k] is Show || out1[k] is Paint || out1[k] is GpuStopped || out1[k] is NotResponding {
                     q.tab == crate::domain::output_id(out1[k])
                 } else {
                     q.id == crate::domain::output_id(out1[k])

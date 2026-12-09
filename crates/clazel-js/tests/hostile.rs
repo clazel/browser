@@ -7,10 +7,12 @@
 //! smaller heap or value stack where the real size would only make the test
 //! slow. Under Miri the inputs are smaller again; each test says how.
 //!
-//! Not here, because the engine does not have them yet (the PR lists them):
-//! a `MutationObserver` that mutates in its callback (no `MutationObserver`),
-//! and a finalizer that resurrects (no `FinalizationRegistry`). The flood of
-//! timers is `clazel-web`'s `tests/hostile.rs`, which has the event loop.
+//! Elsewhere: the flood of timers and a `MutationObserver` that mutates in
+//! its callback are `clazel-web`'s (`tests/hostile.rs`, `tests/bound.rs`),
+//! which has the event loop and the DOM; every page again in a real
+//! sandboxed renderer is `crates/clazel/tests/hostile_scripts.rs`. Not
+//! anywhere yet: a finalizer that resurrects, because the VM has no
+//! `FinalizationRegistry` until it uses the collector (item 7.6).
 
 use std::time::{Duration, Instant};
 
@@ -371,6 +373,56 @@ fn recursion_through_an_embedder_native_is_a_range_error() -> Test {
         )?;
         assert_eq!(r, None);
         assert_eq!(global_string(scope, &realm, "r")?, "RangeError");
+        Ok(())
+    })
+}
+
+/// A prototype chain longer than the VM walks (`Object.create` in a loop,
+/// past `MAX_PROTO_DEPTH`, 100 000): a lookup through it is a `RangeError`
+/// the page can catch, not the engine's internal error (which the embedder
+/// saw as `StaleHandle` before). Under Miri the chain is not built: 10^5
+/// objects take Miri too long, and the limit is a constant.
+#[test]
+#[cfg_attr(miri, ignore = "builds 10^5 objects")]
+fn a_prototype_chain_too_long_to_walk_is_a_range_error() -> Test {
+    let (mut rt, realm) = runtime(Limits::recommended())?;
+    rt.scope(|scope| {
+        let r = outcome(
+            scope,
+            &realm,
+            "var o = {}; for (var i = 0; i < 100001; i++) o = Object.create(o);\n\
+             var r; try { o.x; r = 'read'; } catch (e) { r = e.name; }",
+        )?;
+        assert_eq!(r, None);
+        assert_eq!(global_string(scope, &realm, "r")?, "RangeError");
+        Ok(())
+    })
+}
+
+/// The embedder's `nesting_depth` bounds the source that `eval` and the
+/// `Function` constructor parse too, not only a script's: the parse stops at
+/// the limit, so the host stack it takes is the embedder's choice (the
+/// renderer parses on its main thread, `crates/clazel-renderer/README.md`,
+/// "Limits").
+#[test]
+fn the_embedders_nesting_depth_limits_eval_and_function() -> Test {
+    let (mut rt, realm) = runtime(Limits {
+        nesting_depth: 16,
+        ..Limits::recommended()
+    })?;
+    rt.scope(|scope| {
+        for (code, want) in [
+            ("eval('((((1))))')", "ok"),
+            ("eval('(((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))')", "SyntaxError"),
+            (
+                "new Function('return ((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))')",
+                "SyntaxError",
+            ),
+        ] {
+            let page = format!("var r; try {{ {code}; r = 'ok'; }} catch (e) {{ r = e.name; }}");
+            assert_eq!(outcome(scope, &realm, &page)?, None);
+            assert_eq!(global_string(scope, &realm, "r")?, want, "{code}");
+        }
         Ok(())
     })
 }

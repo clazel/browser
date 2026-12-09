@@ -636,6 +636,38 @@
 //!   [`error_fetch`] (the kernel does not fetch it, as before the lock
 //!   refused it: [`error_unlocked`]), not [`error_bad_url`].
 //!
+//! # A page that stopped responding (phase-7.md 7.0(g))
+//!
+//! - **The host observes, the kernel decides.** The host reports
+//!   [`Event::RendererUnresponsive`] for a renderer that has left what the
+//!   host wrote to it unanswered for the host's time (10 seconds); how the
+//!   host tells is the host's (`clazel_renderer::renderers`).
+//!   The kernel answers with [`Output::NotResponding`] for the renderer's
+//!   tab, the "this page stopped responding" notice with its end and wait
+//!   choices, only if the tab is visible ([`renderer_unresponsive`]).
+//!   Otherwise it does nothing. The step changes no state
+//!   (`theorem_not_responding`).
+//! - **Visible is "the host has sized it".** The kernel has no notion of a
+//!   tab in front: the host gives a tab a content area with
+//!   [`Event::Resize`] ([`tab_visible`]: the tab has a viewport). A tab
+//!   opened without one (a user script, a headless test, a tab the host
+//!   never laid out) is in the background, and its stuck renderer gets no
+//!   notice. A host with several tabs per window, or a minimised window,
+//!   would need an event for which tab is shown; not modelled (listed in
+//!   the README).
+//! - **The notice holds no kernel state.** What the user answers is the
+//!   host's: "end" is the host killing the renderer and reporting
+//!   [`Event::RendererExited`], as for any exit; "wait" restarts the host's
+//!   timer, so a page still stuck is reported again; a renderer that answers
+//!   again, or ends, takes the notice down in the host. None of these
+//!   changes what the kernel decides, so the kernel keeps no record of the
+//!   notice, and the noninterference relation gains no field.
+//! - **Noninterference.** A `RendererUnresponsive` belongs to its renderer's
+//!   domain ([`crate::domain::event_domain`]), as its frames do: a page
+//!   chooses whether it is stuck. It has no declassified part, and its one
+//!   output is addressed by the renderer's tab, so it reaches no other
+//!   domain.
+//!
 //! # The GPU crash policy (phase-5.md item 5.17c)
 //!
 //! The item's four rules over the host's new event `GpuExited` and 5.18's
@@ -1141,6 +1173,13 @@ pub enum Event {
         /// The lock of the renderer whose GPU process it was.
         lock: clazel_origin::spec::Origin,
     },
+    /// Renderer `id` has left what the host wrote to it unanswered for the
+    /// host's time (phase-7.md 7.0(g); the host attaches `id` from the
+    /// channel, as for `FromRenderer`).
+    RendererUnresponsive {
+        /// The renderer.
+        id: nat,
+    },
 }
 
 /// The sandbox policy a process is spawned under.
@@ -1300,6 +1339,14 @@ pub enum Output {
     /// software. Addressed to the host, not to a renderer or tab; given once,
     /// when the kernel's bit is set.
     GpuAllSoftware,
+    /// The page of `tab` stopped responding (phase-7.md 7.0(g)): the host
+    /// shows the notice in the tab, with the choices to end the page or wait,
+    /// and asks the user. Addressed to the user, like `Paint`; `tab` comes
+    /// from the kernel's state.
+    NotResponding {
+        /// The tab.
+        tab: nat,
+    },
 }
 
 /// A document to commit (phase-4.md item 4.12): its content type, its kind
@@ -2405,6 +2452,27 @@ pub open spec fn resize(s: State, tab: nat, v: Viewport) -> (State, Seq<Output>)
                 Output::ToGpu { id: s.renderers[i].id, bytes: gpu_viewport_frame(v) },
             ],
         ),
+    }
+}
+
+/// Phase-7.md 7.0(g): `tab` is visible, the host having given it a content
+/// area ([`Event::Resize`]). See the modelling choices.
+pub open spec fn tab_visible(s: State, tab: nat) -> bool {
+    find_viewport(s.viewports, tab, 0) is Some
+}
+
+/// Phase-7.md 7.0(g): the host reports that renderer `id` stopped
+/// responding. If `id` names a live renderer whose tab is visible, that tab
+/// shows the notice; otherwise nothing. No state changes.
+pub open spec fn renderer_unresponsive(s: State, id: nat) -> (State, Seq<Output>) {
+    match find_by_id(s.renderers, id, 0) {
+        // A renderer that ended meanwhile: ignored.
+        None => (s, seq![]),
+        Some(i) => if tab_visible(s, s.renderers[i].tab) {
+            (s, seq![Output::NotResponding { tab: s.renderers[i].tab }])
+        } else {
+            (s, seq![])
+        },
     }
 }
 
@@ -3793,6 +3861,7 @@ pub open spec fn step(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns, fetch: F
         Event::GpuExited { id } => gpu_exited(rules, s, id),
         Event::GpuSoftware => gpu_software(s),
         Event::GpuSiteExit { lock } => gpu_site_exit(s, crate::domain::domain_of_lock(rules, lock)),
+        Event::RendererUnresponsive { id } => renderer_unresponsive(s, id),
     }
 }
 

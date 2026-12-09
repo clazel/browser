@@ -37,8 +37,11 @@ mod value;
 /// Makes the engine parse and compile on the calling thread, never on a
 /// helper thread of its own, for an embedder that cannot make threads once it
 /// is sandboxed (see `clazel_js_syntax::exec::set_inline`). The calling
-/// thread must have the stack for the deepest source the parser accepts
-/// (`MAX_DEPTH`): the renderer runs on a 256 MiB one.
+/// thread must have the stack for the deepest source the runtime accepts:
+/// the parse, the early errors and the compiler stop at
+/// [`Limits::nesting_depth`], so the embedder chooses that limit for the
+/// stack it has (an unoptimised build takes up to about 32 KiB a level; the
+/// renderer chooses 128 for an 8 MiB main thread).
 pub fn set_inline_parsing(on: bool) {
     clazel_js_syntax::exec::set_inline(on);
 }

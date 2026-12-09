@@ -240,6 +240,16 @@ pub proof fn lemma_kept_step(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns, f
         Event::GpuSoftware | Event::GpuSiteExit { .. } => {
             crate::gpu_rel::lemma_shared_event_consistency(rules, urls, fetch, d, s1, s2, e);
         },
+        // Phase-7.md 7.0(g).
+        Event::RendererUnresponsive { id } => {
+            assert(crate::domain::event_domain(rules, s1, e) is Some);
+            let d2 = crate::domain::event_domain(rules, s1, e)->Some_0;
+            if d2 != d {
+                assert(crate::domain::declassified(urls, s1, e) is None);
+                assert(false);
+            }
+            crate::notice_rel::lemma_d_unresponsive(rules, urls, fetch, d, s1, s2, id);
+        },
         Event::Resize { .. } | Event::Input { .. } => {},
         // Item 5.19.
         Event::SubNet { renderer, serial, hop, input } => {
@@ -335,7 +345,7 @@ pub proof fn lemma_trace_noninterference(rules: Seq<clazel_psl::spec::Rule>, url
                 // A frame of a renderer (or, item 5.18, of a GPU process) that is
                 // not open, or of another domain without a declassified part: the
                 // purged run does nothing.
-                assert(e is FromRenderer || e is FromGpu || e is SubNet || e is GpuExited);
+                assert(e is FromRenderer || e is FromGpu || e is SubNet || e is GpuExited || e is RendererUnresponsive);
                 match crate::domain::event_domain(rules, s1, e) {
                     None => {
                         let id = if e is FromRenderer {
@@ -344,6 +354,8 @@ pub proof fn lemma_trace_noninterference(rules: Seq<clazel_psl::spec::Rule>, url
                             e->FromGpu_id
                         } else if e is GpuExited {
                             e->GpuExited_id
+                        } else if e is RendererUnresponsive {
+                            e->RendererUnresponsive_id
                         } else {
                             e->SubNet_renderer
                         };
@@ -446,6 +458,7 @@ pub open spec fn rename_output(f: spec_fn(nat) -> nat, o: Output) -> Output {
         Output::Paint { tab, url, title, buffer, width, height } => Output::Paint { tab: f(tab), url, title, buffer, width, height },
         Output::GpuStopped { tab, url } => Output::GpuStopped { tab: f(tab), url },
         Output::GpuAllSoftware => Output::GpuAllSoftware,
+        Output::NotResponding { tab } => Output::NotResponding { tab: f(tab) },
         Output::SubConnect { renderer, serial, hop, host, port, tls } => Output::SubConnect { renderer: f(renderer), serial, hop, host, port, tls },
         Output::SubSend { renderer, serial, hop, bytes } => Output::SubSend { renderer: f(renderer), serial, hop, bytes },
         Output::SubClose { renderer, serial, hop } => Output::SubClose { renderer: f(renderer), serial, hop },
@@ -494,7 +507,7 @@ pub proof fn theorem_cookie_noninterference_up_to_ids(rules: Seq<clazel_psl::spe
             Output::Show { .. } => {},
             Output::ToGpu { .. } => {},
             Output::Paint { .. } => {},
-            Output::GpuStopped { .. } | Output::GpuAllSoftware => {},
+            Output::GpuStopped { .. } | Output::GpuAllSoftware | Output::NotResponding { .. } => {},
             Output::SubConnect { .. } | Output::SubSend { .. } | Output::SubClose { .. } => {},
         }
     }

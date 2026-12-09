@@ -601,6 +601,14 @@ pub proof fn ml_resize(s: State, tab: nat, v: Viewport)
 {
 }
 
+/// Phase-7.md 7.0(g): a renderer whose tab has no viewport (a background
+/// tab) shows no notice: what `theorem_not_responding` states of it.
+pub proof fn ml_background_no_notice(s: State, id: nat)
+    ensures
+        find_by_id(s.renderers, id, 0) matches Some(i) && find_viewport(s.viewports, s.renderers[i].tab, 0) == None::<Viewport> ==> renderer_unresponsive(s, id).1.len() == 0,
+{
+}
+
 // ---------------------------------------------------------------------
 // Style sheet fetches (item 5.19).
 // ---------------------------------------------------------------------

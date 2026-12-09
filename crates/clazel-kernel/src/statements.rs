@@ -52,7 +52,7 @@ pub open spec fn reply_only_to_sender_statement(rules: Seq<clazel_psl::spec::Rul
             Output::Show { tab: x, .. } => exists|i: int| 0 <= i < s.renderers.len() && s.renderers[i].id == id && s.renderers[i].tab == x,
             Output::ToGpu { id: x, .. } => x == s.next_id && out.contains(Output::Spawn { id: x, policy: Policy::Gpu }),
             Output::Paint { .. } => false,
-            Output::GpuStopped { .. } | Output::GpuAllSoftware => false,
+            Output::GpuStopped { .. } | Output::GpuAllSoftware | Output::NotResponding { .. } => false,
             // Item 5.19: a `FetchStyle`'s sub-fetch is the sender's.
             Output::SubConnect { renderer: x, .. } => x == id,
             Output::SubSend { renderer: x, .. } => x == id,
@@ -244,7 +244,7 @@ pub open spec fn net_only_to_tab_statement(rules: Seq<clazel_psl::spec::Rule>, u
                 Output::Show { .. } => false,
                 Output::ToGpu { id: x, .. } => x == s.next_id && out.contains(Output::Spawn { id: x, policy: Policy::Gpu }),
                 Output::Paint { .. } => false,
-                Output::GpuStopped { .. } | Output::GpuAllSoftware => false,
+                Output::GpuStopped { .. } | Output::GpuAllSoftware | Output::NotResponding { .. } => false,
                 Output::SubConnect { .. } | Output::SubSend { .. } | Output::SubClose { .. } => false,
             },
     }
@@ -1253,6 +1253,29 @@ pub open spec fn javascript_refused_statement(rules: Seq<clazel_psl::spec::Rule>
     (urls.is_javascript)(url) ==> {
         &&& step(rules, urls, fetch, s, Event::OpenTab { url, script }) == (s, seq![])
         &&& navigate_tab(urls, s, tab, url, doc) == (s, seq![])
+    }
+}
+
+// ---------------------------------------------------------------------
+// A page that stopped responding (phase-7.md 7.0(g)).
+// ---------------------------------------------------------------------
+
+/// `theorem_not_responding` (7.0(g)): the host's report that renderer `id`
+/// stopped responding changes no state, and its outputs are exactly the
+/// notice for the renderer's tab if that tab is visible (the host has sized
+/// it), and nothing otherwise: nothing for a background tab, nothing for an
+/// id that names no live renderer, and never a `Kill` (only the user ends a
+/// page).
+pub open spec fn not_responding_statement(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns, fetch: FetchFns, s: State, id: nat) -> bool {
+    let (s1, out) = step(rules, urls, fetch, s, Event::RendererUnresponsive { id });
+    &&& s1 == s
+    &&& out == match find_by_id(s.renderers, id, 0) {
+        Some(i) => if find_viewport(s.viewports, s.renderers[i].tab, 0) is Some {
+            seq![Output::NotResponding { tab: s.renderers[i].tab }]
+        } else {
+            seq![]
+        },
+        None => seq![],
     }
 }
 

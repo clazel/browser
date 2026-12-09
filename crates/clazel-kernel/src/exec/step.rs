@@ -1932,6 +1932,7 @@ pub fn step_exec<U: UrlFnsExec, F: FetchFnsExec>(urls: &U, fetch: &F, s: StateRe
         EventRecord::GpuExited { id } => super::gpu::gpu_exited_exec(s, *id),
         EventRecord::GpuSoftware => super::gpu::gpu_software_exec(s),
         EventRecord::GpuSiteExit { lock } => super::gpu::gpu_site_exit_lock_exec(s, lock),
+        EventRecord::RendererUnresponsive { id } => super::surfaces::renderer_unresponsive_exec(s, *id),
     };
     proof {
         clazel_cookie::storage::exec::lemma_jar_view_in_range(out.0.jar@);

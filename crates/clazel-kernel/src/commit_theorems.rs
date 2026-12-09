@@ -544,7 +544,8 @@ proof fn lemma_step_sent(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns, fetch
             lemma_all_prefix(s.renderers, o, out);
             crate::gpu_theorems::theorem_gpu_exit_contained(rules, urls, fetch, s, id);
         },
-        Event::GpuSoftware | Event::GpuSiteExit { .. } => {
+        // 7.0(g): a notice, and the renderers are unchanged.
+        Event::GpuSoftware | Event::GpuSiteExit { .. } | Event::RendererUnresponsive { .. } => {
             lemma_all_prefix(s.renderers, o, out);
         },
         Event::Resize { .. } | Event::Input { .. } | Event::SubNet { .. } => {
