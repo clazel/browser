@@ -624,6 +624,43 @@ comparisons, bitwise ops, truthiness, moves, constants, forward jumps). New:
   returns inside compiled code, loops inside compiled code, and entry
   without copying the frame (the value type's layout is not fixed).
 
+*Status (2026-12-09, fourth slice): loops run in compiled code.*
+- `fnspec`'s layout (modelling choice 10, spec committed first) wraps the
+  body in one LIR `loop`. A `Loop` back-edge sets the resume index to its
+  target's and branches to it while a fuel local is non-zero; with no fuel
+  it is a stop, and the interpreter's `Loop` runs. Other backward jumps stay
+  stops. Every run of compiled code still ends.
+- The host enters with the smaller of `jitrt::FUEL_PER_ENTRY` (2^16) and the
+  VM's step budget, and none when the `Terminator` is set; `clazel-js-vm`'s
+  `Tier` now reports the back-edges taken, which the VM charges to its budget
+  and tiering counter as its own `Loop` would. So the step budget ends a run
+  at the same point in every mode, and a `Terminator` stops an endless loop
+  in compiled code within one entry's fuel (phase-7.md exit criterion 8, JIT
+  half: `tests/jit_run.rs`, `a_terminator_stops_an_endless_loop_in_compiled_code`).
+- Test262 (8637 tests locally, macOS arm64): the same outcome three ways, no
+  fault. **Not proven:** the layout's statement, as before.
+
+*Status (2026-12-09, fifth slice): `f64` arithmetic runs in compiled code.*
+- **Back ends (J.9):** `f64.add`, `sub`, `mul`, `div` have a template on both
+  instruction sets (`movq`/`addsd`/`movq`, `fmov`/`fadd`/`fmov`). The
+  emitters are proven equal to them and the validators proven to accept
+  every blob using them. **Their refinement is not proven, and cannot be
+  against today's LIR:** LIR's `f64_add` is one uninterpreted function for
+  both instruction sets (`clazel-lir` modelling choice 6), and x86-64's
+  and A64's NaN results differ (the default NaN's sign), so no single
+  function is refined by both. `emit_cf_blob` now promises the refinement
+  only for programs without them (`cfspec::refined`). The fix is a LIR whose
+  NaN results are nondeterministic, as Wasm's are (§4.3.3 `nans`), with the
+  relation up to the NaN's bits.
+- **Front end (J.10):** `fnspec`'s modelling choice 14, spec first: `Add`,
+  `Sub`, `Mul` and `Div` take an `f64` fast path when both operands are
+  doubles (canonicalizing a NaN result), in the whole-function layout, so
+  the per-op proofs stand untouched; stated and tested, not proven. That
+  the path computes `Number::add` and the rest needs a relation between
+  LIR's uninterpreted `f64_add` and the semantics' `f64_add_finite`, an
+  axiom this crate does not add. Mixed int32 and double operands still
+  exit.
+
 ### J.11 Code cache, memory bounds, measurement, hostile pages (M)
 
 - Bound the code bytes per renderer. When the cache is full, evict and fall

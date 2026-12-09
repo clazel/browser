@@ -270,7 +270,8 @@ pub enum Flow {
 /// if it has no translation. This is LIR's typing for the void subset, plus
 /// the frame limit.
 ///
-/// - A straight-line instruction: [`op_ok`].
+/// - A straight-line instruction: [`cop_ok`] (an `f64` arithmetic
+///   instruction has a template, but no refinement: see [`refined`]).
 /// - A memory instruction: the frame holds the stack, its operands exist, the
 ///   region is in the table (16 regions), and a `bounds_check` size is 1 to 8.
 /// - `then`: the second runs at the height the first leaves. After a first
@@ -286,7 +287,7 @@ pub open spec fn cf_flow(n: Node, nl: nat, h: nat, depth: nat) -> Option<Flow>
     decreases n,
 {
     match n {
-        Node::Op(o) => if op_ok(o, nl, h) {
+        Node::Op(o) => if cop_ok(o, nl, h) {
             Some(Flow::Falls(height_after_op(o, h)))
         } else {
             None
@@ -413,6 +414,26 @@ pub open spec fn templated(n: Node) -> bool
 // ============================================================================
 // Section: the state relation with a base, and the region table
 // ============================================================================
+
+/// Every straight-line instruction of `n` is one whose template is proven to
+/// refine it: none is `f64` arithmetic ([`is_fop`]). The refinement
+/// statements of the control-flow back ends are about such programs only.
+pub open spec fn refined(n: Node) -> bool
+    decreases n,
+{
+    match n {
+        Node::Op(o) => !is_fop(o),
+        Node::Mem(_) => true,
+        Node::Then(a, b) => refined(*a) && refined(*b),
+        Node::Block(b) => refined(*b),
+        Node::Loop(b) => refined(*b),
+        Node::If(t, e) => refined(*t) && refined(*e),
+        Node::Br(_) => true,
+        Node::BrIf(_) => true,
+        Node::BrTable(_, _) => true,
+        Node::Exit(_, _) => true,
+    }
+}
 
 /// The context's region table holds LIR's layout: at most 16 regions, and for
 /// each, `base` at `r15 + 16 k` and `bound` at `r15 + 16 k + 8`, as 64-bit

@@ -33,23 +33,36 @@
 //!    label the per-op lowering takes. The innermost block holds the
 //!    **dispatch**: a `br_table` on the resume index ([`dispatch`]), so that
 //!    entering the body with resume index `i` runs segment `i`.
-//! 10. **Compiled code never jumps backward.** A jump whose target is not
-//!     after it (and `Loop`, which also reads the termination flag) is not
-//!     compiled: it is a *stop* ([`stop_code_of`]), an exit that the host
-//!     answers by running that op in the interpreter, which then re-enters at
-//!     the target, a start. So the body has no `loop`, every run of it ends,
-//!     and the termination check of `Loop` stays the interpreter's (a later
-//!     slice compiles loops). An op this crate does not lower
-//!     ([`super::lower::lowered`]) is a stop too, and so is a handler op,
-//!     whose lowering would be its exit and nothing else.
+//! 10. **Compiled code jumps backward only at a `Loop` back-edge, and only
+//!     while it has fuel.** The whole body is one LIR `loop` ([`fn_body`]).
+//!     A `Loop` op whose target is not after it is compiled as a *back-edge*
+//!     ([`back_edge`]): if the fuel local ([`fuel_local`]) is zero it is a
+//!     stop at the `Loop` op itself; otherwise it takes one from the fuel,
+//!     sets the resume index to the target's ([`resume_index`]) and branches
+//!     to the body's loop ([`loop_label`]), whose dispatch then runs the
+//!     target's segment. Every other backward jump is a stop ([`stop_code_of`]),
+//!     an exit that the host answers by running that op in the interpreter,
+//!     which then re-enters at the target, a start. So every run of the body
+//!     ends: it takes at most as many back-edges as the fuel it was entered
+//!     with, and between two of them it only moves forward. The host enters
+//!     with no more fuel than the interpreter's own step budget allows, and
+//!     with none when the termination flag is set; it charges the back-edges
+//!     the code took to the function's counter and the budget, as the
+//!     interpreter's `Loop` would have, and the `Loop` the code stops at runs
+//!     in the interpreter, which checks the flag there (phase-7.md, "Limits
+//!     and stopping"). An op this crate does not lower
+//!     ([`super::lower::lowered`]) is a stop, and so is a handler op, whose
+//!     lowering would be its exit and nothing else.
 //! 11. **The host learns where the code stopped from local 4.** Every op
 //!     that is not [`straight`] first sets local [`pc_local`] to its own
 //!     `pc` (an `i64`). Whatever exit it then takes (its handler's, or a
 //!     stop), the host reads the `pc` there and runs that op in the
 //!     interpreter: an exit's own operand (modelling choice 7) is at a stack
 //!     height only the compiler knows, so it is not used. So a function has
-//!     [`fn_nlocals`] locals: [`super::spec::nlocals`]'s four, the `pc`, and
-//!     the resume index (local [`resume_local`]), which only the host writes.
+//!     [`fn_nlocals`] locals: [`super::spec::nlocals`]'s four, the `pc`, the
+//!     resume index (local [`resume_local`]), which the host writes and a
+//!     back-edge sets, and the fuel (local [`fuel_local`], modelling choice
+//!     10), which the host writes and a back-edge decrements.
 //! 12. **Exit types are erased.** The executable instruction type
 //!     ([`crate::cfspec::Node`]) gives every operand of an `exit` the type
 //!     `i64`, where [`super::lower::exit_ins`] says `i32`. LIR's `eval` reads
@@ -61,6 +74,21 @@
 //!     [`bad_resume_code`]. Neither is a handler's index (those are below
 //!     105). A failed bounds check exits with
 //!     [`super::lower::bounds_code`], which under the relation never happens.
+//! 14. **Two doubles take an `f64` fast path, in the layout.** `Add`, `Sub`,
+//!     `Mul` and `Div` ([`dbl_op`]) first test whether both operands are
+//!     doubles (their tag, `v >> 48`, is below the int32 tag `0xFFF9`; a
+//!     frame slot always holds a value, so that is `decode`'s `Double`). If
+//!     so the code computes LIR's `f64` operator on their bits, replaces a
+//!     NaN result by the canonical NaN (`enc_double`), stores it and leaves
+//!     the op ([`dbl_try`]); otherwise it runs the op's lowering (`Add`,
+//!     `Sub`, `Mul`), or is a stop (`Div`). It is in the layout, not in
+//!     [`super::lower::lower`], so the per-op refinement proofs are about
+//!     the int32 lowering alone. **Not proven:** LIR's `f64_add` and the
+//!     others are uninterpreted (`clazel-lir`'s modelling choice 6), as are
+//!     the semantics' `f64_add_finite` and the rest, so that this path
+//!     computes `Number::add` is not stated here; it is what the hardware's
+//!     IEEE 754 operation does, and the tests compare it with the
+//!     interpreter, which uses the same operation.
 //!
 //! # What is not here
 //!
@@ -92,9 +120,15 @@ pub open spec fn resume_local() -> nat {
     5
 }
 
+/// The local that holds the back-edges the code may still take
+/// (modelling choice 10).
+pub open spec fn fuel_local() -> nat {
+    6
+}
+
 /// The number of locals of a compiled function.
 pub open spec fn fn_nlocals() -> nat {
-    6
+    7
 }
 
 /// The exit code of a stop (modelling choice 10).
@@ -190,6 +224,13 @@ pub open spec fn fwd_label(c: js::Code, pc: nat, t: nat) -> nat {
     (starts_below(c, t) - starts_below(c, pc + 1)) as nat
 }
 
+/// The label, from the top level of the op at `pc`'s code, of the body's
+/// `loop` ([`fn_body`]): every block of a start after `pc`'s segment is left
+/// on the way.
+pub open spec fn loop_label(c: js::Code, pc: nat) -> nat {
+    (nstarts(c) - starts_below(c, pc + 1)) as nat
+}
+
 // ============================================================================
 // Section: the code of one op
 // ============================================================================
@@ -212,9 +253,147 @@ pub open spec fn stop_code_of() -> nat {
     stop_code()
 }
 
-/// The code of the op at `pc` of `c`: its lowering, with the label of its
-/// jump's target, after setting the `pc` local unless it is [`straight`];
-/// or a stop.
+/// The op at `pc` is a `Loop` back-edge: its target is not after it
+/// (modelling choice 10).
+pub open spec fn is_back_edge(op: js::Op, pc: nat) -> bool {
+    match op {
+        js::Op::Loop { target } => target <= pc,
+        _ => false,
+    }
+}
+
+/// The target of a jump op, `0` for any other.
+pub open spec fn lbl_target(op: js::Op) -> nat {
+    match jump_target(op) {
+        Some(t) => t,
+        None => 0,
+    }
+}
+
+/// The code of a back-edge at `pc` to the start `t` (modelling choice 10):
+/// set the `pc` local; with no fuel left, a stop (the interpreter runs the
+/// `Loop`); otherwise take one from the fuel, set the resume index to `t`'s,
+/// and branch to the body's loop, whose dispatch runs `t`'s segment.
+pub open spec fn back_edge(c: js::Code, pc: nat, t: nat) -> lir::Instr {
+    super::run::chain(
+        seq![
+            set_local(pc_local(), pc as u64),
+            lir::Instr::LocalGet(fuel_local()),
+            lir::Instr::Un(lir::UnOp::I64Eqz),
+            lir::Instr::If(
+                super::lower::bt0(),
+                Box::new(lir::Instr::Exit(stop_code(), seq![])),
+                Box::new(lir::Instr::Nop),
+            ),
+            lir::Instr::LocalGet(fuel_local()),
+            super::lower::i64c(1),
+            lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Sub)),
+            lir::Instr::LocalSet(fuel_local()),
+            set_local(resume_local(), resume_index(c, t) as u64),
+            lir::Instr::Br(loop_label(c, pc)),
+        ],
+    )
+}
+
+// ============================================================================
+// Section: the double fast path (modelling choice 14)
+// ============================================================================
+
+/// The `f64` operator of an arithmetic op with a double fast path, and its
+/// registers `(dst, a, b)`.
+pub open spec fn dbl_op(op: js::Op) -> Option<(lir::FBin, nat, nat, nat)> {
+    match op {
+        js::Op::Add { dst, a, b } => Some((lir::FBin::Add, dst, a, b)),
+        js::Op::Sub { dst, a, b } => Some((lir::FBin::Sub, dst, a, b)),
+        js::Op::Mul { dst, a, b } => Some((lir::FBin::Mul, dst, a, b)),
+        js::Op::Div { dst, a, b } => Some((lir::FBin::Div, dst, a, b)),
+        _ => None,
+    }
+}
+
+/// Push whether scratch local `x` holds a double: its tag is below the int32
+/// tag.
+pub open spec fn dbl_test(x: nat) -> Seq<lir::Instr> {
+    seq![
+        lir::Instr::LocalGet(x),
+        super::lower::i64c(48),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::ShrU)),
+        super::lower::i64c(0xFFF9),
+        super::lower::cmp64(lir::ICmp::LtU),
+    ]
+}
+
+/// Push the value of the `f64` operator `f` on the doubles in locals 1 and
+/// 2, its NaN replaced by the canonical one: `select(CANON_NAN, r, r is
+/// NaN)`, with `r` in local 3.
+pub open spec fn dbl_val(f: lir::FBin) -> Seq<lir::Instr> {
+    seq![
+        lir::Instr::LocalGet(1),
+        lir::Instr::Un(lir::UnOp::F64ReinterpretI64),
+        lir::Instr::LocalGet(2),
+        lir::Instr::Un(lir::UnOp::F64ReinterpretI64),
+        lir::Instr::Bin(lir::BinOp::F64(f)),
+        lir::Instr::Un(lir::UnOp::I64ReinterpretF64),
+        lir::Instr::LocalSet(3),
+        super::lower::i64c(js::CANON_NAN),
+        lir::Instr::LocalGet(3),
+        lir::Instr::LocalGet(3),
+        super::lower::i64c(0x7FFF_FFFF_FFFF_FFFF),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::And)),
+        super::lower::i64c(0x7FF0_0000_0000_0000),
+        super::lower::cmp64(lir::ICmp::GtU),
+        lir::Instr::Select,
+    ]
+}
+
+/// The fast path: load the operands; if both are doubles, store the result
+/// to `dst` and branch out of the op's block (label 1 from inside the `if`).
+pub open spec fn dbl_try(f: lir::FBin, dst: nat, a: nat, b: nat) -> lir::Instr {
+    super::run::chain(
+        super::lower::operands_ins(a, b) + dbl_test(1) + dbl_test(2) + seq![
+            lir::Instr::Bin(lir::BinOp::I32(lir::IBin::And)),
+            lir::Instr::If(
+                super::lower::bt0(),
+                Box::new(
+                    super::run::chain(
+                        super::lower::store_ins(reg_off(dst), dbl_val(f)).push(lir::Instr::Br(1)),
+                    ),
+                ),
+                Box::new(lir::Instr::Nop),
+            ),
+        ],
+    )
+}
+
+/// The code of an op with a double fast path: set the `pc` local, then in a
+/// block the fast path and, after it, the op's lowering or a stop. Neither
+/// lowering of these ops branches, so the block shifts no label they use.
+pub open spec fn dbl_code(c: js::Code, op: js::Op, pc: nat) -> lir::Instr {
+    match dbl_op(op) {
+        Some((f, dst, a, b)) => super::run::then(
+            set_local(pc_local(), pc as u64),
+            lir::Instr::Block(
+                super::lower::bt0(),
+                Box::new(
+                    super::run::then(
+                        dbl_try(f, dst, a, b),
+                        if inline(op, pc) {
+                            super::lower::lower(c, op, pc, 0)
+                        } else {
+                            lir::Instr::Exit(stop_code(), seq![])
+                        },
+                    ),
+                ),
+            ),
+        ),
+        None => lir::Instr::Nop,
+    }
+}
+
+/// The code of the op at `pc` of `c`: a back-edge ([`back_edge`]); the
+/// double fast path and the lowering of an arithmetic op ([`dbl_code`]); or
+/// its lowering, with the label of its jump's target, after setting the `pc`
+/// local unless it is [`straight`]; or a stop.
 pub open spec fn op_code(c: js::Code, pc: nat) -> lir::Instr
     recommends
         pc < c.ops.len(),
@@ -224,7 +403,11 @@ pub open spec fn op_code(c: js::Code, pc: nat) -> lir::Instr
         Some(t) => fwd_label(c, pc, t),
         None => 0,
     };
-    if !inline(op, pc) {
+    if is_back_edge(op, pc) {
+        back_edge(c, pc, lbl_target(op))
+    } else if dbl_op(op) is Some {
+        dbl_code(c, op, pc)
+    } else if !inline(op, pc) {
         stop_ins(pc)
     } else if straight(op) {
         super::lower::lower(c, op, pc, lbl)
@@ -310,10 +493,14 @@ proof fn block_of_decreases(c: js::Code, p: nat) {
     }
 }
 
-/// **The body of the compiled function**: the blocks of every start below
+/// **The body of the compiled function**: a `loop` (the target of every
+/// back-edge, modelling choice 10) around the blocks of every start below
 /// the end, then the end's segment (a stop at `n`).
 pub open spec fn fn_body(c: js::Code) -> lir::Instr {
-    super::run::then(block_of(c, c.ops.len()), seg_code(c, c.ops.len()))
+    lir::Instr::Loop(
+        super::lower::bt0(),
+        Box::new(super::run::then(block_of(c, c.ops.len()), seg_code(c, c.ops.len()))),
+    )
 }
 
 /// The resume index the host enters with to run from start `p`.

@@ -32,6 +32,7 @@ verus! {
 pub proof fn lemma_op_ok_agrees(op: Op, nl: nat, h: nat)
     ensures
         crate::spec::op_ok(op, nl, h) == op_ok(op, nl, h),
+        crate::spec::cop_ok(op, nl, h) == cop_ok(op, nl, h),
 {
     super::steps::lemma_frame_agrees();
 }

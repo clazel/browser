@@ -329,6 +329,28 @@ pub open spec fn int_bin_tmpl(o: lir::IBin, sf: isa::Width, t: nat) -> Seq<isa::
     shape(seq![(x0(), t), (x1(), t + 1)], seq![int_op_instr(o, sf)], t)
 }
 
+/// The A64 instruction of an `f64` operator on `d0` and `d1`, into `d0`.
+pub open spec fn fp_instr(o: lir::FBin) -> isa::Instr {
+    match o {
+        lir::FBin::Add => isa::Instr::FAddSub { sub_op: false, d: 0, n: 0, m: 1 },
+        lir::FBin::Sub => isa::Instr::FAddSub { sub_op: true, d: 0, n: 0, m: 1 },
+        lir::FBin::Mul => isa::Instr::FMul { d: 0, n: 0, m: 1 },
+        lir::FBin::Div => isa::Instr::FDiv { d: 0, n: 0, m: 1 },
+    }
+}
+
+/// `fmov d0, x0; fmov d1, x1; <op> d0, d0, d1; fmov x0, d0`: the `f64`
+/// operator on the bits in `x0` and `x1`, result in `x0`. No refinement of it
+/// is proven ([`crate::spec::is_fop`]).
+pub open spec fn fp_mid(o: lir::FBin) -> Seq<isa::Instr> {
+    seq![
+        isa::Instr::FMovGen { to_fp: true, d: 0, n: x0() },
+        isa::Instr::FMovGen { to_fp: true, d: 1, n: x1() },
+        fp_instr(o),
+        isa::Instr::FMovGen { to_fp: false, d: x0(), n: 0 },
+    ]
+}
+
 /// The template of an integer comparison at slots `t` and `t + 1`: `ldr x0,
 /// [t]; ldr x1, [t+1]; cmp x0, x1; cset w0, cc; str x0, [t]`.
 pub open spec fn int_cmp_tmpl(c: lir::ICmp, sf: isa::Width, t: nat) -> Seq<isa::Instr> {
@@ -349,7 +371,7 @@ pub open spec fn bin_tmpl(b: lir::BinOp, nl: nat, h: nat) -> Seq<isa::Instr> {
         lir::BinOp::I64(o) => int_bin_tmpl(o, isa::Width::W64, t),
         lir::BinOp::I32Cmp(c) => int_cmp_tmpl(c, isa::Width::W32, t),
         lir::BinOp::I64Cmp(c) => int_cmp_tmpl(c, isa::Width::W64, t),
-        lir::BinOp::F64(_) => seq![],
+        lir::BinOp::F64(o) => shape(seq![(x0(), t), (x1(), t + 1)], fp_mid(o), t),
         lir::BinOp::F64Cmp(_) => seq![],
     }
 }
