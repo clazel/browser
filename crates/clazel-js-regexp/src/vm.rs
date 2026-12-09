@@ -298,49 +298,55 @@ pub(crate) fn class_matches(
     }
     st.clear();
     for op in &cls.ops {
-        match op {
-            ClassOp::Char(c) => st.push(eq.contains(c)),
-            ClassOp::Range(lo, hi) => st.push(eq.iter().any(|a| lo <= a && a <= hi)),
-            ClassOp::Esc { kind, neg } => st.push(
-                eq.iter()
-                    .any(|&a| escape_has(kind, a, cls.word_extras) != *neg),
-            ),
-            ClassOp::Not => {
-                let t = st.pop().unwrap_or(false);
-                st.push(!t);
-            }
-            ClassOp::Or(n) => {
-                let mut acc = false;
-                for _ in 0..*n {
-                    acc |= st.pop().unwrap_or(false);
-                }
-                st.push(acc);
-            }
-            ClassOp::And(n) => {
-                let mut acc = true;
-                for _ in 0..*n {
-                    acc &= st.pop().unwrap_or(false);
-                }
-                st.push(acc);
-            }
-            ClassOp::Sub(n) => {
-                // The operands were pushed in order, so the first is popped last.
-                let mut first = false;
-                let mut rest = false;
-                for i in 0..*n {
-                    let v = st.pop().unwrap_or(false);
-                    if i.saturating_add(1) == *n {
-                        first = v;
-                    } else {
-                        rest |= v;
-                    }
-                }
-                st.push(first && !rest);
-            }
-        }
+        class_op_step(op, eq, cls.word_extras, st);
     }
     let found = st.pop().unwrap_or(false);
     found != cls.invert
+}
+
+/// One op of a class's postfix program (see [`class_matches`]): push its
+/// value for the characters `eq`, or combine the values on top of `st`. The
+/// step of [`class_matches`]'s loop, with a harness for each kind of op.
+pub(crate) fn class_op_step(op: &ClassOp, eq: &[u32], extras: bool, st: &mut Vec<bool>) {
+    match op {
+        ClassOp::Char(c) => st.push(eq.contains(c)),
+        ClassOp::Range(lo, hi) => st.push(eq.iter().any(|a| lo <= a && a <= hi)),
+        ClassOp::Esc { kind, neg } => {
+            st.push(eq.iter().any(|&a| escape_has(kind, a, extras) != *neg));
+        }
+        ClassOp::Not => {
+            let t = st.pop().unwrap_or(false);
+            st.push(!t);
+        }
+        ClassOp::Or(n) => {
+            let mut acc = false;
+            for _ in 0..*n {
+                acc |= st.pop().unwrap_or(false);
+            }
+            st.push(acc);
+        }
+        ClassOp::And(n) => {
+            let mut acc = true;
+            for _ in 0..*n {
+                acc &= st.pop().unwrap_or(false);
+            }
+            st.push(acc);
+        }
+        ClassOp::Sub(n) => {
+            // The operands were pushed in order, so the first is popped last.
+            let mut first = false;
+            let mut rest = false;
+            for i in 0..*n {
+                let v = st.pop().unwrap_or(false);
+                if i.saturating_add(1) == *n {
+                    first = v;
+                } else {
+                    rest |= v;
+                }
+            }
+            st.push(first && !rest);
+        }
+    }
 }
 
 impl Vm<'_, '_> {
@@ -564,8 +570,8 @@ impl Vm<'_, '_> {
     /// end of the whole match.
     ///
     /// The loop is [`Vm::exec_inst`] on the instruction at `pc`, then, on a
-    /// failure, [`Vm::backtrack`]; both are steps with harnesses on every
-    /// small state (`src/proofs.rs`). The loop ends because every step is
+    /// failure, [`Vm::backtrack`] (`src/proofs.rs` has harnesses for most
+    /// instruction kinds; the README lists the rest). The loop ends because every step is
     /// counted against the step budget and the hook, and every stack push
     /// against the stack bound.
     fn run(&mut self, start: usize) -> Result<bool, MatchError> {

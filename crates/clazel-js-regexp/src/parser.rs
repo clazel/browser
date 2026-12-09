@@ -423,6 +423,24 @@ impl Parser<'_> {
 
     /// Term. Always consumes at least one code unit or fails.
     fn term(&mut self) -> R<Term> {
+        match ascii(self.unit(0)) {
+            Some(b'(') => self.group(),
+            Some(b'[') => {
+                let class = self.class()?;
+                let q = self.quantifier()?;
+                Ok(Self::atom_term(Atom::Class(class), q))
+            }
+            Some(b'\\') => self.escape_term(),
+            _ => self.term_leaf(),
+        }
+    }
+
+    /// A Term that is not a group, a class or an escape: the part of
+    /// [`Parser::term`] that neither recurses nor reads an escape (the
+    /// harness `term_leaf_any_4` runs it; a symbolic guard does not keep
+    /// CBMC out of a branch, so the others are cut away rather than assumed
+    /// away).
+    fn term_leaf(&mut self) -> R<Term> {
         let Some(u) = self.unit(0) else {
             return self.fail(ErrorKind::UnterminatedGroup);
         };
@@ -437,18 +455,11 @@ impl Parser<'_> {
                 self.adv(1);
                 Ok(Self::assertion_term(Assertion::End))
             }
-            Some(b'(') => self.group(),
             Some(b'.') => {
                 self.adv(1);
                 let q = self.quantifier()?;
                 Ok(Self::atom_term(Atom::Dot, q))
             }
-            Some(b'[') => {
-                let class = self.class()?;
-                let q = self.quantifier()?;
-                Ok(Self::atom_term(Atom::Class(class), q))
-            }
-            Some(b'\\') => self.escape_term(),
             // A quantifier with nothing before it.
             Some(b'*' | b'+' | b'?') => self.fail(ErrorKind::NothingToRepeat),
             Some(b'{') => {
@@ -612,7 +623,7 @@ impl Parser<'_> {
     // ---- Groups and lookarounds (§22.2.1†, Atom and Assertion) ----
 
     /// Atom :: `(` GroupSpecifier? Disjunction `)`, the lookarounds, and
-    /// the modified group: [`Parser::group_head`] (harness `group_head_any_6`),
+    /// the modified group: [`Parser::group_head`] (harnesses `group_head_any_5`, `_u_`, `_v_`),
     /// the body (a Disjunction, one level deeper, bounded by [`MAX_DEPTH`]),
     /// and the quantifier where one is allowed.
     fn group(&mut self) -> R<Term> {
@@ -832,6 +843,14 @@ impl Parser<'_> {
 
     /// AtomEscape, after the `\` (and with `\b`, `\B` already read).
     fn atom_escape(&mut self) -> R<Atom> {
+        if let Some(e) = self.property_at() {
+            return e.map(Atom::Escape);
+        }
+        self.atom_escape_plain()
+    }
+
+    /// AtomEscape but `\\p{..}` (see [`Parser::property_at`]).
+    fn atom_escape_plain(&mut self) -> R<Atom> {
         let Some(u) = self.unit(0) else {
             return self.fail(ErrorKind::TrailingBackslash);
         };
@@ -888,6 +907,18 @@ impl Parser<'_> {
 
     /// CharacterClassEscape at `d D s S w W p P`, after the `\`: `None` if
     /// the next character is none of them (or is `p`/`P` without `u`/`v`).
+    /// With `u` or `v`, at the `p` or `P` of `\\p{..}` or `\\P{..}`: the
+    /// CharacterClassEscape it reads. Every caller checks for it before its
+    /// other escapes, so that those (the harnessed steps) do not contain the
+    /// property tables' lookups: CBMC expands a branch whatever its guard.
+    fn property_at(&mut self) -> Option<R<ClassEscape>> {
+        match ascii(self.unit(0)) {
+            Some(c @ (b'p' | b'P')) if self.unicode => Some(self.property_escape(c == b'P')),
+            _ => None,
+        }
+    }
+
+    /// `d D s S w W` of a CharacterClassEscape (`\\p` is [`Parser::property_at`]).
     fn class_escape_letter(&mut self) -> R<Option<ClassEscape>> {
         let e = match ascii(self.unit(0)) {
             Some(b'd') => ClassEscape::Digit,
@@ -896,9 +927,6 @@ impl Parser<'_> {
             Some(b'S') => ClassEscape::NotSpace,
             Some(b'w') => ClassEscape::Word,
             Some(b'W') => ClassEscape::NotWord,
-            Some(c @ (b'p' | b'P')) if self.unicode => {
-                return self.property_escape(c == b'P').map(Some);
-            }
             _ => return Ok(None),
         };
         self.adv(1);
@@ -1175,7 +1203,7 @@ impl Parser<'_> {
 
     /// ClassRanges (without `v`), up to the `]`, which it leaves: a loop of
     /// [`Parser::class_ranges_step`], each of which consumes at least one
-    /// code unit or fails or stops (each `class_atom` consumes a unit: the harness `class_atom_any_4`).
+    /// code unit or fails or stops (each `class_atom` consumes a unit: the harness `class_atom_any_3`).
     fn class_ranges(&mut self) -> R<Vec<ClassItem>> {
         let mut items = Vec::new();
         while let Some(step) = self.class_ranges_step()? {
@@ -1243,6 +1271,19 @@ impl Parser<'_> {
 
     /// ClassAtom.
     fn class_atom(&mut self) -> R<ClassAtomValue> {
+        if self.is(0, b'\\') {
+            let at = self.pos;
+            self.adv(1);
+            if let Some(e) = self.property_at() {
+                return e.map(ClassAtomValue::Escape);
+            }
+            self.pos = at;
+        }
+        self.class_atom_plain()
+    }
+
+    /// ClassAtom but `\\p{..}` (see [`Parser::property_at`]).
+    fn class_atom_plain(&mut self) -> R<ClassAtomValue> {
         let Some(c) = self.bump_cp() else {
             return self.fail(ErrorKind::UnterminatedClass);
         };
@@ -1379,32 +1420,50 @@ impl Parser<'_> {
     /// ClassSetOperand.
     fn class_set_operand(&mut self) -> R<ClassSetOperand> {
         if self.is(0, b'[') {
-            // NestedClass
-            self.adv(1);
-            let negated = self.eat(b'^');
-            let expr = self.class_set_expr()?;
-            if !self.eat(b']') {
-                return self.fail(ErrorKind::UnterminatedClass);
-            }
-            if negated && expr.may_contain_strings() {
-                return self.fail(ErrorKind::NegatedClassMayContainStrings);
-            }
-            return Ok(ClassSetOperand::Nested {
-                negated,
-                expr: Box::new(expr),
-            });
+            return self.nested_class();
+        }
+        if self.is(0, b'\\') && self.is(1, b'q') && self.is(2, b'{') {
+            return self.class_string_disjunction();
         }
         if self.is(0, b'\\') {
-            if self.is(1, b'q') && self.is(2, b'{') {
-                return self.class_string_disjunction();
+            let at = self.pos;
+            self.adv(1);
+            if let Some(e) = self.property_at() {
+                return e.map(ClassSetOperand::Escape);
             }
-            if self.class_escape_follows(1) {
-                self.adv(1);
-                if let Some(e) = self.class_escape_letter()? {
-                    return Ok(ClassSetOperand::Escape(e));
-                }
-                return self.fail(ErrorKind::InvalidEscape);
+            self.pos = at;
+        }
+        self.class_set_operand_leaf()
+    }
+
+    /// NestedClass :: `[` `^`? ClassContents `]`.
+    fn nested_class(&mut self) -> R<ClassSetOperand> {
+        self.adv(1);
+        let negated = self.eat(b'^');
+        let expr = self.class_set_expr()?;
+        if !self.eat(b']') {
+            return self.fail(ErrorKind::UnterminatedClass);
+        }
+        if negated && expr.may_contain_strings() {
+            return self.fail(ErrorKind::NegatedClassMayContainStrings);
+        }
+        Ok(ClassSetOperand::Nested {
+            negated,
+            expr: Box::new(expr),
+        })
+    }
+
+    /// A ClassSetOperand that is not a NestedClass or a `\\q{..}`: the part
+    /// of [`Parser::class_set_operand`] with no recursion or loop (the
+    /// harness `class_set_operand_any_3` runs it; a symbolic guard does not
+    /// keep CBMC out of a branch).
+    fn class_set_operand_leaf(&mut self) -> R<ClassSetOperand> {
+        if self.is(0, b'\\') && self.class_escape_follows(1) {
+            self.adv(1);
+            if let Some(e) = self.class_escape_letter()? {
+                return Ok(ClassSetOperand::Escape(e));
             }
+            return self.fail(ErrorKind::InvalidEscape);
         }
         Ok(ClassSetOperand::Char(self.class_set_character()?))
     }

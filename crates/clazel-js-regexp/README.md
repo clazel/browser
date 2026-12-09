@@ -8,7 +8,7 @@ and the Unicode tables behind `\p{..}` and case folding
 with a bounded stack, a step budget and an interrupt hook; the case-folding
 tables, and the General_Category, binary-property, Script, Script_Extensions
 and properties-of-strings tables.**
-Tier 1 (target tier 1): see "What is proven".
+Tier 0 (target tier 1): see "What is proven".
 
 The Unicode 18.0.0 files the tables are generated from are vendored in
 `tests/data/ucd-regexp/` (see `SOURCE.md` there).
@@ -240,20 +240,21 @@ generator), and the string properties against the emoji files.
 | `stack_pop_returns_the_last_push` | a pop returns the last push, an empty stack nothing |
 | `stack_commit_look_keeps_only_the_undos` | a positive lookaround's commit drops the mark and the choices above it, keeps the undo entries in order, returns the mark's position |
 | `read_any_3` | reading a character at any position of any 3-unit input, either direction, either mode: the new position is inside and one or two units away, the character valid |
-| `exec_inst_chars`, `exec_inst_assertions`, `exec_inst_control`, `exec_inst_loops` | one instruction of every kind (in four groups), any operands, from any state of a small machine (four registers holding anything, input of up to 2 units, any position, a stack of any bound up to 3 with any entries): the next position is inside the input, the stack within its bound |
-| `backtrack_any` | one backtrack (and `unwind_look`) from any stack of up to 3 entries: the resumed position is inside the input |
-| `class_matches_any` | a class of up to three ops of every kind (no `\p`, case-sensitive) against any character |
+| `exec_line_start` ... `exec_match` (one per instruction kind) | one instruction of each kind but `One`, `Run`, `BackRef` and `LookEnd`, any operands, from any state of a small machine (four registers holding anything, input of up to 2 units, any position, a stack of any bound up to 3 with any entries): the next position is inside the input, the stack within its bound |
+| `class_op_char` ... `class_op_sub` (one per op kind but the escapes) | one class op against up to two characters and any stack of up to three values (`class_matches` is a loop of these; no `\p` ops) |
 | `take_match_any` | the captures from any registers |
-| `compile_one_term_any` | `compile` on every one-term pattern whose term is a leaf (character, `.`, `\d \s \w` and complements, a backreference, an assertion), alone or in a group, any quantifier, any of `m s u`: the program ends in `Match`, and every register, jump, class and backreference list it names exists |
 
 The matcher loop (`Vm::run`) is `exec_inst` and, on a failure, `backtrack`,
 in a loop whose every iteration is counted against the step budget and the
-hook and whose every push is counted against the stack bound. Not covered:
-case-insensitive and `\p{..}` leaves (the inverse case table and the property
-tables are bisections that ran past ten CPU-minutes; the forward case lookups
-are proven above), and compiling classes, modified groups and lookarounds,
-which recurse. Those are tested: the differential, and `tests/tables.rs` for
-every code point.
+hook and whose every push is counted against the stack bound. **Not
+covered yet**, and why the crate stays at tier 0: `exec_inst` on `One` and
+`Run` (with a symbolic matcher kind CBMC expands the case-insensitive and
+class paths too and ran out of memory at 5.8 GB; a harness per matcher kind
+is the next step), on `BackRef`, and the class escape ops (8 to 9 minutes
+each, too long for CI's crate job), on `LookEnd` (out of memory past 10 GB even with one stack entry); `Vm::backtrack` (5 minutes); the
+compiler (a harness per leaf kind ran past 20 minutes with free quantifier
+counts); case-insensitive and `\p{..}` leaves. They are tested by the
+differential and `tests/tables.rs`.
 
 **The parser's** (`src/parser/proofs.rs`). Each runs one step of the parser on every input up to
 a bound (a symbolic array of code units, a symbolic length, a symbolic start
@@ -276,11 +277,12 @@ the pattern.
 | `property_escape_any_4` | `\p{x}` | 4 units (one-character names), `u` and `v` |
 | `group_name_any_4` | `<name>` | 4 units below U+0080, each mode |
 | `flags_any_9` | the flag string | 9 units |
-| `term_leaf_any_4` | one Term with no `(` or `[`: assertions, `.`, characters, escapes, quantifiers | 4 units below U+0080, each mode |
-| `group_head_any_6` | a group up to its body: `(`, `(?:`, lookarounds, `(?<name>`, modifiers | 6 units below U+0080, each mode |
-| `class_atom_any_4` | one ClassAtom, the read of ClassRanges' step; no `\p`/`\P` (see `property_escape_any_4`) | 4 units below U+0080, without `u` and with |
+| `term_leaf_any_4` | `term_leaf`, a Term but a group, a class or an escape: `^`, `$`, `.`, characters, quantifiers | 4 units below U+0080, each mode |
+| `atom_escape_any_3` | an AtomEscape (`\k` with named groups is `group_name` and a push) | 3 units below U+0080, each mode |
+| `group_head_any_5`, `group_head_u_any_5`, `group_head_v_any_5` | a group up to its body: `(`, `(?:`, lookarounds, `(?<name>`, modifiers | 5 units below U+0080; no flag, `u`, `v` |
+| `class_atom_any_3` | one ClassAtom, the read of ClassRanges' step; no `\p`/`\P` (see `property_escape_any_4`) | 3 units below U+0080, without `u` and with |
 | `class_range_any` | the rest of the step: two atoms into a range or `a-b` | any atoms, with and without `u` |
-| `class_set_operand_any_3` | one ClassSetOperand, `\q{..}` included, no nested class, no `\p`/`\P` | 3 units below U+0080, `v` |
+| `class_set_operand_any_3` | one ClassSetOperand: characters and escapes (no nested class, no `\p`/`\P`; `\q{..}` is a loop of `class_set_character`, run by `class_set_range_any_3`) | 3 units below U+0080, `v` |
 | `class_set_range_any_3` | the rest of a ClassSetRange, from its `-`: never out of order | 3 units below U+0080, `v`, any first character |
 | `depth_is_bounded` | `enter`/`leave` never pass `MAX_DEPTH` | any depth |
 
@@ -307,12 +309,13 @@ which Verus proves total there, is a bisection that costs CBMC minutes).
 
 ## What is proven
 
-Tier 1 (phase-7.md 7.0(a) and 7.10), and the claim stands only once CI's full
-verification of the pull request that raised it is green. It is a claim
-about the steps the harnesses above cover, each on every input within its
-bound, and about their composition by the argument above (loops of steps
-that each consume input or stop; recursion bounded by `MAX_DEPTH`; joins
-that the lints keep free of panicking operations). No harness runs the
-whole of `parse`, `compile` or `Program::exec`. That the matcher implements
-§22.2.2† rests on the differential against a reference written from the
-same reading of the standard, and on the hand-written cases.
+Tier 0 (target tier 1, phase-7.md 7.0(a) and 7.10). The harnesses above
+cover the parser's steps and part of the matcher's, each on every input
+within its bound; the parser's composition is the argument above (loops of
+steps that each consume input or stop; recursion bounded by `MAX_DEPTH`;
+joins that the lints keep free of panicking operations). The matcher steps
+listed as not covered, `backtrack` and the compiler still need harnesses
+that finish inside CI's crate job before the crate claims tier 1. No harness
+runs the whole of `parse`, `compile` or `Program::exec`. That the matcher
+implements §22.2.2† rests on the differential against a reference written
+from the same reading of the standard, and on the hand-written cases.
