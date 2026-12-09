@@ -1257,6 +1257,29 @@ pub open spec fn javascript_refused_statement(rules: Seq<clazel_psl::spec::Rule>
 }
 
 // ---------------------------------------------------------------------
+// A page that stopped responding (phase-7.md 7.0(g)).
+// ---------------------------------------------------------------------
+
+/// `theorem_not_responding` (7.0(g)): the host's report that renderer `id`
+/// stopped responding changes no state, and its outputs are exactly the
+/// notice for the renderer's tab if that tab is visible (the host has sized
+/// it), and nothing otherwise: nothing for a background tab, nothing for an
+/// id that names no live renderer, and never a `Kill` (only the user ends a
+/// page).
+pub open spec fn not_responding_statement(rules: Seq<clazel_psl::spec::Rule>, urls: UrlFns, fetch: FetchFns, s: State, id: nat) -> bool {
+    let (s1, out) = step(rules, urls, fetch, s, Event::RendererUnresponsive { id });
+    &&& s1 == s
+    &&& out == match find_by_id(s.renderers, id, 0) {
+        Some(i) => if find_viewport(s.viewports, s.renderers[i].tab, 0) is Some {
+            seq![Output::NotResponding { tab: s.renderers[i].tab }]
+        } else {
+            seq![]
+        },
+        None => seq![],
+    }
+}
+
+// ---------------------------------------------------------------------
 // The GPU crash policy (phase-5.md item 5.17c).
 // ---------------------------------------------------------------------
 
