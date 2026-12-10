@@ -13,15 +13,16 @@
 //!
 //! # The frame and the heap
 //!
-//! The code's memory is four LIR regions (the front end's modelling choice 1
+//! The code's memory is five LIR regions (the front end's modelling choice 1
 //! and `front::propspec`'s modelling choice 11): region 0 is the frame;
 //! region 1 the VM's object table and region 2 its slot store
 //! (`clazel_js_vm::heap::PropStore`, the VM's own storage, lent for the run
 //! through [`TierFrame::props`]); region 3 a copy of the running function's
-//! inline-cache table, two words per site, which the code only reads. The host copies the frame's slots into a buffer it
-//! owns, enters with the buffer as region 0 and the frame base `0` in local
-//! 0, and copies the slots back only when the code left through an exit it
-//! knows (a stop or a handler's exit, with the `pc` in local
+//! inline-cache table, two words per site, which the code only reads; region
+//! 4 the call cache (see "Calls"). The host copies the frame's slots into a
+//! buffer it owns, enters with the buffer as region 0 and the frame base `0`
+//! in local 0, and copies the slots back only when the code left through an
+//! exit it knows (a stop, a call or a handler's exit, with the `pc` in local
 //! [`fnemit::PC_LOCAL`]). On any other exit (a bounds check, the dispatch's
 //! default) nothing is copied back, the interpreter runs from where it was,
 //! and the function is not entered again: what the code did to the frame is
@@ -45,6 +46,21 @@
 //! its own `Loop` would. So an endless loop in compiled code returns to the
 //! interpreter at least every [`FUEL_PER_ENTRY`] turns, and the interpreter's
 //! `Loop` checks the `Terminator` there.
+//!
+//! # Calls
+//!
+//! Region 4 is the call cache (`front::callspec`, modelling choice 20):
+//! whether the code may call ([`TierFrame::may_call`]), the frame base, and
+//! one entry per `Call` op from the VM's cache ([`TierFrame::call_entries`]).
+//! Region 0 is the frame and the slots after it the VM lends
+//! ([`clazel_js_vm::interp::TIER_CALL_ROOM`]); entries stay empty when there
+//! is no room there for a callee's 16 slots. A compiled `Call` that hits
+//! writes the callee's frame in those slots and exits with
+//! [`fnemit::CALL_CODE`]; the host checks that local 0 moved to the end of
+//! the running frame, copies the frame back and reports the call
+//! ([`TierRan::call`]), and the VM enters the callee. When the VM lets the
+//! code call, its fuel is one less than the step budget, so the call is
+//! always within the budget the interpreter would have.
 //!
 //! # Modes
 //!

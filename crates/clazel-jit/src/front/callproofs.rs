@@ -542,6 +542,7 @@ pub proof fn lemma_flag_facts(lay: lir::Layout, s: js::State, m: lir::Mem, k: na
         ccw(lay, m, eo(k, 2)) <= 16,
         ccw(lay, m, eo(k, 3)) <= 16,
         nsum(lay, m, k) == ccw(lay, m, eo(k, 2)) + ccw(lay, m, eo(k, 3)),
+        nsum(lay, m, k) <= 16,
         ccw(lay, m, 8) < js::ret_limit(),
 {
     let w2 = ccw(lay, m, eo(k, 2));
@@ -957,6 +958,960 @@ pub proof fn lemma_store_simple(off: nat, val: Seq<lir::Instr>)
     }
     super::intops::lemma_simple_concat(a, val);
     super::intops::lemma_simple_concat(a + val, t);
+}
+
+// ============================================================================
+// Section: the fills and the call exit
+// ============================================================================
+
+/// The end of [`super::calllower::push_ins`]: move the frame base, exit.
+pub open spec fn tail_ins(cs: nat) -> Seq<lir::Instr> {
+    seq![
+        lir::Instr::LocalGet(0),
+        super::lower::i64c((8 * cs) as u64),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Add)),
+        lir::Instr::LocalSet(0),
+        lir::Instr::Exit(super::callspec::call_code(), Seq::empty()),
+    ]
+}
+
+/// The state after the call: the region with the callee's frame, the frame
+/// base moved, `pc` 0.
+pub open spec fn called(s: js::State, tgt: Seq<u64>, nb: nat, t: nat) -> js::State {
+    js::State { region: upto(s.region, tgt, nb, t), fp: nb, pc: 0, ..s }
+}
+
+/// The call exit, from a state related to [`called`].
+pub open spec fn done(lay: lir::Layout, s: js::State, tgt: Seq<u64>, nb: nat, t: nat, o: lir::Outcome) -> bool {
+    match o {
+        lir::Outcome::Exit(c, vals, sf) => c == super::callspec::call_code() && vals == Seq::<lir::Val>::empty()
+            && rel(lay, called(s, tgt, nb, t), sf),
+        _ => false,
+    }
+}
+
+/// [`tail_ins`] leaves through the call exit.
+pub proof fn lemma_tail(lay: lir::Layout, s: js::State, tgt: Seq<u64>, cs: nat, t: nat, st: lir::St, fuel: nat)
+    requires
+        rel(lay, sk(s, tgt, s.fp + cs, t), st),
+        st.stack == Seq::<lir::Val>::empty(),
+        s.fp + cs <= s.region.len(),
+        s.region.len() < 0x100_0000,
+        fuel > 5,
+    ensures
+        done(lay, s, tgt, s.fp + cs, t, lir::eval(lay, super::run::chain(tail_ins(cs)), st, fuel)),
+{
+    let ins = tail_ins(cs);
+    assert(super::run::all_simple(ins)) by {
+        assert forall|i: int| 0 <= i < ins.len() implies super::run::is_simple(#[trigger] ins[i]) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        }
+    }
+    super::run::lemma_chain(lay, ins, st, fuel);
+    let nb = s.fp + cs;
+    assert(lay[0].bound == 8 * s.region.len());
+    assert(lay[0].base + lay[0].bound <= 0x1_0000_0000_0000_0000);
+    assert(((8 * s.fp) as u64) as nat == 8 * s.fp);
+    assert(((8 * cs) as u64) as nat == 8 * cs);
+    super::frame::lemma_add_small((8 * s.fp) as u64, (8 * cs) as u64);
+    let emp = Seq::<lir::Val>::empty();
+    let a = (8 * nb) as u64;
+    let s1 = st.with_stack(emp.push(lir::Val::I64((8 * s.fp) as u64)));
+    let s2 = st.with_stack(emp.push(lir::Val::I64((8 * s.fp) as u64)).push(lir::Val::I64((8 * cs) as u64)));
+    let s3 = st.with_stack(emp.push(lir::Val::I64(a)));
+    let l4 = st.locals.update(0, lir::Val::I64(a));
+    let s4 = lir::St { stack: emp, locals: l4, mem: st.mem };
+    let r1 = ins.skip(1);
+    let r2 = r1.skip(1);
+    let r3 = r2.skip(1);
+    let r4 = r3.skip(1);
+    assert(r4 =~= seq![lir::Instr::Exit(super::callspec::call_code(), Seq::empty())]);
+    assert(r3 =~= seq![lir::Instr::LocalSet(0)] + r4);
+    assert(r2 =~= seq![lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Add))] + r3);
+    assert(r1 =~= seq![super::lower::i64c((8 * cs) as u64)] + r2);
+    assert(r4.skip(1) =~= Seq::<lir::Instr>::empty());
+    assert(lir::top(emp, 0) =~= emp);
+    assert(lir::below(emp, 0) =~= emp);
+    assert(s2.stack[s2.stack.len() - 2] == lir::Val::I64((8 * s.fp) as u64));
+    assert(lir::below(s2.stack, 2) =~= emp);
+    assert(s3.stack.drop_last() =~= emp);
+    reveal_with_fuel(super::run::exec, 2);
+    assert(super::run::exec(lay, r4, s4) == lir::Outcome::Exit(super::callspec::call_code(), emp, s4));
+    assert(super::run::exec(lay, r3, s3) == super::run::exec(lay, r4, s4));
+    assert(super::run::exec(lay, r2, s2) == super::run::exec(lay, r3, s3));
+    assert(super::run::exec(lay, r1, s1) == super::run::exec(lay, r2, s2));
+    assert(super::run::exec(lay, ins, st) == super::run::exec(lay, r1, s1));
+    let s2j = called(s, tgt, nb, t);
+    assert(locals_rel(s2j, l4));
+}
+
+/// The smaller of two.
+pub open spec fn mn(a: nat, b: nat) -> nat {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+/// What the fills may assume: `n` parameter and register slots, the
+/// argument count below them, and the free slots `undefined` in `tgt`.
+pub open spec fn fill_pre(s: js::State, tgt: Seq<u64>, cs: nat, n: nat, argc: nat) -> bool {
+    &&& tgt.len() == s.region.len()
+    &&& n <= super::callspec::max_fill()
+    &&& argc <= n
+    &&& s.fp + cs + 4 + n <= s.region.len()
+    &&& s.region.len() < 0x100_0000
+    &&& forall|j: nat| argc <= j < n ==> #[trigger] tgt[(s.fp + cs + 4 + j) as int] == js::UNDEFINED
+}
+
+/// The test of [`super::calllower::fill_one`].
+pub proof fn lemma_fill_test(lay: lir::Layout, st: lir::St, j: nat, n: u64)
+    requires
+        st.stack == Seq::<lir::Val>::empty(),
+        st.locals.len() > 1,
+        st.locals[1] == lir::Val::I64(n),
+    ensures
+        super::run::exec(
+            lay,
+            seq![super::lower::i64c(j as u64), lir::Instr::LocalGet(1), super::lower::cmp64(lir::ICmp::LtU)],
+            st,
+        ) == lir::Outcome::Normal(st.with_stack(seq![lir::Val::I32(bc(lir::ICmp::LtU, j as u64, n))])),
+{
+    let ins = seq![super::lower::i64c(j as u64), lir::Instr::LocalGet(1), super::lower::cmp64(lir::ICmp::LtU)];
+    let emp = Seq::<lir::Val>::empty();
+    let s1 = st.with_stack(emp.push(lir::Val::I64(j as u64)));
+    let s2 = st.with_stack(emp.push(lir::Val::I64(j as u64)).push(lir::Val::I64(n)));
+    let r1 = ins.skip(1);
+    let r2 = r1.skip(1);
+    assert(r2 =~= seq![super::lower::cmp64(lir::ICmp::LtU)]);
+    assert(r1 =~= seq![lir::Instr::LocalGet(1)] + r2);
+    assert(r2.skip(1) =~= Seq::<lir::Instr>::empty());
+    assert(s2.stack[s2.stack.len() - 2] == lir::Val::I64(j as u64));
+    assert(lir::below(s2.stack, 2).push(lir::Val::I32(bc(lir::ICmp::LtU, j as u64, n))) =~= seq![
+        lir::Val::I32(bc(lir::ICmp::LtU, j as u64, n)),
+    ]);
+    reveal_with_fuel(super::run::exec, 2);
+    assert(super::run::exec(lay, r2, s2) == lir::Outcome::Normal(st.with_stack(seq![lir::Val::I32(bc(lir::ICmp::LtU, j as u64, n))])));
+    assert(super::run::exec(lay, r1, s1) == super::run::exec(lay, r2, s2));
+}
+
+/// [`super::calllower::fill_one`]: slot `4 + j` of the callee's frame gets
+/// `undefined` if `j` is below `n`.
+pub proof fn lemma_fill_one(
+    lay: lir::Layout,
+    s: js::State,
+    tgt: Seq<u64>,
+    cs: nat,
+    st: lir::St,
+    j: nat,
+    n: nat,
+    argc: nat,
+    fuel: nat,
+)
+    requires
+        fill_pre(s, tgt, cs, n, argc),
+        argc <= j,
+        j < super::callspec::max_fill(),
+        rel(lay, sk(s, tgt, s.fp + cs, s.fp + cs + 4 + mn(j, n)), st),
+        st.stack == Seq::<lir::Val>::empty(),
+        st.locals[1] == lir::Val::I64(n as u64),
+        fuel >= 12,
+    ensures
+        wrote(lay, s, tgt, s.fp + cs, s.fp + cs + 4 + mn(j + 1, n), st, lir::eval(
+            lay,
+            super::calllower::fill_one(cs, j),
+            st,
+            fuel,
+        )),
+{
+    let nb = s.fp + cs;
+    let test = seq![super::lower::i64c(j as u64), lir::Instr::LocalGet(1), super::lower::cmp64(lir::ICmp::LtU)];
+    let off = super::calllower::new_off(cs, js::hdr_slots() + j);
+    let val = seq![super::lower::i64c(js::UNDEFINED)];
+    let store = super::lower::store_ins(off, val);
+    let t = super::run::chain(store);
+    assert(st.locals.len() == nlocals());
+    assert(super::run::all_simple(test)) by {
+        assert forall|i: int| 0 <= i < test.len() implies super::run::is_simple(#[trigger] test[i]) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+    super::run::lemma_chain(lay, test, st, (fuel - 1) as nat);
+    lemma_fill_test(lay, st, j, n as u64);
+    let c = bc(lir::ICmp::LtU, j as u64, n as u64);
+    let s1 = st.with_stack(seq![lir::Val::I32(c)]);
+    super::intops::lemma_if0(lay, t, lir::Instr::Nop, s1, c, (fuel - 1) as nat);
+    let emp = Seq::<lir::Val>::empty();
+    assert(s1.with_stack(emp) == st);
+    assert((j as u64) as nat == j);
+    assert((n as u64) as nat == n);
+    if j < n {
+        assert(c != 0);
+        assert(super::run::all_simple(val)) by {
+            assert forall|i: int| 0 <= i < val.len() implies super::run::is_simple(#[trigger] val[i]) by {
+                assert(i == 0);
+            }
+        }
+        lemma_store_simple(off, val);
+        super::run::lemma_chain(lay, store, st, (fuel - 3) as nat);
+        let tt = nb + 4 + j;
+        let sa = st.with_stack(st.stack.push(lir::Val::I64((8 * s.fp + off) as u64)));
+        lemma_k(lay, sa, js::UNDEFINED);
+        assert(tgt[tt as int] == js::UNDEFINED);
+        lemma_store_step(lay, s, tgt, nb, tt, st, off, val, sa.with_stack(sa.stack.push(lir::Val::I64(tgt[tt as int]))));
+    } else {
+        assert(c == 0);
+    }
+    reveal_with_fuel(lir::eval, 2);
+}
+
+/// The fills from `j` on, then the call exit.
+pub proof fn lemma_fills(
+    lay: lir::Layout,
+    s: js::State,
+    tgt: Seq<u64>,
+    cs: nat,
+    st: lir::St,
+    j: nat,
+    n: nat,
+    argc: nat,
+    fuel: nat,
+)
+    requires
+        fill_pre(s, tgt, cs, n, argc),
+        argc <= j <= super::callspec::max_fill(),
+        rel(lay, sk(s, tgt, s.fp + cs, s.fp + cs + 4 + mn(j, n)), st),
+        st.stack == Seq::<lir::Val>::empty(),
+        st.locals[1] == lir::Val::I64(n as u64),
+        fuel >= super::callspec::max_fill() - j + 20,
+    ensures
+        done(lay, s, tgt, s.fp + cs, s.fp + cs + 4 + n, lir::eval(
+            lay,
+            super::run::chain(super::calllower::fill_ins(cs, j) + tail_ins(cs)),
+            st,
+            fuel,
+        )),
+    decreases super::callspec::max_fill() - j,
+{
+    let nb = s.fp + cs;
+    if j >= super::callspec::max_fill() {
+        assert(super::calllower::fill_ins(cs, j) + tail_ins(cs) =~= tail_ins(cs));
+        assert(mn(j, n) == n);
+        lemma_tail(lay, s, tgt, cs, nb + 4 + n, st, fuel);
+    } else {
+        let x = super::calllower::fill_one(cs, j);
+        let rest = super::calllower::fill_ins(cs, j + 1) + tail_ins(cs);
+        let all = super::calllower::fill_ins(cs, j) + tail_ins(cs);
+        assert(super::calllower::fill_ins(cs, j) == seq![x] + super::calllower::fill_ins(cs, j + 1));
+        assert(all =~= seq![x] + rest);
+        assert(all.len() >= 2);
+        assert(all[0] == x);
+        assert(all.skip(1) =~= rest);
+        assert(super::run::chain(all) == super::run::then(x, super::run::chain(rest)));
+        lemma_fill_one(lay, s, tgt, cs, st, j, n, argc, (fuel - 1) as nat);
+        let o1 = lir::eval(lay, x, st, (fuel - 1) as nat);
+        let st1 = o1->Normal_0;
+        lemma_fills(lay, s, tgt, cs, st1, j + 1, n, argc, (fuel - 1) as nat);
+        reveal_with_fuel(lir::eval, 1);
+    }
+}
+
+// ============================================================================
+// Section: the pieces put together
+// ============================================================================
+
+/// `eval` of the chain of a simple list followed by another list: the
+/// simple ones run, then the rest with the fuel that is left.
+pub proof fn lemma_chain_prefix(lay: lir::Layout, a: Seq<lir::Instr>, b: Seq<lir::Instr>, st: lir::St, fuel: nat)
+    requires
+        super::run::all_simple(a),
+        b.len() >= 1,
+        fuel > a.len(),
+    ensures
+        lir::eval(lay, super::run::chain(a + b), st, fuel) == match super::run::exec(lay, a, st) {
+            lir::Outcome::Normal(s1) => lir::eval(lay, super::run::chain(b), s1, (fuel - a.len()) as nat),
+            o => o,
+        },
+    decreases a.len(),
+{
+    if a.len() == 0 {
+        assert(a + b =~= b);
+    } else {
+        let ab = a + b;
+        assert(ab[0] == a[0]);
+        assert(ab.skip(1) =~= a.skip(1) + b);
+        assert(ab.len() >= 2);
+        assert(super::run::chain(ab) == super::run::then(a[0], super::run::chain(ab.skip(1))));
+        assert(super::run::all_simple(a.skip(1))) by {
+            assert forall|i: int| 0 <= i < a.skip(1).len() implies super::run::is_simple(#[trigger] a.skip(1)[i]) by {
+                assert(a.skip(1)[i] == a[i + 1]);
+            }
+        }
+        assert(super::run::is_simple(a[0]));
+        super::run::lemma_simple_fuel(lay, a[0], st, (fuel - 1) as nat, 1);
+        match lir::eval(lay, a[0], st, 1) {
+            lir::Outcome::Normal(s1) => {
+                lemma_chain_prefix(lay, a.skip(1), b, s1, (fuel - 1) as nat);
+            },
+            _ => {},
+        }
+        reveal_with_fuel(lir::eval, 1);
+    }
+}
+
+/// The fit check: with `n` in local 1, the callee's frame of `4 + n`
+/// slots after the caller's `cs` fits region 0, or the code exits to `h`.
+pub proof fn lemma_fit(lay: lir::Layout, s: js::State, st: lir::St, cs: nat, n: nat, h: js::HandlerId)
+    requires
+        rel(lay, s, st),
+        st.stack == Seq::<lir::Val>::empty(),
+        st.locals[1] == lir::Val::I64(n as u64),
+        n <= 32,
+        s.fp + cs <= s.region.len(),
+        s.region.len() < 0x100_0000,
+    ensures
+        super::run::exec(lay, super::calllower::fit_ins(cs, h), st) == if s.fp + cs + 4 + n <= s.region.len() {
+            lir::Outcome::Normal(st)
+        } else {
+            lir::Outcome::Exit(handler_index(h), Seq::<lir::Val>::empty(), st)
+        },
+{
+    broadcast use super::blocks::lemma_below_push2, super::blocks::lemma_drop_last_push;
+
+    let ins = super::calllower::fit_ins(cs, h);
+    let emp = Seq::<lir::Val>::empty();
+    let kk = 8 * (cs + 4) - 8;
+    let a0 = (8 * s.fp) as u64;
+    assert(a0 as nat == 8 * s.fp);
+    assert((kk as u64) as nat == kk);
+    super::frame::lemma_add_small(a0, kk as u64);
+    let a1 = (8 * s.fp + kk) as u64;
+    assert((n as u64) as nat == n);
+    super::propproofs::lemma_mul_small(n as u64, 8);
+    let n8 = (n * 8) as u64;
+    super::frame::lemma_add_small(a1, n8);
+    let a2 = (8 * s.fp + kk + 8 * n) as u64;
+    assert(a2 as nat == 8 * s.fp + kk + 8 * n);
+    let s1 = st.with_stack(emp.push(lir::Val::I64(a0)));
+    let s2 = st.with_stack(emp.push(lir::Val::I64(a0)).push(lir::Val::I64(kk as u64)));
+    let s3 = st.with_stack(emp.push(lir::Val::I64(a1)));
+    let s4 = st.with_stack(emp.push(lir::Val::I64(a1)).push(lir::Val::I64(n as u64)));
+    let s5 = st.with_stack(emp.push(lir::Val::I64(a1)).push(lir::Val::I64(n as u64)).push(lir::Val::I64(8)));
+    let s6 = st.with_stack(emp.push(lir::Val::I64(a1)).push(lir::Val::I64(n8)));
+    let s7 = st.with_stack(emp.push(lir::Val::I64(a2)));
+    let r1 = ins.skip(1);
+    let r2 = r1.skip(1);
+    let r3 = r2.skip(1);
+    let r4 = r3.skip(1);
+    let r5 = r4.skip(1);
+    let r6 = r5.skip(1);
+    let r7 = r6.skip(1);
+    let r8 = r7.skip(1);
+    assert(r8 =~= seq![lir::Instr::Drop]);
+    assert(r7 =~= seq![lir::Instr::BoundsCheck { region: 0, size: 8, code: handler_index(h) }] + r8);
+    assert(r6 =~= seq![lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Add))] + r7);
+    assert(r5 =~= seq![lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Mul))] + r6);
+    assert(r4 =~= seq![super::lower::i64c(8)] + r5);
+    assert(r3 =~= seq![lir::Instr::LocalGet(1)] + r4);
+    assert(r2 =~= seq![lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Add))] + r3);
+    assert(r1 =~= seq![super::lower::i64c(kk as u64)] + r2);
+    assert(r8.skip(1) =~= Seq::<lir::Instr>::empty());
+    assert(s2.stack[s2.stack.len() - 2] == lir::Val::I64(a0));
+    assert(s5.stack[s5.stack.len() - 2] == lir::Val::I64(n as u64));
+    assert(s6.stack[s6.stack.len() - 2] == lir::Val::I64(a1));
+    assert(lir::below(s5.stack, 2) == emp.push(lir::Val::I64(a1)));
+    assert(lir::below(s7.stack, 1) =~= emp);
+    assert(lir::ibin64(lir::IBin::Mul, n as u64, 8) == n8);
+    assert(lay[0].bound == 8 * s.region.len());
+    assert(st.with_stack(emp) == st);
+    assert(s7.stack.drop_last() =~= emp);
+    let fits = s.fp + cs + 4 + n <= s.region.len();
+    assert(fits <==> a2 as nat + 8 <= lay[0].bound);
+    reveal_with_fuel(super::run::exec, 2);
+    if fits {
+        assert(super::run::exec(lay, r8, s7) == lir::Outcome::Normal(st));
+        assert(super::run::exec(lay, r7, s7) == lir::Outcome::Normal(st));
+    } else {
+        assert(super::run::exec(lay, r7, s7) == lir::Outcome::Exit(handler_index(h), emp, st));
+    }
+    assert(super::run::exec(lay, r6, s6) == super::run::exec(lay, r7, s7));
+    assert(super::run::exec(lay, r5, s5) == super::run::exec(lay, r6, s6));
+    assert(super::run::exec(lay, r4, s4) == super::run::exec(lay, r5, s5));
+    assert(super::run::exec(lay, r3, s3) == super::run::exec(lay, r4, s4));
+    assert(super::run::exec(lay, r2, s2) == super::run::exec(lay, r3, s3));
+    assert(super::run::exec(lay, r1, s1) == super::run::exec(lay, r2, s2));
+    assert(super::run::exec(lay, ins, st) == super::run::exec(lay, r1, s1));
+}
+
+/// A guard whose flag is zero, over [`super::callspec::rel_c`]: the exit to
+/// the handler with `pc`, from the state the prefix left.
+pub proof fn lemma_guarded_miss_c(
+    op: js::Op,
+    pc: nat,
+    lay: lir::Layout,
+    s: js::State,
+    st: lir::St,
+    st2: lir::St,
+    p: Seq<lir::Instr>,
+    rest: lir::Instr,
+    fuel: nat,
+)
+    requires
+        super::callspec::rel_c(lay, s, st2.with_stack(Seq::<lir::Val>::empty())),
+        s.pc == pc,
+        op is Call,
+        handler_complete(s, op),
+        super::run::all_simple(p),
+        fuel > p.len() + 8,
+        super::run::exec(lay, p, st) == lir::Outcome::Normal(st2),
+        st2.stack == seq![lir::Val::I32(0)],
+    ensures
+        super::callspec::outcome_refines_c(lay, s, op, lir::eval(lay, super::blocks::guarded(p, op, pc, rest), st, fuel)),
+{
+    hide(js::step);
+    hide(js::fast_step);
+    lemma_step_handler(s, op);
+    super::run::lemma_chain(lay, p, st, (fuel - 1) as nat);
+    let exit = super::run::chain(super::lower::exit_ins(js::op_handler(op), pc));
+    reveal_with_fuel(lir::eval, 3);
+    super::intops::lemma_if0(lay, lir::Instr::Nop, exit, st2, 0, (fuel - 2) as nat);
+    super::propproofs::lemma_exit_exact(lay, js::op_handler(op), pc, st2.with_stack(Seq::<lir::Val>::empty()), (fuel - 4) as nat);
+}
+
+/// The handler is `step`, when the handler is complete.
+pub proof fn lemma_step_handler(s: js::State, op: js::Op)
+    requires
+        handler_complete(s, op),
+    ensures
+        js::handler(js::op_handler(op), s, op) == js::step(s, op),
+{
+}
+
+/// Sites count up: the `Call` at `pc` has a site below the count.
+pub proof fn lemma_call_site_mono(c: js::Code, p: nat, q: nat)
+    requires
+        p <= q,
+    ensures
+        super::callspec::call_site(c, p) <= super::callspec::call_site(c, q),
+    decreases q - p,
+{
+    if p < q {
+        lemma_call_site_mono(c, p, (q - 1) as nat);
+    }
+}
+
+/// The `Call` at `pc` has a site below [`super::callspec::n_sites`].
+pub proof fn lemma_call_site_lt(c: js::Code, pc: nat)
+    requires
+        pc < c.ops.len(),
+        c.ops[pc as int] is Call,
+    ensures
+        super::callspec::call_site(c, pc) < super::callspec::n_sites(c),
+{
+    lemma_call_site_mono(c, pc + 1, c.ops.len());
+    assert(super::callspec::call_site(c, pc + 1) == super::callspec::call_site(c, pc) + 1);
+}
+
+// ============================================================================
+// Section: the lists are simple
+// ============================================================================
+
+/// [`super::calllower::cc_ld`] is simple, and three instructions.
+pub proof fn lemma_cc_simple(off: nat)
+    ensures
+        super::run::all_simple(super::calllower::cc_ld(off)),
+        super::calllower::cc_ld(off).len() == 3,
+{
+    let l = super::calllower::cc_ld(off);
+    assert(super::run::all_simple(l)) by {
+        assert forall|i: int| 0 <= i < l.len() implies super::run::is_simple(#[trigger] l[i]) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+}
+
+/// Two simple lists, appended, are simple.
+pub proof fn lemma_app(a: Seq<lir::Instr>, b: Seq<lir::Instr>)
+    requires
+        super::run::all_simple(a),
+        super::run::all_simple(b),
+    ensures
+        super::run::all_simple(a + b),
+        (a + b).len() == a.len() + b.len(),
+{
+    super::intops::lemma_simple_concat(a, b);
+}
+
+/// The flag is simple, and 56 instructions.
+pub proof fn lemma_flag_simple(k: nat, callee: nat, argc: nat)
+    ensures
+        super::run::all_simple(super::calllower::call_flag(k, callee, argc)),
+        super::calllower::call_flag(k, callee, argc).len() == 56,
+{
+    let e = super::callspec::site_off(k);
+    let m = super::callspec::max_fill() as u64;
+    let l2a = seq![super::lower::i64c(0), super::lower::cmp64(lir::ICmp::Ne)];
+    let l2b = seq![super::lower::cmp64(lir::ICmp::Eq), super::calllower::and32()];
+    let l2c = seq![super::lower::cmp64(lir::ICmp::LeU), super::calllower::and32()];
+    let l3a = seq![super::lower::i64c(0), super::lower::cmp64(lir::ICmp::Ne), super::calllower::and32()];
+    let l3b = seq![super::lower::i64c(m), super::lower::cmp64(lir::ICmp::LeU), super::calllower::and32()];
+    let l3c = seq![
+        super::lower::i64c(js::ret_limit() as u64),
+        super::lower::cmp64(lir::ICmp::LtU),
+        super::calllower::and32(),
+    ];
+    let l1 = seq![super::lower::i64c(argc as u64)];
+    let l5 = seq![
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Add)),
+        lir::Instr::LocalTee(1),
+        super::lower::i64c(m),
+        super::lower::cmp64(lir::ICmp::LeU),
+        super::calllower::and32(),
+    ];
+    assert(super::run::all_simple(l2a)) by {
+        assert forall|i: int| 0 <= i < l2a.len() implies super::run::is_simple(#[trigger] l2a[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    assert(super::run::all_simple(l2b)) by {
+        assert forall|i: int| 0 <= i < l2b.len() implies super::run::is_simple(#[trigger] l2b[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    assert(super::run::all_simple(l2c)) by {
+        assert forall|i: int| 0 <= i < l2c.len() implies super::run::is_simple(#[trigger] l2c[i]) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    assert(super::run::all_simple(l3a)) by {
+        assert forall|i: int| 0 <= i < l3a.len() implies super::run::is_simple(#[trigger] l3a[i]) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+    assert(super::run::all_simple(l3b)) by {
+        assert forall|i: int| 0 <= i < l3b.len() implies super::run::is_simple(#[trigger] l3b[i]) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+    assert(super::run::all_simple(l3c)) by {
+        assert forall|i: int| 0 <= i < l3c.len() implies super::run::is_simple(#[trigger] l3c[i]) by {
+            assert(i == 0 || i == 1 || i == 2);
+        }
+    }
+    assert(super::run::all_simple(l1)) by {
+        assert forall|i: int| 0 <= i < l1.len() implies super::run::is_simple(#[trigger] l1[i]) by {
+            assert(i == 0);
+        }
+    }
+    assert(super::run::all_simple(l5)) by {
+        assert forall|i: int| 0 <= i < l5.len() implies super::run::is_simple(#[trigger] l5[i]) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        }
+    }
+    lemma_cc_simple(0);
+    lemma_cc_simple(8);
+    lemma_cc_simple(e);
+    lemma_cc_simple(e + 16);
+    lemma_cc_simple(e + 24);
+    lemma_load_simple(reg_off(callee));
+    let c0 = super::calllower::cc_ld(0);
+    let ld = super::lower::load_ins(reg_off(callee));
+    let ce = super::calllower::cc_ld(e);
+    let c2 = super::calllower::cc_ld(e + 16);
+    let c3 = super::calllower::cc_ld(e + 24);
+    let c8 = super::calllower::cc_ld(8);
+    lemma_app(c0, l2a);
+    lemma_app(c0 + l2a, ld);
+    lemma_app(c0 + l2a + ld, ce);
+    lemma_app(c0 + l2a + ld + ce, l2b);
+    let p1 = c0 + l2a + ld + ce + l2b;
+    lemma_app(p1, ce);
+    lemma_app(p1 + ce, l3a);
+    lemma_app(p1 + ce + l3a, l1);
+    lemma_app(p1 + ce + l3a + l1, c2);
+    lemma_app(p1 + ce + l3a + l1 + c2, l2c);
+    let p2 = p1 + ce + l3a + l1 + c2 + l2c;
+    lemma_app(p2, c2);
+    lemma_app(p2 + c2, l3b);
+    lemma_app(p2 + c2 + l3b, c3);
+    lemma_app(p2 + c2 + l3b + c3, l3b);
+    let p3 = p2 + c2 + l3b + c3 + l3b;
+    lemma_app(p3, c2);
+    lemma_app(p3 + c2, c3);
+    lemma_app(p3 + c2 + c3, l5);
+    lemma_app(p3 + c2 + c3 + l5, c8);
+    lemma_app(p3 + c2 + c3 + l5 + c8, l3c);
+    assert(super::calllower::call_flag(k, callee, argc) == p3 + c2 + c3 + l5 + c8 + l3c);
+}
+
+/// The fit check is simple, and nine instructions.
+pub proof fn lemma_fit_simple(cs: nat, h: js::HandlerId)
+    ensures
+        super::run::all_simple(super::calllower::fit_ins(cs, h)),
+        super::calllower::fit_ins(cs, h).len() == 9,
+{
+    let l = super::calllower::fit_ins(cs, h);
+    assert(super::run::all_simple(l)) by {
+        assert forall|i: int| 0 <= i < l.len() implies super::run::is_simple(#[trigger] l[i]) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4 || i == 5 || i == 6 || i == 7 || i == 8);
+        }
+    }
+}
+
+/// The header is simple, and 38 instructions.
+pub proof fn lemma_header_simple(cs: nat, callee: nat, this: nat, argc: nat, pc: nat)
+    ensures
+        super::run::all_simple(super::calllower::header_ins(cs, callee, this, argc, pc)),
+        super::calllower::header_ins(cs, callee, this, argc, pc).len() == 38,
+{
+    let v2 = seq![super::lower::i64c(js::enc_argc(argc, js::kind_plain()))];
+    let rt = seq![
+        super::lower::i64c(24),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Shl)),
+        super::lower::i64c(super::calllower::ret_low(pc)),
+        lir::Instr::Bin(lir::BinOp::I64(lir::IBin::Or)),
+    ];
+    assert(super::run::all_simple(v2)) by {
+        assert forall|i: int| 0 <= i < v2.len() implies super::run::is_simple(#[trigger] v2[i]) by {
+            assert(i == 0);
+        }
+    }
+    assert(super::run::all_simple(rt)) by {
+        assert forall|i: int| 0 <= i < rt.len() implies super::run::is_simple(#[trigger] rt[i]) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3);
+        }
+    }
+    lemma_cc_simple(8);
+    lemma_app(super::calllower::cc_ld(8), rt);
+    let v3 = ret_val(pc);
+    lemma_load_simple(reg_off(callee));
+    lemma_load_simple(reg_off(this));
+    let o0 = super::calllower::new_off(cs, js::hdr_callee());
+    let o1 = super::calllower::new_off(cs, js::hdr_this());
+    let o2 = super::calllower::new_off(cs, js::hdr_argc());
+    let o3 = super::calllower::new_off(cs, js::hdr_ret());
+    lemma_store_simple(o0, super::lower::load_ins(reg_off(callee)));
+    lemma_store_simple(o1, super::lower::load_ins(reg_off(this)));
+    lemma_store_simple(o2, v2);
+    lemma_store_simple(o3, v3);
+    let h0 = super::lower::store_ins(o0, super::lower::load_ins(reg_off(callee)));
+    let h1 = super::lower::store_ins(o1, super::lower::load_ins(reg_off(this)));
+    let h2 = super::lower::store_ins(o2, v2);
+    let h3 = super::lower::store_ins(o3, v3);
+    lemma_app(h0, h1);
+    lemma_app(h0 + h1, h2);
+    lemma_app(h0 + h1 + h2, h3);
+    assert(super::calllower::header_ins(cs, callee, this, argc, pc) == h0 + h1 + h2 + h3);
+}
+
+// ============================================================================
+// Section: the lowering of `Call`
+// ============================================================================
+
+/// What a well-formed state says of the running code and its frame.
+pub proof fn lemma_wf(s: js::State)
+    requires
+        js::state_wf(s),
+    ensures
+        op_wf_cur(s),
+        js::cur_code(s).ops.len() < js::ret_limit(),
+        s.fp + js::frame_size(js::cur_code(s)) <= s.region.len(),
+        s.region.len() < js::ret_limit(),
+{
+    let id = js::frame_code_id(s, s.fp);
+    assert(id < s.codes.len());
+    let c = s.codes[id as int];
+    assert(js::code_wf(c));
+    assert(js::op_wf(c, c.ops[s.pc as int]));
+}
+
+/// The op at `pc` is well-formed for the running code.
+pub open spec fn op_wf_cur(s: js::State) -> bool {
+    js::op_wf(js::cur_code(s), js::fetch(s))
+}
+
+/// The premises of [`super::contract::lowers_c`].
+pub open spec fn call_pre(lay: lir::Layout, s: js::State, st: lir::St, c: js::Code, op: js::Op, pc: nat, fuel: nat) -> bool {
+    &&& fuel >= super::callspec::call_fuel()
+    &&& super::callspec::rel_c(lay, s, st)
+    &&& st.stack == Seq::<lir::Val>::empty()
+    &&& js::state_wf(s)
+    &&& js::cur_code(s) == c
+    &&& s.pc == pc
+    &&& js::fetch(s) == op
+    &&& handler_complete(s, op)
+}
+
+/// The callee's frame as `step`'s fast path writes it.
+pub open spec fn target(s: js::State, nb: nat, op: js::Op, cc: js::Code) -> Seq<u64> {
+    match op {
+        js::Op::Call { callee, this, args, argc, .. } => js::pushed_region(
+            s,
+            nb,
+            js::reg(s, callee),
+            js::reg(s, this),
+            args,
+            argc,
+            cc,
+            js::enc_raw(js::pack_ret(s.fp, s.pc)),
+        ),
+        _ => s.region,
+    }
+}
+
+/// The fast path holds, and `step` is the fast step, which is [`called`].
+pub proof fn lemma_fast(
+    lay: lir::Layout,
+    s: js::State,
+    st2: lir::St,
+    c: js::Code,
+    op: js::Op,
+    k: nat,
+    callee: nat,
+    argc: nat,
+)
+    requires
+        js::state_wf(s),
+        js::cur_code(s) == c,
+        op is Call,
+        op->Call_callee == callee,
+        op->Call_argc == argc,
+        argc <= super::callspec::max_fill(),
+        super::callspec::call_rel(lay, s, st2.mem),
+        k < super::callspec::n_sites(c),
+        flag_d(lay, s, st2.mem, k, callee, argc) != 0,
+        s.fp + js::frame_size(c) + 4 + nsum(lay, st2.mem, k) <= s.region.len(),
+        s.pc < js::ret_limit(),
+    ensures
+        ({
+            let f = js::call_target(s, js::reg(s, callee))->Some_0;
+            let cc = s.codes[f.code as int];
+            &&& js::call_target(s, js::reg(s, callee)) is Some
+            &&& f.code < s.codes.len()
+            &&& cc.nparams == ccw(lay, st2.mem, eo(k, 2))
+            &&& cc.nregs == ccw(lay, st2.mem, eo(k, 3))
+            &&& js::fast_path(s, op)
+            &&& js::step(s, op) == js::fast_step(s, op)
+        }),
+{
+    let m = st2.mem;
+    lemma_flag_facts(lay, s, m, k, callee, argc);
+    assert(super::callspec::call_entry_rel(lay, s, m, k));
+    let w0 = super::callspec::site_word(lay, m, k, 0);
+    lemma_word_u64(lay, m, eo(k, 0));
+    lemma_word_u64(lay, m, eo(k, 1));
+    lemma_word_u64(lay, m, eo(k, 2));
+    lemma_word_u64(lay, m, eo(k, 3));
+    lemma_word_u64(lay, m, 0);
+    lemma_word_u64(lay, m, 8);
+    assert(w0 == super::callspec::cword(lay, m, eo(k, 0)));
+    assert(w0 as u64 == js::reg(s, callee));
+    assert(super::callspec::may_call(lay, m) != 0);
+}
+
+/// A word of the call cache is a `u64`.
+pub proof fn lemma_word_u64(lay: lir::Layout, m: lir::Mem, off: nat)
+    ensures
+        super::callspec::cword(lay, m, off) < 0x1_0000_0000_0000_0000,
+        ccw(lay, m, off) as nat == super::callspec::cword(lay, m, off),
+{
+    super::propproofs::lemma_word_u64(lay, 4, m, off);
+}
+
+/// The guard passed: the fit check, then the callee's frame and the call
+/// exit, or the handler's exit when the frame does not fit.
+pub proof fn lemma_call_hit(
+    lay: lir::Layout,
+    s: js::State,
+    st: lir::St,
+    st3: lir::St,
+    c: js::Code,
+    op: js::Op,
+    pc: nat,
+    fuel: nat,
+    k: nat,
+)
+    requires
+        call_pre(lay, s, st, c, op, pc, fuel),
+        op is Call,
+        pc < js::ret_limit(),
+        op->Call_argc <= super::callspec::max_fill(),
+        k == super::callspec::call_site(c, pc),
+        k < super::callspec::n_sites(c),
+        st3.mem == st.mem,
+        st3.stack == Seq::<lir::Val>::empty(),
+        st3.locals == st.locals.update(1, lir::Val::I64(nsum(lay, st.mem, k))),
+        flag_d(lay, s, st.mem, k, op->Call_callee, op->Call_argc) != 0,
+    ensures
+        super::callspec::outcome_refines_c(
+            lay,
+            s,
+            op,
+            lir::eval(
+                lay,
+                super::run::chain(
+                    super::calllower::fit_ins(js::frame_size(c), js::op_handler(op)) + super::calllower::push_ins(
+                        js::frame_size(c),
+                        op->Call_callee,
+                        op->Call_this,
+                        op->Call_args,
+                        op->Call_argc,
+                        pc,
+                    ),
+                ),
+                st3,
+                (fuel - 2) as nat,
+            ),
+        ),
+{
+    let (callee, this, args, argc) = (op->Call_callee, op->Call_this, op->Call_args, op->Call_argc);
+    let m = st.mem;
+    let cs = js::frame_size(c);
+    let nb = s.fp + cs;
+    lemma_wf(s);
+    lemma_flag_facts(lay, s, m, k, callee, argc);
+    lemma_word_u64(lay, m, eo(k, 2));
+    lemma_word_u64(lay, m, eo(k, 3));
+    lemma_word_u64(lay, m, 8);
+    let w2 = ccw(lay, m, eo(k, 2));
+    let w3 = ccw(lay, m, eo(k, 3));
+    let n: nat = (w2 + w3) as nat;
+    assert(nsum(lay, m, k) == n as u64);
+    assert(rel(lay, s, st3));
+    assert(super::callspec::rel_c(lay, s, st3));
+    lemma_step_handler(s, op);
+    // The pieces.
+    let h = js::op_handler(op);
+    let fit = super::calllower::fit_ins(cs, h);
+    let hd = super::calllower::header_ins(cs, callee, this, argc, pc);
+    let ar = super::calllower::args_ins(cs, args, argc);
+    let fl = super::calllower::fill_ins(cs, argc);
+    let tl = tail_ins(cs);
+    let sp = fit + hd + ar;
+    assert(super::calllower::push_ins(cs, callee, this, args, argc, pc) == hd + ar + fl + tl);
+    assert(fit + (hd + ar + fl + tl) =~= sp + (fl + tl));
+    lemma_fit_simple(cs, h);
+    lemma_header_simple(cs, callee, this, argc, pc);
+    lemma_args_simple(cs, args, argc);
+    lemma_app(fit, hd);
+    lemma_app(fit + hd, ar);
+    lemma_chain_prefix(lay, sp, fl + tl, st3, (fuel - 2) as nat);
+    super::run::lemma_exec_concat(lay, fit + hd, ar, st3);
+    super::run::lemma_exec_concat(lay, fit, hd, st3);
+    lemma_fit(lay, s, st3, cs, n, h);
+    if nb + 4 + n <= s.region.len() {
+        // The callee's frame.
+        lemma_fast(lay, s, st3, c, op, k, callee, argc);
+        let f = js::call_target(s, js::reg(s, callee))->Some_0;
+        let cc = s.codes[f.code as int];
+        assert(js::frame_size(cc) == 4 + n);
+        let tgt = target(s, nb, op, cc);
+        assert(tgt.len() == s.region.len());
+        assert(super::callspec::fp_word(lay, m) == s.fp);
+        assert(ccw(lay, st3.mem, 8) == s.fp as u64);
+        assert(header_pre(lay, s, tgt, nb, st3, callee, this, argc));
+        lemma_header(lay, s, tgt, cs, st3, callee, this, argc);
+        let st4 = super::run::exec(lay, hd, st3)->Normal_0;
+        assert forall|i: nat| i < argc implies #[trigger] tgt[(s.fp + cs + 4 + i) as int] == js::reg(s, args + i) by {
+            assert(js::reg_slot(s.fp, args + i) == js::reg_slot(s.fp, args + ((s.fp + cs + 4 + i) - nb - 4) as nat));
+        }
+        lemma_args(lay, s, tgt, cs, st4, args, argc);
+        let st5 = super::run::exec(lay, ar, st4)->Normal_0;
+        assert forall|j: nat| argc <= j < n implies #[trigger] tgt[(s.fp + cs + 4 + j) as int] == js::UNDEFINED by {}
+        assert(n <= super::callspec::max_fill());
+        assert(argc <= n);
+        assert(s.region.len() < 0x100_0000);
+        assert(s.fp + cs + 4 + n <= s.region.len());
+        assert(fill_pre(s, tgt, cs, n, argc));
+        assert(mn(argc, n) == argc);
+        assert(st5.locals[1] == lir::Val::I64(n as u64));
+        lemma_fills(lay, s, tgt, cs, st5, argc, n, argc, ((fuel - 2) as nat - sp.len()) as nat);
+        assert(upto(s.region, tgt, nb, nb + 4 + n) =~= tgt);
+        assert(called(s, tgt, nb, nb + 4 + n) == js::fast_step(s, op));
+    } else {
+        assert(super::run::exec(lay, sp, st3) == lir::Outcome::Exit(handler_index(h), Seq::<lir::Val>::empty(), st3));
+    }
+}
+
+/// One state: the lowering's outcome refines `step`.
+pub proof fn lemma_call_case(
+    lay: lir::Layout,
+    s: js::State,
+    st: lir::St,
+    c: js::Code,
+    op: js::Op,
+    pc: nat,
+    lbl: nat,
+    fuel: nat,
+)
+    requires
+        call_pre(lay, s, st, c, op, pc, fuel),
+        op is Call,
+    ensures
+        super::callspec::outcome_refines_c(lay, s, op, lir::eval(lay, super::lower::lower(c, op, pc, lbl), st, fuel)),
+{
+    let (callee, this, args, argc) = (op->Call_callee, op->Call_this, op->Call_args, op->Call_argc);
+    let h = js::op_handler(op);
+    assert(!(js::op_class(op) is Handler));
+    assert(super::lower::lower(c, op, pc, lbl) == super::calllower::lower_call(c, op, pc));
+    lemma_wf(s);
+    lemma_step_handler(s, op);
+    assert(pc < js::ret_limit());
+    if argc > super::callspec::max_fill() {
+        super::propproofs::lemma_exit_exact(lay, h, pc, st, fuel);
+    } else {
+        let k = super::callspec::call_site(c, pc);
+        assert(c.ops[pc as int] == op);
+        lemma_call_site_lt(c, pc);
+        let cs = js::frame_size(c);
+        let p = super::calllower::call_flag(k, callee, argc);
+        let rest = super::run::chain(
+            super::calllower::fit_ins(cs, h) + super::calllower::push_ins(cs, callee, this, args, argc, pc),
+        );
+        assert(super::calllower::lower_call(c, op, pc) == super::blocks::guarded(p, op, pc, rest));
+        assert(super::callspec::site_off(k) + 32 <= lay[4].bound);
+        assert(super::frame::slot_ok(s, reg_off(callee)));
+        lemma_flag_is(k, callee, argc);
+        lemma_fd(lay, s, st, k, callee, argc);
+        lemma_flag_simple(k, callee, argc);
+        let g = flag_d(lay, s, st.mem, k, callee, argc);
+        let st2 = lir::St {
+            stack: seq![lir::Val::I32(g)],
+            locals: st.locals.update(1, lir::Val::I64(nsum(lay, st.mem, k))),
+            mem: st.mem,
+        };
+        let st3 = st2.with_stack(Seq::<lir::Val>::empty());
+        assert(rel(lay, s, st2));
+        if g == 0 {
+            lemma_guarded_miss_c(op, pc, lay, s, st, st2, p, rest, fuel);
+        } else {
+            super::blocks::lemma_guarded(op, pc, lbl, lay, s, st, st2, p, rest, g, fuel);
+            lemma_call_hit(lay, s, st, st3, c, op, pc, fuel, k);
+        }
+    }
+}
+
+/// **The lowering of `Call` meets its contract.**
+pub proof fn lemma_lower_call_refines(c: js::Code, op: js::Op, pc: nat, lbl: nat)
+    requires
+        op is Call,
+    ensures
+        super::contract::lowers_c(c, op, pc, super::lower::lower(c, op, pc, lbl)),
+{
+    let code = super::lower::lower(c, op, pc, lbl);
+    assert forall|lay: lir::Layout, s: js::State, st: lir::St, fuel: nat|
+        #![trigger lir::eval(lay, code, st, fuel), super::callspec::rel_c(lay, s, st)]
+        fuel >= super::callspec::call_fuel() && super::callspec::rel_c(lay, s, st) && st.stack == Seq::<lir::Val>::empty()
+            && js::state_wf(s) && js::cur_code(s) == c && s.pc == pc && js::fetch(s) == op
+            && handler_complete(s, op) implies super::callspec::outcome_refines_c(
+        lay,
+        s,
+        op,
+        lir::eval(lay, code, st, fuel),
+    ) by {
+        lemma_call_case(lay, s, st, c, op, pc, lbl, fuel);
+    }
 }
 
 } // verus!

@@ -98,9 +98,24 @@
 //! slot into the destination register or stores the value register into it;
 //! every other case exits to the op's handler (`handler_complete` again).
 //!
+//! **Calls through a call cache** ([`callspec`], [`calllower`],
+//! [`callproofs`]): `lemma_lower_call_refines` proves that the lowering of
+//! `Call` satisfies [`contract::lowers_c`], the statement over
+//! [`callspec::rel_c`], which adds to [`spec::rel`] the call cache in region
+//! 4 (a permission word, the frame base, one entry per call site naming a
+//! fast-callable callee with its code, parameter and register counts). When
+//! the host allows calls and the callee register is the site's cached
+//! callee, with no more arguments than parameters, at most 16 parameter and
+//! register slots, and a frame that fits the region, the code writes the
+//! callee's frame after the caller's exactly as `step`'s fast path pushes it
+//! ([`js::pushed_region`]), moves the frame base in local 0, and leaves
+//! through the call exit, whose state is related to `step`'s after the call;
+//! every other case exits to the `Call`'s handler from the state as it was.
+//!
 //! The proofs add no axiom; their hypotheses are `handler_complete` and
 //! `fp_is_number` and `cvt_is_number`, all antecedents of
-//! [`contract::lowers`] and [`contract::lowers_p`], so the guarantee is
+//! [`contract::lowers`], [`contract::lowers_p`] and [`contract::lowers_c`],
+//! so the guarantee is
 //! conditional on them. The facts about `f64_of_int` are theorems about its
 //! definition, not axioms.
 //!
@@ -119,8 +134,11 @@
 //!   - **Element access** (`GetElem`, `SetElem`) and the environment ops:
 //!     [`propspec`] gives cells their property slots in LIR's memory, not
 //!     their elements or environment slots.
-//!   - `Call`, `Return` (they move `fp`), `GetException`, `GetArgc` (they
-//!     read state with no byte home yet), and `ThrowIfHole`.
+//!   - `Return` (it reads the caller's call op for its destination, which
+//!     has no byte home), the other calls (`CallSpread`, `New`, ...), a
+//!     `Call` of a native, bound or sloppy function (it exits),
+//!     `GetException`, `GetArgc` (they read state with no byte home yet),
+//!     and `ThrowIfHole`.
 //!   - `Loop` has no per-op lowering (it reads the termination flag and
 //!     counts a back-edge, neither of which is frame state). The
 //!     whole-function layout compiles it instead, as a back-edge that
@@ -134,7 +152,7 @@
 //!   it but not proven to meet it; nor is the body proven to refine a
 //!   sequence of `step`s (the per-op proofs compose only on paper so far).
 //!   Composing them needs one more fact the per-op statements do not give:
-//!   that the lowerings of the other ops leave regions 1 to 3 alone
+//!   that the lowerings of the other ops leave regions 1 to 4 alone
 //!   ([`contract`]'s "Property access").
 //!   Compiled code runs (`crate::jitrt`), and the evidence for it is the
 //!   comparison with the interpreter (`tests/jit_run.rs`, Test262).
