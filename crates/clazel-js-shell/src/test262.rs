@@ -20,7 +20,11 @@
 //! [`Runtime`] with a [`ShellHost`]; the native harness (`assert`,
 //! `assert.sameValue`, `assert.notSameValue`, `assert.throws`, `print`) and
 //! `$262` are closures made with [`Scope::function`]; the harness files are
-//! compiled with [`Scope::compile_script`] in each runtime; and a run that
+//! compiled with [`Scope::compile_script`] in each runtime; a module test
+//! goes through [`Scope::parse_module`], [`Scope::load_requested_modules`],
+//! [`Scope::link`] and [`Scope::evaluate_module`], with the jobs run between,
+//! and its imports are the vendored files, loaded by [`ShellHost`]'s
+//! `load_imported_module`; and a run that
 //! goes on too long is stopped by a [`Watchdog`] through the runtime's
 //! `Terminator`, where the browser's runner gives the interpreter a step
 //! budget. An engine error has no detail beyond the API's
@@ -32,11 +36,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use clazel_js::{
-    Args, Callable, Config, Error, Key, Limits, Local, PropertyDescriptor, Realm, RealmOptions,
-    Result as JsResult, Runtime, Scope, Source, ValueKind,
+    Args, Callable, Config, Error, Key, Limits, Local, Module, PromiseState, PropertyDescriptor,
+    Realm, RealmOptions, Result as JsResult, Runtime, Scope, Script, Source, ValueKind,
 };
 
-use crate::host::ShellHost;
+use crate::host::{ShellHost, file_data};
 use crate::watchdog::Watchdog;
 
 /// A test's row in the generated table.
@@ -128,13 +132,15 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(60);
 /// The harness files this runner runs as they are, before a test that
 /// includes them: `sta.js` (always), `doneprintHandle.js` (for an `async`
 /// test) and the includes of the tests of generators and async functions.
-pub const RUN_INCLUDES: [&str; 6] = [
+pub const RUN_INCLUDES: [&str; 8] = [
     "sta.js",
     "doneprintHandle.js",
     "asyncHelpers.js",
     "compareArray.js",
     "propertyHelper.js",
     "isConstructor.js",
+    "proxyTrapsHelper.js",
+    "fnGlobalObject.js",
 ];
 
 /// The harness files the native harness stands in for.
@@ -316,6 +322,10 @@ const KNOWN_GAPS: &[(&str, &str)] = &[
         NO_TO_STRING,
     ),
     (
+        "built-ins/Function/prototype/toString/proxy-non-callable-throws.js",
+        NO_TO_STRING,
+    ),
+    (
         "built-ins/GeneratorFunction/instance-restricted-properties.js",
         RESTRICTED,
     ),
@@ -333,11 +343,6 @@ pub fn not_run(case: &Case) -> Option<String> {
     {
         return Some("negative parse/early test (the parser's evidence, not run)".into());
     }
-    if case.flags.contains(&"module") {
-        return Some(
-            "module (the API's module records: Scope::parse_module is not implemented yet)".into(),
-        );
-    }
     if case.path.starts_with("harness/") {
         return Some("test of the real harness files (replaced by the native harness)".into());
     }
@@ -347,16 +352,39 @@ pub fn not_run(case: &Case) -> Option<String> {
         .map(|i| format!("includes {i} (needs built-ins of later groups of 7.9)"))
 }
 
-/// The runs of a test: whether to prefix a Use Strict Directive, one entry a
-/// run.
-pub fn runs(case: &Case) -> Vec<bool> {
+/// One run of a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Run {
+    /// A script, as it is.
+    Sloppy,
+    /// A script with a Use Strict Directive put before it.
+    Strict,
+    /// A module (strict, with no directive prologue to add).
+    Module,
+}
+
+impl Run {
+    /// The word a failure names the run by.
+    pub fn name(self) -> &'static str {
+        match self {
+            Run::Sloppy => "sloppy",
+            Run::Strict => "strict",
+            Run::Module => "module",
+        }
+    }
+}
+
+/// The runs of a test, as its flags ask.
+pub fn runs(case: &Case) -> Vec<Run> {
     let has = |f: &str| case.flags.contains(&f);
-    if has("raw") || has("noStrict") {
-        vec![false]
+    if has("module") {
+        vec![Run::Module]
+    } else if has("raw") || has("noStrict") {
+        vec![Run::Sloppy]
     } else if has("onlyStrict") {
-        vec![true]
+        vec![Run::Strict]
     } else {
-        vec![false, true]
+        vec![Run::Sloppy, Run::Strict]
     }
 }
 
@@ -722,6 +750,32 @@ fn classify(
     }
 }
 
+/// What a test compiles to.
+enum Compiled {
+    Script(Script),
+    Module(Module),
+}
+
+/// Runs the jobs, then `Err` of a rejected promise's reason.
+fn settled(scope: &mut Scope<'_>, promise: Local<'_>) -> JsResult<()> {
+    scope.run_jobs()?;
+    match scope.promise_state(promise)? {
+        PromiseState::Fulfilled(_) => Ok(()),
+        PromiseState::Rejected(reason) => Err(scope.throw(reason)),
+        PromiseState::Pending => Err(Error::WrongType("a module promise that settles")),
+    }
+}
+
+/// LoadRequestedModules, Link and Evaluate of the test's module, with the
+/// jobs run between, as a host does.
+fn run_module(scope: &mut Scope<'_>, module: &Module) -> JsResult<()> {
+    let loaded = scope.load_requested_modules(module)?;
+    settled(scope, loaded)?;
+    scope.link(module)?;
+    let evaluated = scope.evaluate_module(module)?;
+    settled(scope, evaluated)
+}
+
 /// A Test262 runner over the vendored files under one root.
 #[derive(Debug)]
 pub struct Runner {
@@ -757,14 +811,14 @@ impl Runner {
         let body =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut worst = Outcome::Pass;
-        for strict in runs(case) {
-            let text = if strict {
+        for run in runs(case) {
+            let text = if run == Run::Strict {
                 format!("\"use strict\";\n{body}")
             } else {
                 body.clone()
             };
-            let out = self.run_one(case, &text);
-            let mode = if strict { "strict" } else { "sloppy" };
+            let out = self.run_one(case, run, &path, &text);
+            let mode = run.name();
             worst = match (worst, out) {
                 (Outcome::Fail(m), _) => Outcome::Fail(m),
                 (_, Outcome::Fail(m)) => Outcome::Fail(format!("{mode}: {m}")),
@@ -779,13 +833,13 @@ impl Runner {
     /// One run: a new runtime and realm, the test compiled, the harness
     /// installed, the test run (and for an `async` test the job queue), all
     /// under a watchdog.
-    fn run_one(&self, case: &Case, text: &str) -> Outcome {
+    fn run_one(&self, case: &Case, run: Run, path: &Path, text: &str) -> Outcome {
         let mut rt = match Runtime::new(Config::new(LIMITS), ShellHost::new()) {
             Ok(rt) => rt,
             Err(e) => return Outcome::Fail(format!("could not make a runtime: {e}")),
         };
         let watchdog = Watchdog::start(rt.terminator(), self.time_limit);
-        let outcome = rt.scope(|scope| self.run_in(scope, case, text));
+        let outcome = rt.scope(|scope| self.run_in(scope, case, run, path, text));
         let fired = watchdog.stop();
         match outcome {
             Outcome::Fail(m) if fired => Outcome::Fail(format!(
@@ -796,15 +850,30 @@ impl Runner {
         }
     }
 
-    fn run_in(&self, scope: &mut Scope<'_>, case: &Case, text: &str) -> Outcome {
+    fn run_in(
+        &self,
+        scope: &mut Scope<'_>,
+        case: &Case,
+        run: Run,
+        path: &Path,
+        text: &str,
+    ) -> Outcome {
         let realm = match scope.create_realm(RealmOptions::default()) {
             Ok(realm) => realm,
             Err(e) => return Outcome::Fail(format!("create_realm: {e}")),
         };
         // The test is compiled before the harness runs, as the browser's
         // runner compiles it before it makes its VM.
-        let script = match scope.compile_script(&realm, Source::new(case.path, text)) {
-            Ok(script) => script,
+        let compiled = if run == Run::Module {
+            let source = Source::new(case.path, text).with_host_defined(file_data(path));
+            scope.parse_module(&realm, source).map(Compiled::Module)
+        } else {
+            scope
+                .compile_script(&realm, Source::new(case.path, text))
+                .map(Compiled::Script)
+        };
+        let compiled = match compiled {
+            Ok(compiled) => compiled,
             Err(Error::Thrown(_)) => return Outcome::Fail("does not parse".into()),
             Err(Error::NotImplemented(feature)) => {
                 return Outcome::Xfail(format!("the compiler does not yet compile {feature}"));
@@ -826,7 +895,21 @@ impl Runner {
                 other => Outcome::Fail(format!("harness: {other}")),
             };
         }
-        let mut result = scope.run_script(&script).map(|_| ());
+        // Imports (a module's, or a script's `import()`) are the vendored
+        // files, relative to the test's.
+        match scope.host_mut::<ShellHost>() {
+            Ok(host) => host.load_files(path, &realm),
+            Err(e) => return Outcome::Fail(format!("the host: {e}")),
+        }
+        let mut result = match compiled {
+            Compiled::Script(script) => scope.run_script(&script).map(|_| ()),
+            Compiled::Module(module) => {
+                if let Ok(host) = scope.host_mut::<ShellHost>() {
+                    host.file_module(path, &module);
+                }
+                run_module(scope, &module)
+            }
+        };
         let negative = case.negative.filter(|(phase, _)| *phase == "runtime");
         if result.is_ok() && case.flags.contains(&"async") {
             // An `async` test reports through `$DONE` (doneprintHandle.js),
