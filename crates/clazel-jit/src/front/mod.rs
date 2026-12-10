@@ -170,6 +170,7 @@ pub mod contract;
 pub mod dblops;
 pub mod dispatch;
 pub mod fncontract;
+pub mod fnverify;
 pub mod fnemit;
 pub mod fnproofs;
 pub mod fnspec;
