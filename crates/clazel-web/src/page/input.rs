@@ -25,8 +25,9 @@
 //!   and the text input (`beforeinput`, the change, `input`), then `keyup`.
 //!   `keydown`'s default actions: Tab and Shift-Tab move focus in sequential
 //!   focus navigation order; Enter on a link, a button or a checkbox
-//!   clicks it, in a text input implicitly submits its form (HTML
-//!   §4.10.21.2†) and in a `textarea` inserts a line break; Backspace deletes
+//!   clicks it, in a text input commits the value (`change`, if it changed:
+//!   HTML §4.10.5.5†) and implicitly submits its form (HTML §4.10.21.2†),
+//!   and in a `textarea` inserts a line break; Backspace deletes
 //!   the last character of a text control. Space on a button or a
 //!   checkbox clicks it at `keyup`.
 //! - **Text editing is the end of the value only**: there is no caret or
@@ -623,12 +624,48 @@ fn enter(scope: &mut Scope<'_>, target: usize, k: &KeyInput) -> Result<()> {
             key_click(scope, target)
         }
         _ if textarea => edit(scope, target, Edit::Insert("\n".to_owned())),
-        _ if text_input => match form {
-            Some(f) => implicit_submission(scope, f),
-            None => Ok(()),
-        },
+        _ if text_input => {
+            commit(scope, target)?;
+            match form {
+                Some(f) => implicit_submission(scope, f),
+                None => Ok(()),
+            }
+        }
         _ => Ok(()),
     }
+}
+
+/// HTML §4.10.5.5† "common input element events": "the change event fires
+/// when the value is committed, if that makes sense for the control", and
+/// for an `input` whose value is edited by typing, "when the user commits
+/// the change ... (e.g. ... pressing the Enter key)": `change` at the text
+/// input `target` that has focus, if its value differs from the value it
+/// had when it got focus or when it was last committed, which it now
+/// becomes (so a later blur fires no second `change` for the same edit).
+fn commit(scope: &mut Scope<'_>, target: usize) -> Result<()> {
+    let changed = {
+        let p = page(scope)?;
+        if p.ui.focused != Some(target) {
+            return Ok(());
+        }
+        let now = super::forms::control_value(p, target);
+        let changed = p.ui.value_at_focus.as_ref().is_some_and(|b| *b != now);
+        p.ui.value_at_focus = Some(now);
+        changed
+    };
+    if changed {
+        fire_with(
+            scope,
+            TargetId::Node(target),
+            "change",
+            EventInit {
+                bubbles: true,
+                cancelable: false,
+                composed: false,
+            },
+        )?;
+    }
+    Ok(())
 }
 
 /// HTML §4.10.21.2† "implicit submission": "If the form has a default button

@@ -7,7 +7,11 @@
 //! - **Navigation is the renderer's.** `location.href = …`, `assign`,
 //!   `replace` and the component setters parse the URL against the
 //!   document's and call [`super::PageHooks::navigate`]; the document and
-//!   its URL stay as they are until the renderer loads the new one.
+//!   its URL stay as they are until the renderer loads the new one. A URL
+//!   that differs from the document's only in its fragment is navigated to
+//!   in the page instead ("navigate to a fragment"): the document's URL
+//!   changes, the kernel is told as for `pushState`, and `popstate` and
+//!   `hashchange` are fired, as plain `Event`s.
 //! - **`pushState` and `replaceState`** check "can have its URL rewritten",
 //!   set the document's URL, keep the state, and call
 //!   [`super::PageHooks::update_url`]. The state is kept as the value
@@ -139,9 +143,75 @@ fn parse(scope: &mut Scope<'_>, text: &str) -> Result<Option<ParsedUrl>> {
 
 /// HTML §7.2.4.? "Location-object navigate" to url: here, the renderer's
 /// hook.
-fn navigate(scope: &mut Scope<'_>, url: &ParsedUrl, replace: bool) -> Result<()> {
+///
+/// HTML §7.4.2.2† "navigate", the step for a fragment: "If documentResource
+/// is null, and url equals navigable's active session history entry's URL
+/// with exclude fragments set to true, and url's fragment is non-null, then:
+/// navigate to a fragment given navigable, url, historyHandling, ... Return."
+/// (Every navigation here is a GET without a body, so documentResource is
+/// null.) The active entry's URL is the document's.
+pub(crate) fn navigate(scope: &mut Scope<'_>, url: &ParsedUrl, replace: bool) -> Result<()> {
+    let same_but_fragment = {
+        let doc = &page(scope)?.url;
+        url.fragment.is_some()
+            && url.serialize(true) == doc.serialize(true)
+    };
+    if same_but_fragment {
+        return navigate_to_fragment(scope, url, replace);
+    }
     let text = s(&url.serialize(false));
     page(scope)?.record(HookCall::Navigate { url: text, replace });
+    Ok(())
+}
+
+/// HTML §7.4.2.3.3† "navigate to a fragment" (navigable, url,
+/// historyHandling, ...), within the one document the page has: "1. If
+/// historyHandling is "auto", then: if url equals navigable's active session
+/// history entry's URL, then set historyHandling to "replace"; otherwise set
+/// historyHandling to "push"." "2. Let historyEntry be a new session history
+/// entry, with URL url, document navigable's active document, ... navigation
+/// API state ..." then "update document for history step application" (the
+/// document's URL is the entry's; its history object's state is the
+/// entry's, null; a push adds an entry), and in it: "fire an event named
+/// popstate at document's relevant global object ... If oldURL's fragment
+/// is not equal to entry's URL's fragment, then queue a global task on the
+/// DOM manipulation task source given document's relevant global object to
+/// fire an event named hashchange at document's relevant global object".
+///
+/// Modelling choices, each a deviation:
+/// - The kernel is told of the new URL as for `pushState` and
+///   `replaceState` ([`super::PageHooks::update_url`]), so the committed
+///   URL follows the document's.
+/// - `popstate` and `hashchange` are plain `Event`s: `PopStateEvent` and
+///   `HashChangeEvent` are not exposed, so `state`, `oldURL` and `newURL`
+///   are missing. Both are dispatched after the step that navigated, as the
+///   page's other fired events are (`crate::scripting`'s module docs), so
+///   `popstate` is not synchronous.
+/// - "Scroll to the fragment" is the renderer's, which has the layout; it
+///   is not done.
+fn navigate_to_fragment(scope: &mut Scope<'_>, url: &ParsedUrl, replace: bool) -> Result<()> {
+    let text = s(&url.serialize(false));
+    let p = page(scope)?;
+    // Step 1, for historyHandling "auto" (a link or a `Location` setter):
+    // "replace" when the URL is the entry's own.
+    let replace = replace || url.serialize(false) == p.url.serialize(false);
+    let fragment_changed = p.url.fragment != url.fragment;
+    p.url = clone_url(url);
+    p.history_state = None;
+    if !replace {
+        p.history_length = p.history_length.saturating_add(1);
+    }
+    p.record(HookCall::UpdateUrl {
+        url: text,
+        replace,
+    });
+    if let Some(st) = p.script.as_deref_mut() {
+        use crate::scripting::state::EventTarget;
+        crate::scripting::element::fire(st, EventTarget::Window, "popstate");
+        if fragment_changed {
+            crate::scripting::element::fire(st, EventTarget::Window, "hashchange");
+        }
+    }
     Ok(())
 }
 

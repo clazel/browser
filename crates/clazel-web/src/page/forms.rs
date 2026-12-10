@@ -334,7 +334,9 @@ pub(crate) fn form_owner(arena: &Arena, n: usize) -> Option<usize> {
 /// HTML §7.4.2.?† "follow the hyperlink" for the `a` element `n`: parse its
 /// `href` against the document base URL and navigate (this tab; see the
 /// module's modelling choices). A `javascript:` URL goes to the hooks like
-/// any other: the renderer runs it in the page (HTML "navigate").
+/// any other: the renderer runs it in the page (HTML "navigate"); a URL
+/// that differs from the document's only in its fragment is navigated to in
+/// the page ([`super::window::navigate`]).
 fn follow_hyperlink(scope: &mut Scope<'_>, n: usize) -> Result<()> {
     let p = page(scope)?;
     let Some(href) = attr_exec(&p.arena, n, b"href").cloned() else {
@@ -346,12 +348,8 @@ fn follow_hyperlink(scope: &mut Scope<'_>, n: usize) -> Result<()> {
     let Some(url) = dom::parse_url(&href, base.as_ref()) else {
         return Ok(());
     };
-    let url = dom::serialize(&url);
-    p.record(HookCall::Navigate {
-        url,
-        replace: false,
-    });
-    Ok(())
+    // "Navigate": a fragment of this document is navigated to in place.
+    super::window::navigate(scope, &url, false)
 }
 
 /// HTML §4.10.21.4† "reset": "fire an event named reset at form, with the
