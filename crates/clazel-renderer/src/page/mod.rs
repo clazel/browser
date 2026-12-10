@@ -892,6 +892,25 @@ impl Page {
         Ok(ran)
     }
 
+    /// The kernel's `FetchResponse`, `FetchBody`, `FetchEnd` and
+    /// `FetchFailed` for the page's `fetch()` and XHR requests (item 7.16).
+    /// Returns whether the document may have changed.
+    ///
+    /// # Errors
+    /// The socket failed.
+    pub fn api_event(
+        &mut self,
+        request: u64,
+        event: clazel_web::scripting::ApiEvent,
+    ) -> Result<bool, crate::RunError> {
+        let ran = match self.scripts.as_mut() {
+            Some(s) => s.api_event(request, event)?,
+            None => false,
+        };
+        self.dirty |= ran;
+        Ok(ran)
+    }
+
     /// After the document changed (the parser, or a script): collects the
     /// style sources, the base URL and the title again (the restyle that
     /// HTML's "update the rendering" does). A sheet answered before is read

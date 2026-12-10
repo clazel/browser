@@ -33,10 +33,17 @@
 //!   fails (the page was terminated, or ran out of memory) stops running
 //!   scripts and goes on showing its document.
 //!
-//! What is not done: `FetchScript` is the only script message, so `fetch()`
-//! and `XMLHttpRequest` (7.16's `Fetch`) have no natives; the
-//! renderer's frame clock is the end of a message, not a timer, unless the
-//! socket has a read timeout.
+//! - **`fetch()` and `XMLHttpRequest`** (item 7.16): the page's
+//!   [`ApiRequest`]s go out as the kernel's `Fetch` (its id from the same
+//!   counter as script fetches', so the two never collide; header names and
+//!   values as text, the mode as its number), and `FetchResponse`,
+//!   `FetchBody`, `FetchEnd` and `FetchFailed` come back to the page as
+//!   [`ApiEvent`]s, as they arrive, each a task the next run of the loop
+//!   runs ([`Scripts::api_event`] runs it at once). A body over `MAX_BODY`
+//!   is a network error, and what arrives for it afterwards is dropped.
+//!
+//! What is not done: the renderer's frame clock is the end of a message,
+//! not a timer, unless the socket has a read timeout.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -50,7 +57,7 @@ use clazel_web::page::input::{KeyInput, MouseInput, WheelInput};
 use clazel_web::page::{LogLevel, PageHooks};
 use clazel_web::scripting::time::Clock;
 use clazel_web::scripting::{
-    DocumentOptions, NetworkError, Page, Progress, Report, Request, Response,
+    ApiEvent, ApiRequest, DocumentOptions, NetworkError, Page, Progress, Report, Request, Response,
 };
 
 use super::link::{LinkHandle, lock};
@@ -295,6 +302,8 @@ pub struct Scripts {
     link: LinkHandle,
     js: Arc<Mutex<Vec<String>>>,
     arriving: HashMap<u64, Arriving>,
+    /// The body octets so far of each `fetch()` or XHR response arriving.
+    api_arriving: HashMap<u64, usize>,
     /// The page's engine failed: it runs no more scripts.
     dead: bool,
     /// A `javascript:` URL ran since the flag was last taken.
@@ -375,6 +384,7 @@ impl Scripts {
             link,
             js,
             arriving: HashMap::new(),
+            api_arriving: HashMap::new(),
             dead: false,
             js_ran: false,
         })
@@ -485,6 +495,10 @@ impl Scripts {
                     url: url.into_bytes(),
                 };
                 lock(&self.link).send(&ask)?;
+            }
+            let requests = self.page.take_api_requests();
+            for request in self.guard(requests) {
+                lock(&self.link).send(&api_message(request))?;
             }
             let urls: Vec<String> = self
                 .js
@@ -703,6 +717,49 @@ impl Scripts {
         Ok(ran)
     }
 
+    /// The kernel's `FetchResponse`, `FetchBody`, `FetchEnd` or
+    /// `FetchFailed` for the page's `fetch()` or XHR request `request`: given
+    /// to the page, whose loop then runs. A body over the limit fails the
+    /// request. Returns whether scripts ran.
+    ///
+    /// # Errors
+    /// The socket failed.
+    pub fn api_event(&mut self, request: u64, event: ApiEvent) -> Result<bool, RunError> {
+        if self.dead {
+            return Ok(false);
+        }
+        let event = match event {
+            ApiEvent::Response { .. } => {
+                self.api_arriving.insert(request, 0);
+                event
+            }
+            ApiEvent::Body(ref bytes) => match self.api_arriving.get_mut(&request) {
+                Some(n) if n.saturating_add(bytes.len()) <= MAX_BODY => {
+                    *n = n.saturating_add(bytes.len());
+                    event
+                }
+                Some(_) => {
+                    self.api_arriving.remove(&request);
+                    ApiEvent::Failed
+                }
+                None => return Ok(false),
+            },
+            ApiEvent::End => match self.api_arriving.remove(&request) {
+                Some(_) => event,
+                None => return Ok(false),
+            },
+            ApiEvent::Failed => {
+                self.api_arriving.remove(&request);
+                event
+            }
+        };
+        let r = self.page.api_event(request, event);
+        if !self.guard(r) {
+            return Ok(false);
+        }
+        self.tick()
+    }
+
     /// The page clock's time at which the next timer is due, if one is.
     pub fn next_wake_ms(&mut self) -> Option<u64> {
         if self.dead {
@@ -736,5 +793,31 @@ impl Scripts {
                 Report::Engine { script, error } => format!("{script}: {error}"),
             })
             .collect()
+    }
+}
+
+/// The kernel's `Fetch` for a page's `fetch()` or XHR request: the header
+/// list flattened to name, value, ...
+fn api_message(request: ApiRequest) -> Msg {
+    let ApiRequest {
+        id,
+        method,
+        url,
+        headers,
+        content_type,
+        body,
+        mode,
+    } = request;
+    Msg::Fetch {
+        request: id,
+        method: method.into_bytes(),
+        url: url.into_bytes(),
+        content_type: content_type.into_bytes(),
+        body,
+        mode: mode.wire(),
+        headers: headers
+            .into_iter()
+            .flat_map(|(n, v)| [n.into_bytes(), v.into_bytes()])
+            .collect(),
     }
 }

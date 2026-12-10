@@ -45,6 +45,7 @@ use std::sync::Arc;
 use clazel_ipc::frame::codec::payload_length;
 use clazel_ipc::message::codec::{Msg, decode_framed};
 use clazel_web::page::input::{KeyInput, MouseInput, WheelInput};
+use clazel_web::scripting::ApiEvent;
 use clazel_web::scripting::time::{Clock, SystemClock};
 use page::link::{Link, LinkHandle, lock};
 
@@ -334,6 +335,15 @@ impl<L: Write> Graphics<'_, L> {
     /// A script ran (`ran`): the animation frames that paint would run, the
     /// restyle (`Page::settle`), the title, and a new list if the page
     /// changed.
+    /// A `fetch()` or XHR answer from the kernel, for the current page.
+    fn api_event(&mut self, request: u64, event: ApiEvent) -> Result<(), RunError> {
+        let ran = match self.current.as_mut() {
+            Some(p) => p.api_event(request, event)?,
+            None => false,
+        };
+        self.scripts_ran(ran)
+    }
+
     fn scripts_ran(&mut self, ran: bool) -> Result<(), RunError> {
         let Some(p) = self.current.as_mut() else {
             return Ok(());
@@ -500,6 +510,25 @@ impl<L: Write> Graphics<'_, L> {
                 };
                 self.scripts_ran(ran)?;
             }
+            Msg::FetchResponse {
+                request,
+                status,
+                content_type,
+            } => {
+                let status = u16::try_from(status).unwrap_or(0);
+                self.api_event(
+                    request,
+                    ApiEvent::Response {
+                        status,
+                        content_type,
+                    },
+                )?;
+            }
+            Msg::FetchBody { request, bytes } => {
+                self.api_event(request, ApiEvent::Body(bytes))?;
+            }
+            Msg::FetchEnd { request } => self.api_event(request, ApiEvent::End)?,
+            Msg::FetchFailed { request } => self.api_event(request, ApiEvent::Failed)?,
             Msg::Viewport {
                 width,
                 height,

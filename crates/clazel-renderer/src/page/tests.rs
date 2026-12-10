@@ -934,6 +934,72 @@ fn an_external_script_is_a_fetch_script() -> Result<(), RunError> {
     Ok(())
 }
 
+/// `fetch()` and `XMLHttpRequest` are the kernel's `Fetch` (item 7.16): the
+/// answers, chunked as the kernel sends them, settle the promise and fire
+/// the XHR's events in the page's loop, and the page is painted again.
+#[test]
+fn fetch_and_xhr_are_the_kernels_fetch() -> Result<(), RunError> {
+    let html = format!(
+        "{SQUARE}<script>\
+         fetch('/colour', {{method: 'POST', headers: {{'X-A': '1'}}, body: 'q'}})\
+           .then(function (r) {{ return r.text(); }})\
+           .then(function (c) {{ document.getElementById('d').setAttribute('style',\
+             'width:10px;height:10px;background:' + c); }});\
+         var x = new XMLHttpRequest(); x.open('GET', 'https://b.example/x'); x.send();\
+         </script>"
+    );
+    let mut input = commit(&html, "text/html");
+    input.push(viewport(NARROW, 40));
+    let answers = [
+        Msg::FetchResponse {
+            request: 1,
+            status: 200,
+            content_type: b"text/plain".to_vec(),
+        },
+        Msg::FetchBody {
+            request: 1,
+            bytes: b"#00".to_vec(),
+        },
+        Msg::FetchBody {
+            request: 1,
+            bytes: b"ff00".to_vec(),
+        },
+        Msg::FetchEnd { request: 1 },
+        Msg::FetchFailed { request: 2 },
+    ];
+    let s = run_steps(vec![bytes(&input), bytes(&answers)])?;
+    let fetches: Vec<&Msg> = s
+        .kernel
+        .iter()
+        .filter(|m| matches!(m, Msg::Fetch { .. }))
+        .collect();
+    assert_eq!(
+        fetches,
+        vec![
+            &Msg::Fetch {
+                request: 1,
+                method: b"POST".to_vec(),
+                url: b"http://a.example/colour".to_vec(),
+                content_type: b"text/plain;charset=UTF-8".to_vec(),
+                body: b"q".to_vec(),
+                mode: 1,
+                headers: vec![b"X-A".to_vec(), b"1".to_vec()],
+            },
+            &Msg::Fetch {
+                request: 2,
+                method: b"GET".to_vec(),
+                url: b"https://b.example/x".to_vec(),
+                content_type: Vec::new(),
+                body: Vec::new(),
+                mode: 1,
+                headers: Vec::new(),
+            },
+        ]
+    );
+    assert_frames(&s, 40, BLUE, GREEN);
+    Ok(())
+}
+
 /// `document.cookie` and `localStorage` wait for the kernel's answer in the
 /// middle of the script, while the kernel's other messages (a `Viewport`
 /// sent before the answer) wait their turn.
