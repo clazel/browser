@@ -422,7 +422,7 @@ fn navigation_goes_to_the_hook() -> Test {
     )?;
     assert_eq!(
         r,
-        "SyntaxError|https://example.org/dir/pushed?a=b|1|2|https://example.org/dir/pushed?a=b|#f|2||SecurityError"
+        "SyntaxError|https://example.org/dir/pushed?a=b|1|3|https://example.org/dir/pushed?a=b|#f|3||SecurityError"
     );
     let log = calls(&mut rt)?;
     assert_eq!(
@@ -440,7 +440,10 @@ fn navigation_goes_to_the_hook() -> Test {
                 url: "https://example.org/y".into(),
                 replace: true
             },
-            HookCall::Navigate {
+            // Only the fragment differs: "navigate to a fragment" stays in
+            // the page and adds a session history entry (history.length
+            // is then 3 after pushState).
+            HookCall::UpdateUrl {
                 url: "https://example.org/dir/page.html?q=1#h".into(),
                 replace: false
             },
@@ -486,7 +489,7 @@ fn idl_shape_of_the_dom_interfaces() -> Test {
          try { new HTMLDivElement(); } catch (e) { r.push(e.name); }\n\
          try { Node.prototype.firstChild; } catch (e) { r.push(e.name); }\n\
          try { document.createElement('1x'); } catch (e) { r.push(e.name); }\n\
-         r.push(document.createElement('template').content === undefined, new DocumentFragment().nodeType,\n\
+         r.push(document.createElement('template').content instanceof DocumentFragment, new DocumentFragment().nodeType,\n\
          document.createElement('x-y') instanceof HTMLElement, document.createElement('blink') instanceof HTMLUnknownElement,\n\
          document.createElementNS('http://www.w3.org/2000/svg', 'svg').namespaceURI);\n\
          r = r.join('|');",
