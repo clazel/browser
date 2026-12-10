@@ -391,10 +391,15 @@ fn a_prototype_chain_too_long_to_walk_is_a_range_error() -> Test {
             scope,
             &realm,
             "var o = {}; for (var i = 0; i < 100001; i++) o = Object.create(o);\n\
-             var r; try { o.x; r = 'read'; } catch (e) { r = e.name; }",
+             var r; try { o.x; r = 'read'; } catch (e) { r = e.name; }\n\
+             var h; try { 'x' in o; h = 'has'; } catch (e) { h = e.name; }\n\
+             var s; try { o.x = 1; s = 'set'; } catch (e) { s = e.name; }",
         )?;
         assert_eq!(r, None);
-        assert_eq!(global_string(scope, &realm, "r")?, "RangeError");
+        // [[Get]], [[HasProperty]] and [[Set]] each walk the chain.
+        for name in ["r", "h", "s"] {
+            assert_eq!(global_string(scope, &realm, name)?, "RangeError", "{name}");
+        }
         Ok(())
     })
 }

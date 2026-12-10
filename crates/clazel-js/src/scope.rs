@@ -658,7 +658,8 @@ impl<'s> Scope<'s> {
                 return Ok(true);
             }
         }
-        Err(Error::StaleHandle)
+        // phase-7.md 7.19: a chain a page built too long to walk.
+        self.heap(Err(HeapError::ChainTooLong))
     }
 
     // ---- Objects ------------------------------------------------------------
@@ -832,7 +833,8 @@ impl<'s> Scope<'s> {
             }
             walk = self.vm.heap().proto_of(walk).unwrap_or(Value::NULL);
         }
-        Err(Error::StaleHandle)
+        // phase-7.md 7.19: a chain a page built too long to walk.
+        self.heap(Err(HeapError::ChainTooLong))
     }
 
     /// `GetMethod(value, key)`: `Ok(None)` if the property is `undefined` or

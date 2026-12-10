@@ -35,7 +35,7 @@
 //!
 //! Section numbers marked † are from memory (phase-7.md's convention).
 
-use crate::heap::{Lookup, MAX_PROTO_DEPTH, ObjKind};
+use crate::heap::{Lookup, MAX_PROTO_DEPTH, ObjKind, PROTO_CHAIN_TOO_LONG};
 use crate::interp::{Abrupt, Vm};
 use crate::props::PropDesc;
 use clazel_js_heap::shape::Attrs;
@@ -281,7 +281,9 @@ impl Vm {
                 }
             }
         }
-        Err(Abrupt::Internal("prototype chain too long"))
+        // phase-7.md 7.19: a chain a page built longer than the walk's bound
+        // is a `RangeError` (`Vm::report_heap_limit`), not an internal error.
+        Err(Abrupt::Internal(PROTO_CHAIN_TOO_LONG))
     }
 
     /// Whether `o` has the own property `key` (HasOwnProperty, §7.3.12†:
@@ -340,7 +342,9 @@ impl Vm {
                 }
             }
         }
-        Err(Abrupt::Internal("prototype chain too long"))
+        // phase-7.md 7.19: a chain a page built longer than the walk's bound
+        // is a `RangeError` (`Vm::report_heap_limit`), not an internal error.
+        Err(Abrupt::Internal(PROTO_CHAIN_TOO_LONG))
     }
 
     /// `[[Set]] ( P, V, Receiver )`: the Proxy's (§10.5.9†), else OrdinarySet
@@ -387,7 +391,9 @@ impl Vm {
             }
             cur = parent;
         }
-        Err(Abrupt::Internal("prototype chain too long"))
+        // phase-7.md 7.19: a chain a page built longer than the walk's bound
+        // is a `RangeError` (`Vm::report_heap_limit`), not an internal error.
+        Err(Abrupt::Internal(PROTO_CHAIN_TOO_LONG))
     }
 
     /// OrdinarySetWithOwnDescriptor ( O, P, V, Receiver, ownDesc ),
