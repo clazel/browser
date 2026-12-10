@@ -153,7 +153,13 @@ pub proof fn lemma_bit_tail_trace(lay: lir::Layout, k: nat, st: lir::St, base: S
 {
     broadcast use super::blocks::lemma_below_push1, super::blocks::lemma_below_push2, super::blocks::lemma_drop_last_push;
 
-    reveal_with_fuel(super::run::exec, 8);
+    // The two shapes of the tail apart, each with just the fuel it needs
+    // (one search over both exceeded the resource limit).
+    if k <= 2 {
+        reveal_with_fuel(super::run::exec, 6);
+    } else {
+        reveal_with_fuel(super::run::exec, 8);
+    }
 }
 
 /// The value block's trace.

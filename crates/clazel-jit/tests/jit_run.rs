@@ -423,3 +423,103 @@ fn deep_recursion_ends_as_in_the_interpreter() -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Calls from compiled code (`front::callspec`): strict functions call each
+/// other, recursively, with fewer arguments than parameters, and through
+/// sites whose callee changes; each gives the interpreter's result, and the
+/// forced-on run makes calls itself.
+#[test]
+fn calls_run_in_compiled_code() -> Result<(), String> {
+    let progs = [
+        "'use strict'; function fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); } var r = fib(18);",
+        "'use strict'; function g(a, b, c) { return c === undefined ? a + b : a + b + c; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i, 1) + g(i, 2, 3); } return s; } var r = f(500);",
+        "'use strict'; function a(x) { return x + 1; } function b(x) { return x * 2; } function f(n) { var s = 0; var h = a; for (var i = 0; i < n; i++) { h = (i & 1) ? a : b; s = s + h(i); } return s; } var r = f(300);",
+        "'use strict'; var k = (x) => x * 3; function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + k(i); } return s; } var r = f(400);",
+        "'use strict'; function g() { return this; } function f() { return [g(), g.call(7)]; } var o = f(); var r = String(o[0]) + o[1];",
+        "'use strict'; function g(x) { if (x > 250) { throw x; } return x; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i); } return s; } var r; try { r = f(300); } catch (e) { r = 'caught ' + e; }",
+        "function g(a) { return this === undefined ? 1 : 2; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i); } return s; } var r = f(100);",
+        "'use strict'; function g(a,b,c,d,e,f1,g1,h,i,j,k,l,m,n,o,p,q) { return a + q; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i); } return s; } var r = String(f(50));",
+    ];
+    let mut calls = 0;
+    for src in progs {
+        let (off, _) = run(src, None)?;
+        for mode in [Mode::On, Mode::Always] {
+            let (jit, st) = run(src, Some(mode))?;
+            if off != jit || st.faults != 0 {
+                return Err(format!("{src}\n{mode:?}: off {off}, jit {jit}, {st:?}"));
+            }
+            if mode == Mode::Always {
+                calls += st.calls;
+            }
+        }
+    }
+    if calls < 1000 {
+        return Err(format!("compiled code made only {calls} calls"));
+    }
+    Ok(())
+}
+
+/// The step budget stops a run at the same op whether a call is made by
+/// the interpreter or by compiled code, with back-edges before it.
+#[test]
+fn the_step_budget_counts_compiled_calls() -> Result<(), String> {
+    let src = "'use strict'; var r = 0; function g(x) { return x + 1; } \
+               function f(n) { var i = 0; while (i < n) { i = g(i); r = i; } return i; } \
+               r = f(300); r = f(300);";
+    for budget in [
+        0u64, 1, 2, 3, 10, 299, 300, 301, 600, 601, 602, 900, 1203, 1204, 1205, 5000,
+    ] {
+        let set = |vm: &mut Vm| vm.set_budget(budget);
+        let (off, _) = run_vm(src, None, clazel_jit::jitrt::REGION_BYTES, set)?;
+        let (off_r, _) = run_vm(
+            &format!("{src} "),
+            None,
+            clazel_jit::jitrt::REGION_BYTES,
+            set,
+        )?;
+        if off != off_r {
+            return Err("the interpreter is not deterministic".into());
+        }
+        for mode in [Mode::On, Mode::Always] {
+            let (jit, st) = run_vm(src, Some(mode), clazel_jit::jitrt::REGION_BYTES, set)?;
+            if off != jit || st.faults != 0 {
+                return Err(format!(
+                    "budget {budget}, {mode:?}: off {off}, jit {jit}, {st:?}"
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A `Terminator` stops endless mutual recursion that runs through
+/// compiled calls (the frames are pushed in the region, so it ends in a
+/// `RangeError` if the flag is not seen first; here the loop calls a
+/// function each turn and never ends).
+#[test]
+fn a_terminator_stops_a_loop_of_compiled_calls() -> Result<(), String> {
+    let src = "'use strict'; function g(i) { return (i + 1) | 0; } function f() { var i = 0; while (true) { i = g(i); } } f(); var r = 1;";
+    let mut watchdog = None;
+    let (out, st) = run_vm(
+        src,
+        Some(Mode::Always),
+        clazel_jit::jitrt::REGION_BYTES,
+        |vm| {
+            let t = vm.terminator();
+            watchdog = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                t.terminate();
+            }));
+        },
+    )?;
+    if let Some(w) = watchdog {
+        w.join().map_err(|_| "the watchdog panicked".to_string())?;
+    }
+    if out != "abrupt Terminated" {
+        return Err(format!("not terminated: {out}"));
+    }
+    if st.calls == 0 || st.faults != 0 {
+        return Err(format!("no compiled calls: {st:?}"));
+    }
+    Ok(())
+}
