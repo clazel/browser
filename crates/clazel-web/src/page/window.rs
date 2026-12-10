@@ -153,8 +153,7 @@ fn parse(scope: &mut Scope<'_>, text: &str) -> Result<Option<ParsedUrl>> {
 pub(crate) fn navigate(scope: &mut Scope<'_>, url: &ParsedUrl, replace: bool) -> Result<()> {
     let same_but_fragment = {
         let doc = &page(scope)?.url;
-        url.fragment.is_some()
-            && url.serialize(true) == doc.serialize(true)
+        url.fragment.is_some() && url.serialize(true) == doc.serialize(true)
     };
     if same_but_fragment {
         return navigate_to_fragment(scope, url, replace);
@@ -201,10 +200,7 @@ fn navigate_to_fragment(scope: &mut Scope<'_>, url: &ParsedUrl, replace: bool) -
     if !replace {
         p.history_length = p.history_length.saturating_add(1);
     }
-    p.record(HookCall::UpdateUrl {
-        url: text,
-        replace,
-    });
+    p.record(HookCall::UpdateUrl { url: text, replace });
     if let Some(st) = p.script.as_deref_mut() {
         use crate::scripting::state::EventTarget;
         crate::scripting::element::fire(st, EventTarget::Window, "popstate");

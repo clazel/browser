@@ -142,7 +142,12 @@ impl HTMLInputElementImpl for Page {
     /// `type` setter: reflection sets the content attribute to the value.
     fn set_type_<'s>(scope: &mut Scope<'s>, this: ObjectKey, value: DomString) -> Result<()> {
         let e = element_of(scope, this)?;
-        set_attribute_value(page(scope)?, e, &str_points("type"), units_to_points(&value));
+        set_attribute_value(
+            page(scope)?,
+            e,
+            &str_points("type"),
+            units_to_points(&value),
+        );
         Ok(())
     }
 

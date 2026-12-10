@@ -189,7 +189,10 @@ impl HTMLAnchorElementImpl for Page {
     /// empty string. 4. Return url's host, serialized."
     fn hostname<'s>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<String> {
         get_part(scope, this, |u| {
-            u.host.as_ref().map(|h| s(&h.serialize())).unwrap_or_default()
+            u.host
+                .as_ref()
+                .map(|h| s(&h.serialize()))
+                .unwrap_or_default()
         })
     }
 
@@ -200,7 +203,9 @@ impl HTMLAnchorElementImpl for Page {
     /// `port` getter: "3. If url or url's port is null, return the empty
     /// string. 4. Return url's port, serialized."
     fn port<'s>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<String> {
-        get_part(scope, this, |u| u.port.map(|p| p.to_string()).unwrap_or_default())
+        get_part(scope, this, |u| {
+            u.port.map(|p| p.to_string()).unwrap_or_default()
+        })
     }
 
     fn set_port<'s>(scope: &mut Scope<'s>, this: ObjectKey, value: String) -> Result<()> {

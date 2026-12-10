@@ -91,7 +91,11 @@ fn sqrt(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
 /// draws `+0` every time. An answer outside `[+0, 1)` is taken as `+0`.
 fn random(vm: &mut Vm, _this: Value, _args: &[Value]) -> Result<Value, Abrupt> {
     let n = vm.world(World::Random);
-    Ok(number(if (0.0..1.0).contains(&n) { n.abs() } else { 0.0 }))
+    Ok(number(if (0.0..1.0).contains(&n) {
+        n.abs()
+    } else {
+        0.0
+    }))
 }
 
 /// `Math.sign ( x )`, §21.3.2.29†:
