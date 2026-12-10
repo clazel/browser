@@ -31,6 +31,7 @@ fn hook(_vm: &mut Vm, q: World) -> f64 {
     match q {
         World::NowMs => 1_700_000_000_123.0,
         World::LocalTza { .. } => 3_600_000.0,
+        World::Random => 0.5,
     }
 }
 

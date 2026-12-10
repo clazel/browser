@@ -258,9 +258,10 @@ pub const DEFAULT_REGEXP_BACKTRACK: u64 = 1 << 20;
 const INTRINSICS: usize = 39;
 
 /// What a built-in asks the embedder about the world ([`Vm::world`]): the two
-/// host-defined answers `Date` needs, which `clazel-js` forwards to its
-/// `Host` (`now_ms` and `local_tza`). The built-ins never read the clock or
-/// the time zone themselves.
+/// host-defined answers `Date` needs and `Math.random`'s draw, which
+/// `clazel-js` forwards to its `Host` (`now_ms`, `local_tza` and
+/// `random_u64`). The built-ins never read the clock, the time zone or a
+/// source of randomness themselves.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum World {
     /// The current time in milliseconds since the Unix epoch.
@@ -274,6 +275,9 @@ pub enum World {
         /// Whether `time_ms` is a UTC time.
         is_utc: bool,
     },
+    /// A Number in `[0, 1)`, chosen randomly or pseudo randomly with an
+    /// approximately uniform distribution, for `Math.random` (§21.3.2.27†).
+    Random,
 }
 
 /// The embedder's answer to a [`World`] question, installed with
@@ -683,9 +687,10 @@ impl Vm {
         self.world_hook = Some(hook);
     }
 
-    /// Asks the embedder about the world. A VM without a hook has no clock
-    /// and no time zone: the time is `0` (the epoch) and the offset is `0`
-    /// (UTC), so `Date` still works and is deterministic.
+    /// Asks the embedder about the world. A VM without a hook has no clock,
+    /// no time zone and no randomness: the time is `0` (the epoch), the
+    /// offset is `0` (UTC) and every draw is `0`, so `Date` and `Math.random`
+    /// still work and are deterministic.
     pub fn world(&mut self, question: World) -> f64 {
         match self.world_hook {
             Some(hook) => hook(self, question),

@@ -1,5 +1,6 @@
 //! `Math` (§21.3†): the constants and the pure functions `abs`, `floor`,
-//! `ceil`, `round`, `trunc`, `sign`, `min`, `max`, `pow`, `sqrt`.
+//! `ceil`, `round`, `trunc`, `sign`, `min`, `max`, `pow`, `sqrt`, and
+//! `random`, whose draw is the embedder's.
 //!
 //! Each result is exact or the correctly rounded value, as Rust's `f64`
 //! methods are: `floor`, `ceil`, `trunc` and `abs` are exact, and `sqrt` is
@@ -11,7 +12,7 @@
 
 use crate::util::{CONSTANT, arg, define, method, new_plain, number};
 use clazel_js_heap::value::Value;
-use clazel_js_vm::interp::{Abrupt, Vm};
+use clazel_js_vm::interp::{Abrupt, Vm, World};
 use clazel_js_vm::numeric::exponentiate;
 
 /// Installs `Math`.
@@ -39,6 +40,7 @@ pub fn install(vm: &mut Vm) -> Result<(), Abrupt> {
     method(vm, math, "max", 2, max)?;
     method(vm, math, "min", 2, min)?;
     method(vm, math, "pow", 2, pow)?;
+    method(vm, math, "random", 0, random)?;
     method(vm, math, "round", 1, round)?;
     method(vm, math, "sign", 1, sign)?;
     method(vm, math, "sqrt", 1, sqrt)?;
@@ -79,6 +81,17 @@ fn trunc(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
 /// `-0`, else the square root.
 fn sqrt(vm: &mut Vm, _this: Value, args: &[Value]) -> Result<Value, Abrupt> {
     Ok(number(arg_number(vm, args)?.sqrt()))
+}
+
+/// `Math.random ( )`, §21.3.2.27†: "Returns a Number value with positive
+/// sign, greater than or equal to +0𝔽 but strictly less than 1𝔽, chosen
+/// randomly or pseudo randomly with approximately uniform distribution over
+/// that range, using an implementation-defined algorithm or strategy." The
+/// draw is the embedder's ([`World::Random`]); a VM without a world hook
+/// draws `+0` every time. An answer outside `[+0, 1)` is taken as `+0`.
+fn random(vm: &mut Vm, _this: Value, _args: &[Value]) -> Result<Value, Abrupt> {
+    let n = vm.world(World::Random);
+    Ok(number(if (0.0..1.0).contains(&n) { n.abs() } else { 0.0 }))
 }
 
 /// `Math.sign ( x )`, §21.3.2.29†:

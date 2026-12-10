@@ -305,17 +305,30 @@ pub struct Runtime {
 }
 
 /// The VM's [`World`] questions, answered by the host: `Date.now()` and
-/// `new Date()` read `Host::now_ms`, and `LocalTZA` is `Host::local_tza`
-/// (phase-7.md 7.0(b): the browser's answer is a fixed offset). A runtime
-/// whose state is missing has no host, and the answer is the epoch and UTC.
+/// `new Date()` read `Host::now_ms`, `LocalTZA` is `Host::local_tza`
+/// (phase-7.md 7.0(b): the browser's answer is a fixed offset), and
+/// `Math.random` draws from `Host::random_u64` ([`unit_interval`]). A runtime
+/// whose state is missing has no host, and the answer is the epoch, UTC and
+/// `0`.
 fn world_hook(vm: &mut Vm, question: World) -> f64 {
     match vm.embedder_mut::<State>() {
         Some(state) => match question {
             World::NowMs => state.host.now_ms(),
             World::LocalTza { time_ms, is_utc } => state.host.local_tza(time_ms, is_utc),
+            World::Random => unit_interval(state.host.random_u64()),
         },
         None => 0.0,
     }
+}
+
+/// The top 53 bits of `bits` over 2^53: every multiple of 2^-53 in `[0, 1)`,
+/// each equally likely, and each exact in an `f64` (the high 21 bits and the
+/// low 32 are converted apart, each exactly).
+fn unit_interval(bits: u64) -> f64 {
+    let top = bits.checked_shr(11).unwrap_or(0);
+    let high = u32::try_from(top.checked_shr(32).unwrap_or(0)).unwrap_or(0);
+    let low = u32::try_from(top & 0xFFFF_FFFF).unwrap_or(0);
+    (f64::from(high) * 4_294_967_296.0 + f64::from(low)) / 9_007_199_254_740_992.0
 }
 
 impl Runtime {
