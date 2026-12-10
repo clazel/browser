@@ -439,9 +439,16 @@ fn calls_run_in_compiled_code() -> Result<(), String> {
         "'use strict'; function g(x) { if (x > 250) { throw x; } return x; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i); } return s; } var r; try { r = f(300); } catch (e) { r = 'caught ' + e; }",
         "function g(a) { return this === undefined ? 1 : 2; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i); } return s; } var r = f(100);",
         "'use strict'; function g(a,b,c,d,e,f1,g1,h,i,j,k,l,m,n,o,p,q) { return a + q; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i); } return s; } var r = String(f(50));",
+        // Sloppy functions: no `this` read (compiled calls), then ones whose
+        // `this` an arrow, direct eval or `GetThis` observes (coerced).
+        "function g(x, y) { return x * 2 + (y === undefined ? 0 : y); } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = s + g(i) + g(i, 1); } return s; } var r = f(400);",
+        "function g() { var h = () => this; return h(); } function f(n) { var c = 0; for (var i = 0; i < n; i++) { if (g() === globalThis) { c++; } } return c; } var r = f(100);",
+        "function g() { return eval('this'); } function f(n) { var c = 0; for (var i = 0; i < n; i++) { if (g() === globalThis) { c++; } } return c; } var r = f(50);",
+        "function g() { return typeof this; } function f(n) { var s = ''; for (var i = 0; i < n; i++) { s = g.call(i) + g(); } return s; } var r = f(60);",
+        "function g(x) { return x + 1; } function f(n) { var s = 0; for (var i = 0; i < n; i++) { s = g.call(i, s); } return s; } var r = f(200);",
     ];
     let mut calls = 0;
-    for src in progs {
+    for (k, src) in progs.into_iter().enumerate() {
         let (off, _) = run(src, None)?;
         for mode in [Mode::On, Mode::Always] {
             let (jit, st) = run(src, Some(mode))?;
@@ -450,6 +457,11 @@ fn calls_run_in_compiled_code() -> Result<(), String> {
             }
             if mode == Mode::Always {
                 calls += st.calls;
+                // The sloppy function that never reads `this` is called
+                // from compiled code.
+                if k == 8 && st.calls < 400 {
+                    return Err(format!("{src}\nonly {} compiled calls", st.calls));
+                }
             }
         }
     }

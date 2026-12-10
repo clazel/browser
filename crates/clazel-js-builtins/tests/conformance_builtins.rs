@@ -98,6 +98,43 @@ static JIT_BACK_EDGES: AtomicU64 = AtomicU64::new(0);
 /// Calls compiled code made itself.
 static JIT_CALLS: AtomicU64 = AtomicU64::new(0);
 
+/// Why the interpreter's `Call` ops were or were not ones compiled code
+/// makes (`Vm::call_census`), summed over the runs with a tier: not a
+/// closure, kind, sloppy `this`, `arguments`, extra arguments, too many
+/// slots, of which at most 64, fast, of which sloppy, of which cached.
+static CALL_CENSUS: [AtomicU64; 10] = [const { AtomicU64::new(0) }; 10];
+
+/// Adds a VM's call census to [`CALL_CENSUS`].
+fn count_census(vm: &Vm) {
+    let c = vm.call_census();
+    let v = [
+        c.not_closure,
+        c.kind,
+        c.sloppy_this,
+        c.arguments,
+        c.extra_args,
+        c.too_many_slots,
+        c.slots_to_64,
+        c.fast,
+        c.fast_sloppy,
+        c.fast_cached,
+    ];
+    for (a, n) in CALL_CENSUS.iter().zip(v) {
+        a.fetch_add(n, Ordering::Relaxed);
+    }
+}
+
+/// Prints [`CALL_CENSUS`].
+fn print_census() {
+    let census: Vec<u64> = CALL_CENSUS
+        .iter()
+        .map(|a| a.load(Ordering::Relaxed))
+        .collect();
+    println!(
+        "  interpreted calls while the JIT was on: not a closure / kind / sloppy this / arguments / extra arguments / too many slots (of which at most 64) / fast (of which sloppy, of which cached): {census:?}"
+    );
+}
+
 /// The JIT, counting into the statics above when its VM drops it.
 #[derive(Debug)]
 struct Counted(Jit);
@@ -494,6 +531,7 @@ fn run_one(case: &Case, src: &[u32], goal: SourceGoal, jit: Option<Mode>) -> Out
             }
         }
     }
+    count_census(&vm);
     match result {
         Ok(_) => match negative {
             None => Outcome::Pass,
@@ -949,6 +987,7 @@ fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
         "  compiled code made {} calls itself",
         JIT_CALLS.load(Ordering::Relaxed)
     );
+    print_census();
     for d in &differ {
         println!("  DIFFER {d}");
     }
@@ -1015,6 +1054,13 @@ fn test262_through_the_interpreter() -> Result<(), String> {
     println!(
         "clazel-conformance: suite=\"Test262 through the interpreter with the first built-ins\" pass={pass} xfail={xfail} fail={fail} total={total}"
     );
+    if jit.is_some() {
+        println!(
+            "  compiled code made {} calls itself",
+            JIT_CALLS.load(Ordering::Relaxed)
+        );
+        print_census();
+    }
     for (dir, [p, x, f]) in &dirs {
         println!("  directory {dir}: pass={p} xfail={x} fail={f}");
     }

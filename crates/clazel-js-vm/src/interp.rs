@@ -330,6 +330,40 @@ pub(crate) struct CallEntry {
     pub(crate) nregs: u32,
 }
 
+/// Why the `Call` ops the interpreter ran while a [`Tier`] was installed
+/// would, or would not, be taken by compiled code: one count per reason,
+/// the first that applies (see [`Vm::call_census`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallCensus {
+    /// The callee is not a closure (a native, a bound function, a proxy, or
+    /// not callable).
+    pub not_closure: u64,
+    /// A class constructor, generator or async function.
+    pub kind: u64,
+    /// A sloppy-mode function that reads `this` (`GetThis`), which the call
+    /// must coerce.
+    pub sloppy_this: u64,
+    /// The function makes an `arguments` object or a rest array.
+    pub arguments: u64,
+    /// More arguments than parameters.
+    pub extra_args: u64,
+    /// Parameters and registers together more than [`TIER_CALL_SLOTS`].
+    pub too_many_slots: u64,
+    /// Of `too_many_slots`, those with at most 64.
+    pub slots_to_64: u64,
+    /// None of the above: compiled code would make this call.
+    pub fast: u64,
+    /// Of `fast`, sloppy-mode functions (that do not read `this`).
+    pub fast_sloppy: u64,
+    /// Of `fast`, calls whose site's cache entry already named the callee:
+    /// a compiled caller would have made them itself.
+    pub fast_cached: u64,
+}
+
+/// The most parameter and register slots of a callee that compiled code
+/// fills when it makes a call (`clazel-jit`'s `callspec::max_fill`).
+pub const TIER_CALL_SLOTS: u32 = 16;
+
 /// The most slots after the running frame that [`TierFrame::frame`] holds,
 /// where a [`Tier`] may write the frame of a call it makes (fewer at the end
 /// of the region).
@@ -356,6 +390,10 @@ pub(crate) struct LoadedFn {
     /// (`arguments` or a rest parameter): a call then keeps its argument list
     /// for the op that makes the object (`crate::host`, "Arguments").
     pub(crate) needs_args: bool,
+    /// Whether the function reads its `this` (`GetThis`): when it does not,
+    /// the `this` a call binds is never read (only `GetThis` reads a plain
+    /// frame's header slot), so a call need not coerce it.
+    pub(crate) reads_this: bool,
 }
 
 /// A script loaded into a VM.
@@ -604,6 +642,8 @@ pub struct Vm {
     pub(crate) host: crate::host::HostState,
     /// The compiled tier, if the embedder installed one ([`Vm::set_tier`]).
     pub(crate) tier: Option<Box<dyn Tier>>,
+    /// See [`Vm::call_census`].
+    pub(crate) call_census: CallCensus,
 }
 
 impl Vm {
@@ -697,6 +737,7 @@ impl Vm {
             world_hook: None,
             host: crate::host::HostState::default(),
             tier: None,
+            call_census: CallCensus::default(),
         })
     }
 
@@ -722,6 +763,13 @@ impl Vm {
     /// it, which is the JIT-off mode.
     pub fn set_tier(&mut self, tier: Option<Box<dyn Tier>>) {
         self.tier = tier;
+    }
+
+    /// Why the `Call` ops run in the interpreter while a tier was installed
+    /// were or were not ones compiled code makes itself.
+    #[must_use]
+    pub fn call_census(&self) -> CallCensus {
+        self.call_census
     }
 
     /// Installs the embedder's answers to [`World`] questions (the clock and
@@ -941,6 +989,7 @@ impl Vm {
             entries: 0,
             back_edges: 0,
             name_value: None,
+            reads_this: f.instrs.iter().any(|i| matches!(i, Instr::GetThis { .. })),
             needs_args: f.instrs.iter().any(|i| {
                 matches!(
                     i,
@@ -1110,17 +1159,28 @@ impl Vm {
         frame_kind: u32,
     ) -> Result<(), Abrupt> {
         let code = usize::try_from(code).map_err(|_| Abrupt::Internal("code index"))?;
-        let (kind, strict, nparams, nregs) = {
+        let (kind, strict, nparams, nregs, reads_this) = {
             let f = self.func(code)?;
-            (f.code.kind, f.code.strict, f.code.nparams, f.code.nregs)
+            (
+                f.code.kind,
+                f.code.strict,
+                f.code.nparams,
+                f.code.nregs,
+                f.reads_this,
+            )
         };
         if frame_kind == KIND_PLAIN && matches!(kind, FunctionKind::Class | FunctionKind::Derived) {
             return Err(self.type_error("Class constructor cannot be invoked without 'new'"));
         }
         // §10.2.1.2 OrdinaryCallBindThis: a sloppy function's `this` is the
         // global object for undefined and null; a primitive's wrapper object
-        // needs the wrapper constructors (not yet).
-        let this = if strict || kind == FunctionKind::Arrow {
+        // needs the wrapper constructors (not yet). A function with no
+        // `GetThis` never reads the `this` it binds (only `GetThis` reads a
+        // plain frame's header slot; an arrow or eval code reads its home
+        // function's `this` through a binding that function's `GetThis`
+        // fills), and ToObject runs no code, so the coercion is skipped there:
+        // the same frame a compiled call writes (`Vm::fast_callable`).
+        let this = if strict || kind == FunctionKind::Arrow || !reads_this {
             this
         } else if matches!(
             this.decode(),
@@ -1362,18 +1422,58 @@ impl Vm {
         true
     }
 
+    /// Counts the reason a call of `callee` with `argc` arguments is or is
+    /// not one compiled code makes ([`CallCensus`]).
+    fn count_call(&mut self, callee: Value, argc: u32) {
+        let c = &mut self.call_census;
+        let code = match self.heap.obj(callee).map(|o| o.kind) {
+            Some(ObjKind::Closure { code, .. }) => usize::try_from(code).ok(),
+            _ => None,
+        };
+        let Some(f) = code.and_then(|c| self.codes.get(c)) else {
+            c.not_closure = c.not_closure.saturating_add(1);
+            return;
+        };
+        let k = f.code.kind;
+        let n = if !matches!(
+            k,
+            FunctionKind::Normal | FunctionKind::Arrow | FunctionKind::Method
+        ) || f.code.flavor != Flavor::Plain
+        {
+            &mut c.kind
+        } else if !(f.code.strict || k == FunctionKind::Arrow) && f.reads_this {
+            &mut c.sloppy_this
+        } else if f.needs_args {
+            &mut c.arguments
+        } else if argc > f.code.nparams {
+            &mut c.extra_args
+        } else if f.code.nparams.saturating_add(f.code.nregs) > TIER_CALL_SLOTS {
+            if f.code.nparams.saturating_add(f.code.nregs) <= 64 {
+                c.slots_to_64 = c.slots_to_64.saturating_add(1);
+            }
+            &mut c.too_many_slots
+        } else {
+            if !(f.code.strict || k == FunctionKind::Arrow) {
+                c.fast_sloppy = c.fast_sloppy.saturating_add(1);
+            }
+            &mut c.fast
+        };
+        *n = n.saturating_add(1);
+    }
+
     /// The parameter and register counts of code `code`, if a call of a
     /// closure of it takes the fast path (`spec::FnInfo::fast_callable`):
     /// `enter_closure` would push a plain frame and nothing else, with no
-    /// `this` coercion (strict or arrow), no `arguments` object or rest
-    /// parameter, not a class constructor, generator or async function.
+    /// `this` coercion (strict, arrow, or no `GetThis`), no `arguments`
+    /// object or rest parameter, not a class constructor, generator or async
+    /// function.
     pub(crate) fn fast_callable(&self, code: usize) -> Option<(u32, u32)> {
         let f = self.codes.get(code)?;
         let kind_ok = matches!(
             f.code.kind,
             FunctionKind::Normal | FunctionKind::Arrow | FunctionKind::Method
         );
-        let this_ok = f.code.strict || f.code.kind == FunctionKind::Arrow;
+        let this_ok = f.code.strict || f.code.kind == FunctionKind::Arrow || !f.reads_this;
         let ok = kind_ok && this_ok && f.code.flavor == Flavor::Plain && !f.needs_args;
         ok.then_some((f.code.nparams, f.code.nregs))
     }
@@ -1381,10 +1481,11 @@ impl Vm {
     /// Records the callee of the running `Call` op in its site's cache
     /// entry, when a tier is installed and it is a closure the fast call
     /// takes; empties the entry otherwise.
-    fn note_call(&mut self, callee: Value) {
+    fn note_call(&mut self, callee: Value, argc: u32) {
         if self.tier.is_none() {
             return;
         }
+        self.count_call(callee, argc);
         let entry = match self.heap.obj(callee).map(|o| o.kind) {
             Some(ObjKind::Closure { code, .. }) => usize::try_from(code)
                 .ok()
@@ -1403,6 +1504,10 @@ impl Vm {
             && let Ok(site) = usize::try_from(site)
             && let Some(e) = f.calls.get_mut(site)
         {
+            if entry.is_some() && e.callee == callee.bits() {
+                let c = &mut self.call_census;
+                c.fast_cached = c.fast_cached.saturating_add(1);
+            }
             *e = entry.unwrap_or_default();
         }
     }
@@ -1937,7 +2042,7 @@ impl Vm {
                         .ok_or(Abrupt::Internal("argument register"))?;
                     vals.push(self.r(reg)?);
                 }
-                self.note_call(f);
+                self.note_call(f, argc);
                 if self.call_op(dst, f, t, vals)? {
                     return Ok(Flow::Continue);
                 }
