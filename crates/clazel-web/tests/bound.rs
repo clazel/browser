@@ -886,3 +886,225 @@ fn a_mutation_observer_that_mutates_in_its_callback_is_terminated() -> Test {
     }
     Ok(())
 }
+
+// ---- fetch() and XMLHttpRequest (item 7.16) ------------------------------------
+
+use clazel_web::scripting::{ApiEvent, ApiMode, ApiRequest};
+
+/// The one `fetch()` or XHR request the page made.
+fn only_api(mut requests: Vec<ApiRequest>) -> Result<ApiRequest> {
+    match (requests.pop(), requests.is_empty()) {
+        (Some(r), true) => Ok(r),
+        _ => Err(clazel_js::Error::WrongType("exactly one API request")),
+    }
+}
+
+/// Answers `id` with `status`, `content_type` and `chunks`, then runs the
+/// event loop.
+fn answer(h: &mut Harness, id: u64, status: u16, content_type: &str, chunks: &[&str]) -> Test {
+    assert!(h.page.api_event(
+        id,
+        ApiEvent::Response {
+            status,
+            content_type: content_type.as_bytes().to_vec(),
+        },
+    )?);
+    for c in chunks {
+        h.page
+            .api_event(id, ApiEvent::Body(c.as_bytes().to_vec()))?;
+    }
+    h.page.api_event(id, ApiEvent::End)?;
+    h.page.run_event_loop().map(|_| ())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time per test (292 s before attribute functions were made lazily and shape lookups indexed), most of it binding installation; a_page_with_the_bindings_runs_a_script stays"
+)]
+fn fetch_resolves_with_a_response_whose_body_arrives_in_chunks() -> Test {
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>var r = 'start';\
+         fetch('data.json#frag').then(function (res) {\
+           r = res.status + ':' + res.ok + ':' + res.type + ':' + res.url + ':' +\
+               res.headers.get('Content-Type') + ':' + res.bodyUsed;\
+           return res.clone().text().then(function (t) { r += '|' + t; return res.json(); });\
+         }).then(function (j) { r += '|' + j.a + ':' + j.b.length; },\
+                 function (e) { r = 'rejected ' + e; });\
+         </script>",
+    )?;
+    h.page.run()?;
+    let req = only_api(h.page.take_api_requests()?)?;
+    assert_eq!(req.method, "GET");
+    assert_eq!(req.url, "https://example.test/dir/data.json");
+    assert_eq!(req.mode, ApiMode::Cors);
+    assert!(req.body.is_empty() && req.content_type.is_empty());
+    assert_eq!(h.r()?, "start");
+    answer(
+        &mut h,
+        req.id,
+        200,
+        "application/json",
+        &["{\"a\": 1,", " \"b\": [1, 2]}"],
+    )?;
+    assert_eq!(
+        h.r()?,
+        "200:true:basic:https://example.test/dir/data.json:application/json:false\
+         |{\"a\": 1, \"b\": [1, 2]}|1:2"
+    );
+    // An answer for a request that is done is dropped.
+    assert!(!h.page.api_event(req.id, ApiEvent::End)?);
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time per test (292 s before attribute functions were made lazily and shape lookups indexed), most of it binding installation; a_page_with_the_bindings_runs_a_script stays"
+)]
+fn fetch_sends_method_headers_and_body() -> Test {
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>\
+         fetch('https://other.test/api', {method: 'post', mode: 'same-origin',\
+           headers: {'X-One': ' 1 ', 'Content-Type': 'application/json'}, body: '{\"k\":\"\u{e9}\"}'});\
+         </script>",
+    )?;
+    h.page.run()?;
+    let req = only_api(h.page.take_api_requests()?)?;
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.url, "https://other.test/api");
+    assert_eq!(req.mode, ApiMode::SameOrigin);
+    assert_eq!(req.headers, vec![("X-One".to_owned(), "1".to_owned())]);
+    assert_eq!(req.content_type, "application/json");
+    assert_eq!(req.body, "{\"k\":\"\u{e9}\"}".as_bytes());
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time per test (292 s before attribute functions were made lazily and shape lookups indexed), most of it binding installation; a_page_with_the_bindings_runs_a_script stays"
+)]
+fn a_network_error_rejects_fetch_with_a_type_error() -> Test {
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>var r = '';\
+         fetch('https://other.test/x').then(function () { r += '[resolved]'; },\
+           function (e) { r += '[net ' + (e instanceof TypeError) + ']'; });\
+         fetch('http://a b/').catch(function (e) { r += '[url ' + (e instanceof TypeError) + ']'; });\
+         fetch('x', {body: 'b'}).catch(function (e) { r += '[body ' + (e instanceof TypeError) + ']'; });\
+         fetch('x', {method: 'TRACE'}).catch(function (e) { r += '[method ' + e.name + ']'; });\
+         </script>",
+    )?;
+    h.page.run()?;
+    assert_eq!(h.r()?, "[url true][body true][method TypeError]");
+    let req = only_api(h.page.take_api_requests()?)?;
+    h.page.api_event(req.id, ApiEvent::Failed)?;
+    h.page.run_event_loop()?;
+    assert_eq!(h.r()?, "[url true][body true][method TypeError][net true]");
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time per test (292 s before attribute functions were made lazily and shape lookups indexed), most of it binding installation; a_page_with_the_bindings_runs_a_script stays"
+)]
+fn headers_and_response_objects() -> Test {
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>var r = [];\
+         var hs = new Headers([['b', '2'], ['A', '1']]);\
+         hs.append('b', '3');\
+         r.push(hs.get('B'), hs.has('a'), hs.get('c'));\
+         var seen = []; hs.forEach(function (v, k) { seen.push(k + '=' + v); }); r.push(seen.join('&'));\
+         var it = []; for (var p of hs) { it.push(p[0]); } r.push(it.join(','));\
+         try { hs.append('bad name', 'x'); } catch (e) { r.push(e.name); }\
+         var res = new Response('hi', {status: 201, statusText: 'Made'});\
+         r.push(res.status, res.statusText, res.ok, res.headers.get('content-type'));\
+         try { new Response('x', {status: 99}); } catch (e) { r.push(e.name); }\
+         r.push(Response.error().type, Response.error().status);\
+         res.text().then(function (t) { r.push(t, res.bodyUsed);\
+           return res.text(); }).catch(function (e) { r.push('again ' + e.name); });\
+         </script>",
+    )?;
+    h.page.run()?;
+    assert_eq!(
+        h.r()?,
+        "2, 3,true,,a=1&b=2, 3,a,b,TypeError,201,Made,true,text/plain;charset=UTF-8,\
+         RangeError,error,0,hi,true,again TypeError"
+    );
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time per test (292 s before attribute functions were made lazily and shape lookups indexed), most of it binding installation; a_page_with_the_bindings_runs_a_script stays"
+)]
+fn xhr_moves_through_its_states_and_fires_its_events() -> Test {
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>var r = [];\
+         var x = new XMLHttpRequest();\
+         r.push('s' + x.readyState);\
+         x.onreadystatechange = function () { r.push('rs' + x.readyState); };\
+         x.addEventListener('loadstart', function (e) { r.push(e.type); });\
+         x.addEventListener('progress', function (e) { r.push('p' + e.loaded); });\
+         x.onload = function (e) { r.push('load ' + this.status + ' ' + x.responseText + ' ' +\
+           x.getResponseHeader('content-type') + ' ' + e.loaded); };\
+         x.addEventListener('loadend', function () { r.push('end'); }, {once: true});\
+         x.open('POST', '/submit');\
+         x.setRequestHeader('X-A', '1'); x.setRequestHeader('x-a', '2');\
+         x.send('body');\
+         try { x.send(); } catch (e) { r.push(e.name); }\
+         </script>",
+    )?;
+    h.page.run()?;
+    assert_eq!(h.r()?, "s0,rs1,loadstart,InvalidStateError");
+    let req = only_api(h.page.take_api_requests()?)?;
+    assert_eq!(req.method, "POST");
+    assert_eq!(req.url, "https://example.test/submit");
+    assert_eq!(req.mode, ApiMode::Cors);
+    assert_eq!(req.headers, vec![("X-A".to_owned(), "1, 2".to_owned())]);
+    assert_eq!(req.content_type, "text/plain;charset=UTF-8");
+    assert_eq!(req.body, b"body");
+    answer(&mut h, req.id, 200, "text/plain", &["he", "llo"])?;
+    assert_eq!(
+        h.r()?,
+        "s0,rs1,loadstart,InvalidStateError,rs2,rs3,p2,rs3,p5,p5,rs4,\
+         load 200 hello text/plain 5,end"
+    );
+    Ok(())
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed: about 70 s of Miri time per test (292 s before attribute functions were made lazily and shape lookups indexed), most of it binding installation; a_page_with_the_bindings_runs_a_script stays"
+)]
+fn xhr_network_errors_and_json() -> Test {
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>var r = [];\
+         var x = new XMLHttpRequest();\
+         x.open('GET', 'https://other.test/');\
+         x.onerror = function (e) { r.push('error ' + x.readyState + ' ' + x.status); };\
+         x.onloadend = function () { r.push('end'); };\
+         x.send();\
+         var y = new XMLHttpRequest();\
+         y.open('GET', 'j');\
+         y.responseType = 'json';\
+         y.onload = function () { r.push(y.response.n, y.response === y.response); };\
+         y.send();\
+         </script>",
+    )?;
+    h.page.run()?;
+    let reqs = h.page.take_api_requests()?;
+    let (Some(x), Some(y)) = (reqs.first(), reqs.get(1)) else {
+        return Err(clazel_js::Error::WrongType("two requests"));
+    };
+    let (x, y) = (x.id, y.id);
+    h.page.api_event(x, ApiEvent::Failed)?;
+    h.page.run_event_loop()?;
+    assert_eq!(h.r()?, "error 4 0,end");
+    answer(&mut h, y, 200, "application/json", &["{\"n\": 7}"])?;
+    assert_eq!(h.r()?, "error 4 0,end,7,true");
+    Ok(())
+}

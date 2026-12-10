@@ -29,6 +29,9 @@
 //! [`Request`] ([`Page::take_requests`]), and the answer comes back to
 //! [`Page::fetched`]. The renderer turns them into the kernel's
 //! `FetchScript` and its `ScriptResponse`/`ScriptBody`/`ScriptEnd`.
+//! `fetch()` and `XMLHttpRequest` ask for an [`ApiRequest`]
+//! ([`Page::take_api_requests`]), the kernel's `Fetch`, whose answers come
+//! back to [`Page::api_event`] ([`fetch`]).
 //!
 //! **Events** the page fires ([`FiredEvent`]) are dispatched to the
 //! listeners and `on*` event handlers of the page's bindings, in order, after
@@ -43,6 +46,7 @@ pub(crate) use bound::ensure_bindings;
 pub mod dom;
 pub(crate) mod element;
 mod encodings;
+pub mod fetch;
 pub mod globals;
 pub mod input;
 pub mod javascript_url;
@@ -60,6 +64,7 @@ use clazel_treebuilder::exec::incremental::Incremental;
 
 pub use bound::DocumentOptions;
 use element::ScriptResult;
+pub use fetch::{ApiEvent, ApiMode, ApiRequest};
 use state::{Doc, EndPhase, FetchFor, PageState, arena, state};
 pub use state::{
     EventTarget, FiredEvent, NetworkError, Readiness, Report, Request, RequestKind, Response,
@@ -163,6 +168,21 @@ impl Page {
     pub fn take_requests(&mut self) -> Result<Vec<Request>> {
         self.rt
             .scope(|scope| Ok(core::mem::take(&mut state(scope)?.outgoing)))
+    }
+
+    /// The requests `fetch()` and `XMLHttpRequest` made since the last call,
+    /// for the embedder to send (item 7.16, [`fetch`]).
+    pub fn take_api_requests(&mut self) -> Result<Vec<ApiRequest>> {
+        self.rt
+            .scope(|scope| Ok(core::mem::take(&mut state(scope)?.api.outgoing)))
+    }
+
+    /// What the network said about the [`ApiRequest`] `id`: queued as a task
+    /// on the networking task source, which the event loop runs
+    /// ([`Page::run_event_loop`]). Returns false for an id that is not in
+    /// flight (answered, aborted, or never asked for): the event is dropped.
+    pub fn api_event(&mut self, id: u64, event: ApiEvent) -> Result<bool> {
+        self.rt.scope(|scope| fetch::queue_event(scope, id, event))
     }
 
     /// The answer to the request `id`: the task that "fetch a classic

@@ -8,7 +8,9 @@
 //! them (the generated traits have not got these members yet): the HTML
 //! members of `Window` (`setTimeout`, `setInterval`, `clearTimeout`,
 //! `clearInterval`, `queueMicrotask`, `requestAnimationFrame`,
-//! `cancelAnimationFrame`), `performance.now()`, `localStorage`, and the
+//! `cancelAnimationFrame`), `performance.now()`, `localStorage`, `fetch()`
+//! and `XMLHttpRequest` (with `Headers` and `Response`, [`super::fetch`]),
+//! and the
 //! members of `Document` that HTML adds (`write`, `writeln`, `open`, `close`,
 //! `cookie`, `readyState`, `currentScript`).
 //!
@@ -79,6 +81,9 @@ pub(crate) enum Callback {
     },
     /// A string handler: a classic script, compiled when it runs.
     Code(String),
+    /// The task of the oldest queued network event of `fetch()` or an
+    /// `XMLHttpRequest` (item 7.16, [`super::fetch::network_task`]).
+    Network,
 }
 
 /// How a document-with-bindings page is made ([`Page::for_document`]).
@@ -494,6 +499,11 @@ fn run_registered(scope: &mut Scope<'_>, id: u64, once: bool) -> Result<()> {
 /// call it (a string handler runs as a script), report what it throws, and
 /// "clean up after running a callback": a microtask checkpoint.
 fn run_callback(scope: &mut Scope<'_>, cb: Callback, extra: Option<f64>) -> Result<()> {
+    // A network task fires its own events and settles its own promises,
+    // each followed by the microtask checkpoint.
+    if let Callback::Network = cb {
+        return super::fetch::network_task(scope);
+    }
     state(scope)?.running = state(scope)?.running.saturating_add(1);
     let status = (|| -> Result<()> {
         match &cb {
@@ -516,6 +526,7 @@ fn run_callback(scope: &mut Scope<'_>, cb: Callback, extra: Option<f64>) -> Resu
                     .eval_script(&realm, Source::new("a timer's handler", source))
                     .map(|_| ())
             }
+            Callback::Network => Ok(()),
         }
     })();
     let st = state(scope)?;
@@ -839,6 +850,8 @@ fn install(scope: &mut Scope<'_>, realm: &Realm) -> Result<()> {
 
     install_local_storage(scope, global)?;
     install_window_event(scope, global)?;
+    // `fetch()`, `Headers`, `Response`, `XMLHttpRequest` (item 7.16).
+    super::fetch::install(scope, global)?;
     install_document(scope)
 }
 

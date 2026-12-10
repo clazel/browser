@@ -307,6 +307,10 @@ pub(crate) struct PageState {
     pub(crate) flushing: bool,
     /// HTML §8.1.7† "performing a microtask checkpoint".
     pub(crate) performing_microtask_checkpoint: bool,
+    /// `fetch()` and `XMLHttpRequest`'s requests (item 7.16,
+    /// [`super::fetch`]). Their ids come from `next_fetch`, as script
+    /// fetches' do, so no two of the page's fetches share one.
+    pub(crate) api: super::fetch::ApiState,
 }
 
 /// A parsed document's script elements, reached in order as a parser would
@@ -376,6 +380,7 @@ impl PageState {
             dispatched: 0,
             flushing: false,
             performing_microtask_checkpoint: false,
+            api: super::fetch::ApiState::default(),
         }
     }
 }
