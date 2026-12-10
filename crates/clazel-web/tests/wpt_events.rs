@@ -199,16 +199,8 @@ const KNOWN: &[(&str, &str)] = &[
         "needs `promise_test`, which needs `Promise` (the engine's); its 2 synchronous subtests pass",
     ),
     (
-        "event-disabled-dynamic.html",
-        "needs HTMLInputElement's `disabled` (item 7.13): `e.disabled = false` is a plain property here, the attribute stays",
-    ),
-    (
         "event-global-extra.window.js",
         "needs other globals (iframes, `XMLHttpRequest`) and other documents",
-    ),
-    (
-        "label-default-action.html",
-        "needs HTMLInputElement's `type` and `checked` (item 7.13)",
     ),
     (
         "Body-FrameSet-Event-Handlers.html",
