@@ -184,6 +184,7 @@ impl HTMLDivElementImpl for Mock {}
 impl HTMLSpanElementImpl for Mock {}
 impl HTMLParagraphElementImpl for Mock {}
 impl HTMLAnchorElementImpl for Mock {}
+impl HTMLMetaElementImpl for Mock {}
 impl NodeListImpl for Mock {}
 impl HTMLCollectionImpl for Mock {}
 impl DOMTokenListImpl for Mock {}
