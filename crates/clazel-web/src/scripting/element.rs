@@ -159,7 +159,7 @@ impl ScriptElement {
     /// A script element as "create an element" makes it for a script (for
     /// example `document.createElement`): "parser document" null, "force
     /// async" true (its initial value, §4.12.1.1†).
-    fn script_created() -> ScriptElement {
+    pub(crate) fn script_created() -> ScriptElement {
         ScriptElement {
             parser_inserted: false,
             force_async: true,

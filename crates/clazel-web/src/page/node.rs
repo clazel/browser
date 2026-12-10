@@ -275,6 +275,8 @@ pub(crate) fn interface_of_node(arena: &Arena, n: usize) -> InterfaceId {
                 ("span", InterfaceId::HTMLSpanElement),
                 ("p", InterfaceId::HTMLParagraphElement),
                 ("a", InterfaceId::HTMLAnchorElement),
+                ("template", InterfaceId::HTMLTemplateElement),
+                ("script", InterfaceId::HTMLScriptElement),
                 ("input", InterfaceId::HTMLInputElement),
                 // HTML §3.2.2† "element interfaces": the obsolete and
                 // unknown names that HTMLUnknownElement is for.
@@ -1918,6 +1920,35 @@ impl DocumentImpl for Page {
         crate::scripting::element::run_connected(scope)
     }
 
+    /// HTML §3.1.? `document.cookie` getter: "If this is a cookie-averse
+    /// Document object, then return the empty string. ... Otherwise, return
+    /// the cookie-string for this's URL for a "non-HTTP" API". A Document
+    /// whose URL's scheme is not an HTTP(S) scheme is cookie-averse. The
+    /// kernel holds the jar and computes the string
+    /// ([`super::PageHooks::cookie_get`]); an opaque origin's
+    /// `SecurityError` is the kernel's to give, and comes back as the empty
+    /// string.
+    fn cookie<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<String> {
+        let p = page(scope)?;
+        if !is_http_scheme(&p.url) {
+            return Ok(String::new());
+        }
+        Ok(p.hooks.cookie_get())
+    }
+
+    /// HTML §3.1.? `document.cookie` setter: "If this is a cookie-averse
+    /// Document object, then return. ... Otherwise, act as user agents act
+    /// when they receive a set-cookie-string for this's URL via a
+    /// "non-HTTP" API", which the kernel does
+    /// ([`super::PageHooks::cookie_set`]).
+    fn set_cookie<'s>(scope: &mut Scope<'s>, _this: ObjectKey, value: String) -> Result<()> {
+        let p = page(scope)?;
+        if is_http_scheme(&p.url) {
+            p.hooks.cookie_set(&value);
+        }
+        Ok(())
+    }
+
     /// HTML §3.1.? "the body element": the first `body` or `frameset` child
     /// of the `html` document element.
     fn body<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<ObjectKey>> {
@@ -3477,6 +3508,35 @@ impl HTMLBodyElementImpl for Page {}
 impl HTMLDivElementImpl for Page {}
 impl HTMLSpanElementImpl for Page {}
 impl HTMLParagraphElementImpl for Page {}
+
+/// HTML §4.12.3† the `template` element. Its `[Reflect]` attributes are the
+/// bindings'; `shadowRootMode` and `shadowRootSlotAssignment` (declarative
+/// shadow roots, which the page has none of) keep the generated
+/// `NotSupportedError`.
+impl HTMLTemplateElementImpl for Page {
+    /// HTML §4.12.3† "The content getter steps are to return the template
+    /// element's template contents", the `DocumentFragment` made when the
+    /// element was created. An element made before the arena kept one (a
+    /// full arena) gets it now.
+    fn content<'s>(scope: &mut Scope<'s>, this: ObjectKey) -> Result<ObjectKey> {
+        let e = element_of(scope, this)?;
+        let existing = match page(scope)?.arena.kind(e) {
+            ExecKind::Element {
+                template_contents: Some(c),
+                ..
+            } => Some(*c),
+            _ => None,
+        };
+        let contents = match existing {
+            Some(c) => c,
+            None => page(scope)?
+                .arena
+                .create_template_contents(e)
+                .ok_or(clazel_js::Error::OutOfMemory)?,
+        };
+        Ok(key(contents))
+    }
+}
 // `HTMLAnchorElementImpl` (`href` and the URL's parts) is in `hyperlink.rs`,
 // `HTMLInputElementImpl` (`value`, `checked`, `type`) in `controls.rs`.
 
@@ -3780,4 +3840,11 @@ impl DOMTokenListImpl for Page {
     fn supports<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _token: DomString) -> Result<bool> {
         Err(type_error(scope, "classList has no supported tokens"))
     }
+}
+
+/// Fetch's "HTTP(S) scheme": "http" or "https".
+fn is_http_scheme(url: &clazel_url::url::record::ParsedUrl) -> bool {
+    let http: Vec<u32> = "http".chars().map(u32::from).collect();
+    let https: Vec<u32> = "https".chars().map(u32::from).collect();
+    url.scheme == http || url.scheme == https
 }

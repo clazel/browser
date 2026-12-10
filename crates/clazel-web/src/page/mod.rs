@@ -49,6 +49,7 @@ pub mod input;
 pub mod mutation;
 pub mod node;
 pub mod range;
+pub mod script_element;
 pub mod ui_events;
 pub mod window;
 

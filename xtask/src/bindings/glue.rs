@@ -31,8 +31,11 @@
 //! buffer types, `bigint`, `symbol`, interfaces not exposed),
 //! `[SecureContext]` members (the browser has no secure
 //! contexts yet), the named properties of `Window` and `Document`
-//! ([`NAMED_PROPERTIES_LEFT_OUT`]), and `iterable`, `maplike` and `setlike`
-//! (Symbol.iterator).
+//! ([`NAMED_PROPERTIES_LEFT_OUT`]), pair and async `iterable`s, `maplike`
+//! and `setlike` (their iterator prototype objects are not made). A value
+//! `iterable` on an interface with an indexed property getter takes
+//! `%Array.prototype%`'s `@@iterator`, `entries`, `keys`, `values` and
+//! `forEach` (WebIDL §3.7.9†).
 //!
 //! An interface that supports indexed or named properties (WebIDL §3.9†,
 //! "legacy platform objects": a `getter`, `setter` or `deleter` special
@@ -83,6 +86,8 @@ pub const EXPOSED: &[&str] = &[
     "HTMLParagraphElement",
     "HTMLAnchorElement",
     "HTMLInputElement",
+    "HTMLTemplateElement",
+    "HTMLScriptElement",
     "NodeList",
     "HTMLCollection",
     "DOMTokenList",
@@ -973,6 +978,13 @@ struct Members {
     html_constructor: bool,
     /// An anonymous `stringifier;`.
     stringifier: bool,
+    /// `iterable<V>` on an interface with an indexed property getter: a
+    /// value iterator, whose members are `%Array.prototype%`'s (WebIDL
+    /// §3.7.9†).
+    value_iterator: bool,
+    /// An own indexed property getter: `@@iterator` is
+    /// `%Array.prototype.values%` (WebIDL §3.7.9.1†), iterable or not.
+    indexed_getter: bool,
     /// The special operations (`getter`, `setter`, `deleter`): the
     /// operation, its trait method, and whether it has no name (and so a
     /// trait method of its own rather than a regular operation's).
@@ -1000,10 +1012,16 @@ fn members(g: &mut Gen<'_>, i: &Interface) -> Members {
         ctors: Vec::new(),
         html_constructor: false,
         stringifier: false,
+        value_iterator: false,
+        indexed_getter: false,
         specials: Vec::new(),
     };
     let mut used: BTreeSet<String> = BTreeSet::new();
     let skip = |g: &mut Gen<'_>, what: String, why: String| g.skipped.push(Skip { what, why });
+    out.indexed_getter = i.members.iter().any(|m| {
+        matches!(&m.kind, MemberKind::Operation(o)
+            if o.kind == OpKind::Getter && is_indexed(g, o))
+    });
     for m in &i.members {
         let Member { ext, kind, .. } = m;
         if has(ext, "SecureContext") {
@@ -1127,11 +1145,21 @@ fn members(g: &mut Gen<'_>, i: &Interface) -> Members {
                 }
                 out.ctors.push(args.clone());
             }
-            MemberKind::Iterable(_) => skip(
-                g,
-                format!("{} iterable", i.name),
-                "needs Symbol.iterator".into(),
-            ),
+            // WebIDL §3.7.9†: a value iterator over an interface that
+            // supports indexed properties takes `%Array.prototype%`'s
+            // members; a pair or async iterator needs iterator prototype
+            // objects of its own, which are not made.
+            MemberKind::Iterable(it) => {
+                if !it.is_async && it.key.is_none() && out.indexed_getter {
+                    out.value_iterator = true;
+                } else {
+                    skip(
+                        g,
+                        format!("{} iterable", i.name),
+                        "a pair or async iterator needs its own iterator prototype object".into(),
+                    );
+                }
+            }
             MemberKind::Collection(_) => skip(
                 g,
                 format!("{} maplike/setlike", i.name),
@@ -2068,6 +2096,15 @@ fn emit_interface(g: &mut Gen<'_>, i: &Interface, ms: &Members, o: &mut Out) {
         let _ = writeln!(
             install,
             "    install::operation(scope, {target}, \"toString\", 0, {f}::<P>, false)?;"
+        );
+    }
+
+    if ms.value_iterator || ms.indexed_getter {
+        let target = if global { "global" } else { "proto" };
+        let _ = writeln!(
+            install,
+            "    install::value_iterator(scope, global, {target}, {})?;",
+            ms.value_iterator
         );
     }
 

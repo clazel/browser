@@ -826,6 +826,16 @@ pub(crate) fn scroll(scope: &mut Scope<'_>) -> Result<()> {
 
 // ---- HTMLElement: click, focus, blur, tabIndex ---------------------------------
 
+/// Whether a `hidden` value is the keyword "until-found", ASCII
+/// case-insensitively.
+fn is_until_found(v: &[u32]) -> bool {
+    let want = "until-found";
+    v.len() == want.len()
+        && v.iter()
+            .zip(want.chars())
+            .all(|(&c, w)| char::from_u32(c).is_some_and(|c| c.to_ascii_lowercase() == w))
+}
+
 fn element(scope: &mut Scope<'_>, this: ObjectKey) -> Result<usize> {
     super::node::element_of(scope, this)
 }
@@ -870,6 +880,66 @@ impl HTMLElementImpl for Page {
             None if activation::is_focusable(arena, e) => 0,
             None => -1,
         })
+    }
+
+    /// HTML §6.1† the `hidden` getter: "1. If the hidden attribute is in the
+    /// hidden until found state, then return "until-found". 2. If the
+    /// hidden attribute is set, then return true. 3. Return false." The
+    /// keyword is matched ASCII case-insensitively, as an enumerated
+    /// attribute's are.
+    fn hidden<'s>(
+        scope: &mut Scope<'s>,
+        this: ObjectKey,
+    ) -> Result<Option<BooleanOrUnrestrictedDoubleOrDOMString>> {
+        let e = element(scope, this)?;
+        let value =
+            super::node::attribute_value(&page(scope)?.arena, e, &super::str_points("hidden"));
+        Ok(Some(match value {
+            Some(v) if is_until_found(&v) => BooleanOrUnrestrictedDoubleOrDOMString::DOMString(
+                super::points_to_units(&super::str_points("until-found")),
+            ),
+            Some(_) => BooleanOrUnrestrictedDoubleOrDOMString::Boolean(true),
+            None => BooleanOrUnrestrictedDoubleOrDOMString::Boolean(false),
+        }))
+    }
+
+    /// HTML §6.1† the `hidden` setter: "1. If the given value is a string
+    /// that is an ASCII case-insensitive match for "until-found", then set
+    /// the hidden attribute to "until-found". 2. Otherwise, if the given
+    /// value is false, then remove the hidden attribute. 3. Otherwise, if
+    /// the given value is the empty string, then remove the hidden
+    /// attribute. 4. Otherwise, if the given value is null, then remove the
+    /// hidden attribute. 5. Otherwise, if the given value is 0, then remove
+    /// the hidden attribute. 6. Otherwise, if the given value is NaN, then
+    /// remove the hidden attribute. 7. Otherwise, set the hidden attribute
+    /// to the empty string."
+    fn set_hidden<'s>(
+        scope: &mut Scope<'s>,
+        this: ObjectKey,
+        value: Option<BooleanOrUnrestrictedDoubleOrDOMString>,
+    ) -> Result<()> {
+        use BooleanOrUnrestrictedDoubleOrDOMString as V;
+        let e = element(scope, this)?;
+        let name = super::str_points("hidden");
+        let set = match &value {
+            Some(V::DOMString(s)) if is_until_found(&super::units_to_points(s)) => {
+                Some("until-found")
+            }
+            Some(V::Boolean(false)) | None => None,
+            Some(V::DOMString(s)) if s.is_empty() => None,
+            Some(V::UnrestrictedDouble(n))
+                if n.classify() == core::num::FpCategory::Zero || n.is_nan() =>
+            {
+                None
+            }
+            _ => Some(""),
+        };
+        let p = page(scope)?;
+        match set {
+            Some(v) => super::node::set_attribute_value(p, e, &name, super::str_points(v)),
+            None => super::node::remove_attribute_named(p, e, &name),
+        }
+        Ok(())
     }
 
     /// `tabIndex`'s setter: "set the content attribute to the value".

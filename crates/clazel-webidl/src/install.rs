@@ -257,3 +257,56 @@ pub fn put_forwards<'s>(
     scope.set(q, Key::Str(forward), args.get(0))?;
     Ok(scope.undefined())
 }
+
+/// WebIDL §3.7.9.1† @@iterator: "If the interface defines an indexed
+/// property getter, then define the @@iterator property of
+/// interfaceProtoObj ... { [[Value]]: %Array.prototype.values%,
+/// [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: true }".
+/// With `members` (a value iterator, `iterable<V>`, on such an interface),
+/// "entries", "keys", "values" and "forEach" are %Array.prototype%'s own
+/// too (§3.7.9.2† to §3.7.9.5†), each writable, enumerable and
+/// configurable. %Array.prototype% is read from the global object's `Array`
+/// while the bindings install, before any script has run.
+///
+/// # Errors
+/// What `clazel-js` returns.
+pub fn value_iterator(
+    scope: &mut Scope<'_>,
+    global: Local<'_>,
+    proto: Local<'_>,
+    members: bool,
+) -> Result<()> {
+    let array = scope.get(global, Key::Str("Array"))?;
+    let array_proto = scope.get(array, Key::Str("prototype"))?;
+    let values = scope.get(array_proto, Key::Str("values"))?;
+    let iterator = scope.well_known_symbol(clazel_js::WellKnownSymbol::Iterator);
+    scope.define_property(
+        proto,
+        Key::Value(iterator),
+        PropertyDescriptor {
+            value: Some(values),
+            writable: Some(true),
+            enumerable: Some(false),
+            configurable: Some(true),
+            ..PropertyDescriptor::default()
+        },
+    )?;
+    if !members {
+        return Ok(());
+    }
+    for name in ["entries", "keys", "values", "forEach"] {
+        let f = scope.get(array_proto, Key::Str(name))?;
+        scope.define_property(
+            proto,
+            Key::Str(name),
+            PropertyDescriptor {
+                value: Some(f),
+                writable: Some(true),
+                enumerable: Some(true),
+                configurable: Some(true),
+                ..PropertyDescriptor::default()
+            },
+        )?;
+    }
+    Ok(())
+}

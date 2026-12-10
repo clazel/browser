@@ -30,7 +30,7 @@
 // - Document.createNodeIterator: interface NodeIterator is not exposed
 // - Document.createTreeWalker: interface TreeWalker is not exposed
 // - Document (anonymous Getter): the Document's named properties (HTML §3.1.6†) are not implemented
-// - Document.currentScript: interface HTMLScriptElement is not exposed
+// - Document.currentScript: SVGScriptElement is not in the vendored IDL
 // - Document.all: interface HTMLAllCollection is not exposed
 // - Document.customElementRegistry: interface CustomElementRegistry is not exposed
 // - Document.styleSheets: interface StyleSheetList is not exposed
@@ -69,8 +69,6 @@
 // - HTMLInputElement.files: FileList is not in the vendored IDL
 // - HTMLInputElement.list: interface HTMLDataListElement is not exposed
 // - HTMLInputElement.validity: interface ValidityState is not exposed
-// - NodeList iterable: needs Symbol.iterator
-// - DOMTokenList iterable: needs Symbol.iterator
 // - Window.navigation: interface Navigation is not exposed
 // - Window.customElements: interface CustomElementRegistry is not exposed
 // - Window.locationbar: interface BarProp is not exposed
@@ -176,6 +174,10 @@ pub enum InterfaceId {
     HTMLAnchorElement,
     /// `HTMLInputElement`.
     HTMLInputElement,
+    /// `HTMLTemplateElement`.
+    HTMLTemplateElement,
+    /// `HTMLScriptElement`.
+    HTMLScriptElement,
     /// `NodeList`.
     NodeList,
     /// `HTMLCollection`.
@@ -248,6 +250,8 @@ impl InterfaceId {
         InterfaceId::HTMLParagraphElement,
         InterfaceId::HTMLAnchorElement,
         InterfaceId::HTMLInputElement,
+        InterfaceId::HTMLTemplateElement,
+        InterfaceId::HTMLScriptElement,
         InterfaceId::NodeList,
         InterfaceId::HTMLCollection,
         InterfaceId::DOMTokenList,
@@ -301,6 +305,8 @@ impl InterfaceId {
             InterfaceId::HTMLParagraphElement => "HTMLParagraphElement",
             InterfaceId::HTMLAnchorElement => "HTMLAnchorElement",
             InterfaceId::HTMLInputElement => "HTMLInputElement",
+            InterfaceId::HTMLTemplateElement => "HTMLTemplateElement",
+            InterfaceId::HTMLScriptElement => "HTMLScriptElement",
             InterfaceId::NodeList => "NodeList",
             InterfaceId::HTMLCollection => "HTMLCollection",
             InterfaceId::DOMTokenList => "DOMTokenList",
@@ -355,6 +361,8 @@ impl InterfaceId {
             InterfaceId::HTMLParagraphElement => Some(InterfaceId::HTMLElement),
             InterfaceId::HTMLAnchorElement => Some(InterfaceId::HTMLElement),
             InterfaceId::HTMLInputElement => Some(InterfaceId::HTMLElement),
+            InterfaceId::HTMLTemplateElement => Some(InterfaceId::HTMLElement),
+            InterfaceId::HTMLScriptElement => Some(InterfaceId::HTMLElement),
             InterfaceId::NodeList => None,
             InterfaceId::HTMLCollection => None,
             InterfaceId::DOMTokenList => None,
@@ -3662,6 +3670,108 @@ pub trait HTMLInputElementImpl: Platform {
     }
 }
 
+/// What the platform implements for `interface HTMLTemplateElement : HTMLElement`. Each method's
+/// default throws a `NotSupportedError`.
+pub trait HTMLTemplateElementImpl: Platform {
+    /// The getter of `readonly attribute DocumentFragment content`.
+    fn content<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<ObjectKey> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLTemplateElement.content"))
+    }
+    /// The getter of `attribute DOMString shadowRootMode`.
+    fn shadow_root_mode<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLTemplateElement.shadowRootMode"))
+    }
+    /// The setter of `attribute DOMString shadowRootMode`.
+    fn set_shadow_root_mode<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLTemplateElement.shadowRootMode"))
+    }
+    /// The getter of `attribute DOMString shadowRootSlotAssignment`.
+    fn shadow_root_slot_assignment<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLTemplateElement.shadowRootSlotAssignment"))
+    }
+    /// The setter of `attribute DOMString shadowRootSlotAssignment`.
+    fn set_shadow_root_slot_assignment<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLTemplateElement.shadowRootSlotAssignment"))
+    }
+}
+
+/// What the platform implements for `interface HTMLScriptElement : HTMLElement`. Each method's
+/// default throws a `NotSupportedError`.
+pub trait HTMLScriptElementImpl: Platform {
+    /// The getter of `attribute (TrustedScriptURL or USVString) src`.
+    fn src<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<String> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.src"))
+    }
+    /// The setter of `attribute (TrustedScriptURL or USVString) src`.
+    fn set_src<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: String) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.src"))
+    }
+    /// The getter of `attribute boolean async`.
+    fn async_<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<bool> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.async"))
+    }
+    /// The setter of `attribute boolean async`.
+    fn set_async_<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: bool) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.async"))
+    }
+    /// The getter of `readonly attribute DOMTokenList blocking`.
+    fn blocking<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<ObjectKey> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.blocking"))
+    }
+    /// The getter of `attribute DOMString? crossOrigin`.
+    fn cross_origin<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<DomString>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.crossOrigin"))
+    }
+    /// The setter of `attribute DOMString? crossOrigin`.
+    fn set_cross_origin<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: Option<DomString>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.crossOrigin"))
+    }
+    /// The getter of `attribute DOMString referrerPolicy`.
+    fn referrer_policy<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.referrerPolicy"))
+    }
+    /// The setter of `attribute DOMString referrerPolicy`.
+    fn set_referrer_policy<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.referrerPolicy"))
+    }
+    /// The getter of `attribute DOMString fetchPriority`.
+    fn fetch_priority<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.fetchPriority"))
+    }
+    /// The setter of `attribute DOMString fetchPriority`.
+    fn set_fetch_priority<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.fetchPriority"))
+    }
+    /// The getter of `attribute (TrustedScript or DOMString) innerText`.
+    fn inner_text<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.innerText"))
+    }
+    /// The setter of `attribute (TrustedScript or DOMString) innerText`.
+    fn set_inner_text<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.innerText"))
+    }
+    /// The getter of `attribute (TrustedScript or DOMString)? textContent`.
+    fn text_content<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<DomString>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.textContent"))
+    }
+    /// The setter of `attribute (TrustedScript or DOMString)? textContent`.
+    fn set_text_content<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: Option<DomString>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.textContent"))
+    }
+    /// The getter of `attribute (TrustedScript or DOMString) text`.
+    fn text<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.text"))
+    }
+    /// The setter of `attribute (TrustedScript or DOMString) text`.
+    fn set_text<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.text"))
+    }
+    /// `static boolean supports(DOMString type)`.
+    fn supports<'s>(scope: &mut Scope<'s>, _type: DomString) -> Result<bool> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLScriptElement.supports"))
+    }
+}
+
 /// What the platform implements for `interface NodeList`. Each method's
 /// default throws a `NotSupportedError`.
 pub trait NodeListImpl: Platform {
@@ -4626,6 +4736,8 @@ pub trait AllInterfaces: Platform
     + HTMLParagraphElementImpl
     + HTMLAnchorElementImpl
     + HTMLInputElementImpl
+    + HTMLTemplateElementImpl
+    + HTMLScriptElementImpl
     + NodeListImpl
     + HTMLCollectionImpl
     + DOMTokenListImpl
@@ -4677,6 +4789,8 @@ impl<T: Platform
     + HTMLParagraphElementImpl
     + HTMLAnchorElementImpl
     + HTMLInputElementImpl
+    + HTMLTemplateElementImpl
+    + HTMLScriptElementImpl
     + NodeListImpl
     + HTMLCollectionImpl
     + DOMTokenListImpl
@@ -15135,6 +15249,554 @@ fn op_html_input_element_show_picker<'s, P: AllInterfaces>(scope: &mut Scope<'s>
     Ok(scope.undefined())
 }
 
+/// The interface object of `HTMLTemplateElement`: [[Call]] and [[Construct]] (WebIDL §3.7.1†).
+fn ctor_html_template_element<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let _ = args;
+    let _: core::marker::PhantomData<P> = core::marker::PhantomData;
+    Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Illegal constructor"))
+}
+
+/// The getter of `HTMLTemplateElement.content` (WebIDL §3.7.5.1†).
+fn get_html_template_element_content<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLTemplateElementImpl>::content(scope, this)?;
+    let v = convert::from_interface::<P>(scope, r)?;
+    Ok(v)
+}
+
+/// The getter of `HTMLTemplateElement.htmlFor` (WebIDL §3.7.5.1†).
+fn get_html_template_element_html_for<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "htmlfor")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLTemplateElement.htmlFor` (WebIDL §3.7.5.2†).
+fn set_html_template_element_html_for<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "htmlfor", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLTemplateElement.shadowRootMode` (WebIDL §3.7.5.1†).
+fn get_html_template_element_shadow_root_mode<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLTemplateElementImpl>::shadow_root_mode(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLTemplateElement.shadowRootMode` (WebIDL §3.7.5.2†).
+fn set_html_template_element_shadow_root_mode<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLTemplateElementImpl>::set_shadow_root_mode(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLTemplateElement.shadowRootDelegatesFocus` (WebIDL §3.7.5.1†).
+fn get_html_template_element_shadow_root_delegates_focus<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "shadowrootdelegatesfocus")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLTemplateElement.shadowRootDelegatesFocus` (WebIDL §3.7.5.2†).
+fn set_html_template_element_shadow_root_delegates_focus<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "shadowrootdelegatesfocus", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLTemplateElement.shadowRootSerializable` (WebIDL §3.7.5.1†).
+fn get_html_template_element_shadow_root_serializable<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "shadowrootserializable")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLTemplateElement.shadowRootSerializable` (WebIDL §3.7.5.2†).
+fn set_html_template_element_shadow_root_serializable<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "shadowrootserializable", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLTemplateElement.shadowRootSlotAssignment` (WebIDL §3.7.5.1†).
+fn get_html_template_element_shadow_root_slot_assignment<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLTemplateElementImpl>::shadow_root_slot_assignment(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLTemplateElement.shadowRootSlotAssignment` (WebIDL §3.7.5.2†).
+fn set_html_template_element_shadow_root_slot_assignment<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLTemplateElementImpl>::set_shadow_root_slot_assignment(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLTemplateElement.shadowRootClonable` (WebIDL §3.7.5.1†).
+fn get_html_template_element_shadow_root_clonable<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "shadowrootclonable")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLTemplateElement.shadowRootClonable` (WebIDL §3.7.5.2†).
+fn set_html_template_element_shadow_root_clonable<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "shadowrootclonable", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLTemplateElement.shadowRootCustomElementRegistry` (WebIDL §3.7.5.1†).
+fn get_html_template_element_shadow_root_custom_element_registry<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "shadowrootcustomelementregistry")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLTemplateElement.shadowRootCustomElementRegistry` (WebIDL §3.7.5.2†).
+fn set_html_template_element_shadow_root_custom_element_registry<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLTemplateElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "shadowrootcustomelementregistry", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The interface object of `HTMLScriptElement`: [[Call]] and [[Construct]] (WebIDL §3.7.1†).
+fn ctor_html_script_element<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let _ = args;
+    let _: core::marker::PhantomData<P> = core::marker::PhantomData;
+    Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Illegal constructor"))
+}
+
+/// The getter of `HTMLScriptElement.type` (WebIDL §3.7.5.1†).
+fn get_html_script_element_type_<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "type")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLScriptElement.type` (WebIDL §3.7.5.2†).
+fn set_html_script_element_type_<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "type", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.src` (WebIDL §3.7.5.1†).
+fn get_html_script_element_src<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::src(scope, this)?;
+    let v = convert::from_usv_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.src` (WebIDL §3.7.5.2†).
+fn set_html_script_element_src<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::usv_string(scope, v)?;
+    <P as HTMLScriptElementImpl>::set_src(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.noModule` (WebIDL §3.7.5.1†).
+fn get_html_script_element_no_module<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "nomodule")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLScriptElement.noModule` (WebIDL §3.7.5.2†).
+fn set_html_script_element_no_module<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "nomodule", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.async` (WebIDL §3.7.5.1†).
+fn get_html_script_element_async_<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::async_(scope, this)?;
+    let v = scope.boolean(r);
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.async` (WebIDL §3.7.5.2†).
+fn set_html_script_element_async_<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::boolean(scope, v);
+    <P as HTMLScriptElementImpl>::set_async_(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.defer` (WebIDL §3.7.5.1†).
+fn get_html_script_element_defer<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "defer")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLScriptElement.defer` (WebIDL §3.7.5.2†).
+fn set_html_script_element_defer<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "defer", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.blocking` (WebIDL §3.7.5.1†).
+fn get_html_script_element_blocking<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    if let Some(v) = platform::same_object::<P>(scope, this, "HTMLScriptElement.blocking")? {
+        return Ok(v);
+    }
+    let r = <P as HTMLScriptElementImpl>::blocking(scope, this)?;
+    let v = convert::from_interface::<P>(scope, r)?;
+    platform::keep_same_object::<P>(scope, this, "HTMLScriptElement.blocking", v)?;
+    Ok(v)
+}
+
+/// The setter of `[PutForwards=value] HTMLScriptElement.blocking` (WebIDL §3.7.5.2†).
+fn set_html_script_element_blocking<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    let _ = this;
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    install::put_forwards(scope, args, "blocking", "value")
+}
+
+/// The getter of `HTMLScriptElement.crossOrigin` (WebIDL §3.7.5.1†).
+fn get_html_script_element_cross_origin<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::cross_origin(scope, this)?;
+    let v = match r { Some(x) => convert::from_dom_string(scope, &x), None => scope.null() };
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.crossOrigin` (WebIDL §3.7.5.2†).
+fn set_html_script_element_cross_origin<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = if convert::is_nullish(scope, v) { None } else { Some(convert::dom_string(scope, v, false)?) };
+    <P as HTMLScriptElementImpl>::set_cross_origin(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.referrerPolicy` (WebIDL §3.7.5.1†).
+fn get_html_script_element_referrer_policy<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::referrer_policy(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.referrerPolicy` (WebIDL §3.7.5.2†).
+fn set_html_script_element_referrer_policy<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLScriptElementImpl>::set_referrer_policy(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.integrity` (WebIDL §3.7.5.1†).
+fn get_html_script_element_integrity<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "integrity")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLScriptElement.integrity` (WebIDL §3.7.5.2†).
+fn set_html_script_element_integrity<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "integrity", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.fetchPriority` (WebIDL §3.7.5.1†).
+fn get_html_script_element_fetch_priority<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::fetch_priority(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.fetchPriority` (WebIDL §3.7.5.2†).
+fn set_html_script_element_fetch_priority<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLScriptElementImpl>::set_fetch_priority(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.innerText` (WebIDL §3.7.5.1†).
+fn get_html_script_element_inner_text<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::inner_text(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.innerText` (WebIDL §3.7.5.2†).
+fn set_html_script_element_inner_text<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, true)?;
+    <P as HTMLScriptElementImpl>::set_inner_text(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.textContent` (WebIDL §3.7.5.1†).
+fn get_html_script_element_text_content<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::text_content(scope, this)?;
+    let v = match r { Some(x) => convert::from_dom_string(scope, &x), None => scope.null() };
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.textContent` (WebIDL §3.7.5.2†).
+fn set_html_script_element_text_content<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = if convert::is_nullish(scope, v) { None } else { Some(convert::dom_string(scope, v, false)?) };
+    <P as HTMLScriptElementImpl>::set_text_content(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.text` (WebIDL §3.7.5.1†).
+fn get_html_script_element_text<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLScriptElementImpl>::text(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLScriptElement.text` (WebIDL §3.7.5.2†).
+fn set_html_script_element_text<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLScriptElementImpl>::set_text(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.charset` (WebIDL §3.7.5.1†).
+fn get_html_script_element_charset<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "charset")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLScriptElement.charset` (WebIDL §3.7.5.2†).
+fn set_html_script_element_charset<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "charset", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.event` (WebIDL §3.7.5.1†).
+fn get_html_script_element_event<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "event")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLScriptElement.event` (WebIDL §3.7.5.2†).
+fn set_html_script_element_event<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "event", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLScriptElement.htmlFor` (WebIDL §3.7.5.1†).
+fn get_html_script_element_html_for<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "htmlfor")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLScriptElement.htmlFor` (WebIDL §3.7.5.2†).
+fn set_html_script_element_html_for<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLScriptElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "htmlfor", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The operation `HTMLScriptElement.supports` (WebIDL §3.7.6†).
+fn op_html_script_element_static_supports<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Failed to execute 'supports' on 'HTMLScriptElement': 1 argument(s) required"));
+    }
+    let v = args.get(0);
+    let a0 = convert::dom_string(scope, v, false)?;
+    let r = <P as HTMLScriptElementImpl>::supports(scope, a0)?;
+    let v = scope.boolean(r);
+    Ok(v)
+}
+
 /// The interface object of `NodeList`: [[Call]] and [[Construct]] (WebIDL §3.7.1†).
 fn ctor_node_list<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
     let _ = args;
@@ -20773,6 +21435,7 @@ pub fn install<P: AllInterfaces>(scope: &mut Scope<'_>, realm: &clazel_js::Realm
     scope.host_mut::<P>()?.bindings().interface_objects.insert(InterfaceId::NamedNodeMap, h);
     let _ = (&ctor, &proto, &global);
         install::attribute(scope, proto, "length", get_named_node_map_length::<P>, None, false)?;
+        install::value_iterator(scope, global, proto, false)?;
         install::operation(scope, proto, "item", 1, op_named_node_map_item::<P>, false)?;
         install::operation(scope, proto, "getNamedItem", 1, op_named_node_map_get_named_item::<P>, false)?;
         install::operation(scope, proto, "getNamedItemNS", 2, op_named_node_map_get_named_item_ns::<P>, false)?;
@@ -21219,6 +21882,69 @@ pub fn install<P: AllInterfaces>(scope: &mut Scope<'_>, realm: &clazel_js::Realm
         install::operation(scope, proto, "showPicker", 0, op_html_input_element_show_picker::<P>, false)?;
     install::expose(scope, global, "HTMLInputElement", ctor)?;
     }
+    // `interface HTMLTemplateElement` (WebIDL §3.7.1† interface object, §3.7.3† interface
+    // prototype object).
+    {
+    let parent_ctor = scope.host_mut::<P>()?.bindings().interface_objects.get(&InterfaceId::HTMLElement).cloned();
+    let parent_ctor = match parent_ctor { Some(h) => Some(scope.local(&h)?), None => None };
+    let parent_proto = Some(platform::prototype::<P>(scope, InterfaceId::HTMLElement)?);
+    let ctor = install::interface_object(scope, "HTMLTemplateElement", 0, parent_ctor, ctor_html_template_element::<P>)?;
+    let proto = scope.new_object()?;
+    if let Some(pp) = parent_proto {
+        scope.set_prototype_of(proto, pp)?;
+    }
+    install::link(scope, ctor, proto)?;
+    let h = scope.persist(proto);
+    scope.host_mut::<P>()?.bindings().prototypes.insert(InterfaceId::HTMLTemplateElement, h);
+    let h = scope.persist(ctor);
+    scope.host_mut::<P>()?.bindings().interface_objects.insert(InterfaceId::HTMLTemplateElement, h);
+    let _ = (&ctor, &proto, &global);
+        install::attribute(scope, proto, "content", get_html_template_element_content::<P>, None, false)?;
+        install::attribute(scope, proto, "htmlFor", get_html_template_element_html_for::<P>, Some(Box::new(set_html_template_element_html_for::<P>)), false)?;
+        install::attribute(scope, proto, "shadowRootMode", get_html_template_element_shadow_root_mode::<P>, Some(Box::new(set_html_template_element_shadow_root_mode::<P>)), false)?;
+        install::attribute(scope, proto, "shadowRootDelegatesFocus", get_html_template_element_shadow_root_delegates_focus::<P>, Some(Box::new(set_html_template_element_shadow_root_delegates_focus::<P>)), false)?;
+        install::attribute(scope, proto, "shadowRootSerializable", get_html_template_element_shadow_root_serializable::<P>, Some(Box::new(set_html_template_element_shadow_root_serializable::<P>)), false)?;
+        install::attribute(scope, proto, "shadowRootSlotAssignment", get_html_template_element_shadow_root_slot_assignment::<P>, Some(Box::new(set_html_template_element_shadow_root_slot_assignment::<P>)), false)?;
+        install::attribute(scope, proto, "shadowRootClonable", get_html_template_element_shadow_root_clonable::<P>, Some(Box::new(set_html_template_element_shadow_root_clonable::<P>)), false)?;
+        install::attribute(scope, proto, "shadowRootCustomElementRegistry", get_html_template_element_shadow_root_custom_element_registry::<P>, Some(Box::new(set_html_template_element_shadow_root_custom_element_registry::<P>)), false)?;
+    install::expose(scope, global, "HTMLTemplateElement", ctor)?;
+    }
+    // `interface HTMLScriptElement` (WebIDL §3.7.1† interface object, §3.7.3† interface
+    // prototype object).
+    {
+    let parent_ctor = scope.host_mut::<P>()?.bindings().interface_objects.get(&InterfaceId::HTMLElement).cloned();
+    let parent_ctor = match parent_ctor { Some(h) => Some(scope.local(&h)?), None => None };
+    let parent_proto = Some(platform::prototype::<P>(scope, InterfaceId::HTMLElement)?);
+    let ctor = install::interface_object(scope, "HTMLScriptElement", 0, parent_ctor, ctor_html_script_element::<P>)?;
+    let proto = scope.new_object()?;
+    if let Some(pp) = parent_proto {
+        scope.set_prototype_of(proto, pp)?;
+    }
+    install::link(scope, ctor, proto)?;
+    let h = scope.persist(proto);
+    scope.host_mut::<P>()?.bindings().prototypes.insert(InterfaceId::HTMLScriptElement, h);
+    let h = scope.persist(ctor);
+    scope.host_mut::<P>()?.bindings().interface_objects.insert(InterfaceId::HTMLScriptElement, h);
+    let _ = (&ctor, &proto, &global);
+        install::attribute(scope, proto, "type", get_html_script_element_type_::<P>, Some(Box::new(set_html_script_element_type_::<P>)), false)?;
+        install::attribute(scope, proto, "src", get_html_script_element_src::<P>, Some(Box::new(set_html_script_element_src::<P>)), false)?;
+        install::attribute(scope, proto, "noModule", get_html_script_element_no_module::<P>, Some(Box::new(set_html_script_element_no_module::<P>)), false)?;
+        install::attribute(scope, proto, "async", get_html_script_element_async_::<P>, Some(Box::new(set_html_script_element_async_::<P>)), false)?;
+        install::attribute(scope, proto, "defer", get_html_script_element_defer::<P>, Some(Box::new(set_html_script_element_defer::<P>)), false)?;
+        install::attribute(scope, proto, "blocking", get_html_script_element_blocking::<P>, Some(Box::new(set_html_script_element_blocking::<P>)), false)?;
+        install::attribute(scope, proto, "crossOrigin", get_html_script_element_cross_origin::<P>, Some(Box::new(set_html_script_element_cross_origin::<P>)), false)?;
+        install::attribute(scope, proto, "referrerPolicy", get_html_script_element_referrer_policy::<P>, Some(Box::new(set_html_script_element_referrer_policy::<P>)), false)?;
+        install::attribute(scope, proto, "integrity", get_html_script_element_integrity::<P>, Some(Box::new(set_html_script_element_integrity::<P>)), false)?;
+        install::attribute(scope, proto, "fetchPriority", get_html_script_element_fetch_priority::<P>, Some(Box::new(set_html_script_element_fetch_priority::<P>)), false)?;
+        install::attribute(scope, proto, "innerText", get_html_script_element_inner_text::<P>, Some(Box::new(set_html_script_element_inner_text::<P>)), false)?;
+        install::attribute(scope, proto, "textContent", get_html_script_element_text_content::<P>, Some(Box::new(set_html_script_element_text_content::<P>)), false)?;
+        install::attribute(scope, proto, "text", get_html_script_element_text::<P>, Some(Box::new(set_html_script_element_text::<P>)), false)?;
+        install::attribute(scope, proto, "charset", get_html_script_element_charset::<P>, Some(Box::new(set_html_script_element_charset::<P>)), false)?;
+        install::attribute(scope, proto, "event", get_html_script_element_event::<P>, Some(Box::new(set_html_script_element_event::<P>)), false)?;
+        install::attribute(scope, proto, "htmlFor", get_html_script_element_html_for::<P>, Some(Box::new(set_html_script_element_html_for::<P>)), false)?;
+        install::operation(scope, ctor, "supports", 1, op_html_script_element_static_supports::<P>, false)?;
+    install::expose(scope, global, "HTMLScriptElement", ctor)?;
+    }
     // `interface NodeList` (WebIDL §3.7.1† interface object, §3.7.3† interface
     // prototype object).
     {
@@ -21236,6 +21962,7 @@ pub fn install<P: AllInterfaces>(scope: &mut Scope<'_>, realm: &clazel_js::Realm
     scope.host_mut::<P>()?.bindings().interface_objects.insert(InterfaceId::NodeList, h);
     let _ = (&ctor, &proto, &global);
         install::attribute(scope, proto, "length", get_node_list_length::<P>, None, false)?;
+        install::value_iterator(scope, global, proto, true)?;
         install::operation(scope, proto, "item", 1, op_node_list_item::<P>, false)?;
     install::expose(scope, global, "NodeList", ctor)?;
     }
@@ -21256,6 +21983,7 @@ pub fn install<P: AllInterfaces>(scope: &mut Scope<'_>, realm: &clazel_js::Realm
     scope.host_mut::<P>()?.bindings().interface_objects.insert(InterfaceId::HTMLCollection, h);
     let _ = (&ctor, &proto, &global);
         install::attribute(scope, proto, "length", get_html_collection_length::<P>, None, false)?;
+        install::value_iterator(scope, global, proto, false)?;
         install::operation(scope, proto, "item", 1, op_html_collection_item::<P>, false)?;
         install::operation(scope, proto, "namedItem", 1, op_html_collection_named_item::<P>, false)?;
     install::expose(scope, global, "HTMLCollection", ctor)?;
@@ -21279,6 +22007,7 @@ pub fn install<P: AllInterfaces>(scope: &mut Scope<'_>, realm: &clazel_js::Realm
         install::attribute(scope, proto, "length", get_dom_token_list_length::<P>, None, false)?;
         install::attribute(scope, proto, "value", get_dom_token_list_value::<P>, Some(Box::new(set_dom_token_list_value::<P>)), false)?;
         install::operation(scope, proto, "toString", 0, get_dom_token_list_value::<P>, false)?;
+        install::value_iterator(scope, global, proto, true)?;
         install::operation(scope, proto, "item", 1, op_dom_token_list_item::<P>, false)?;
         install::operation(scope, proto, "contains", 1, op_dom_token_list_contains::<P>, false)?;
         install::operation(scope, proto, "add", 0, op_dom_token_list_add::<P>, false)?;
