@@ -64,9 +64,12 @@ const DIRS: [&str; 2] = ["cookies", "webstorage"];
 /// why has not been looked into yet.
 const META: &str = "testharness.js now loads (HTMLCollection indexing came with #310), \
      but every subtest fails and the harness times out: not yet diagnosed";
-/// The page uses `fetch()` to set or read cookies through HTTP, which the
-/// renderer does not have (item 7.16's `Fetch`).
-const FETCH: &str = "uses fetch(), which the renderer does not have (item 7.16)";
+/// The page uses `fetch()` to set or read cookies through HTTP, from WPT's
+/// Python handlers (`cookies/resources/cookie.py` and the others, some
+/// reached through `cookie-helper.sub.js`). `fetch()` reaches the kernel now
+/// (item 7.16), but this runner serves no `.py` handler and rewrites no
+/// `.sub.` file, so every such request is a 404 and the subtests fail.
+const FETCH: &str = "fetch()es WPT's Python cookie handlers (cookies/resources/*.py), which this runner does not serve";
 /// The page uses an `iframe` (its document, its window, or storage events
 /// fired at it): the renderer runs one document and loads no frames.
 const FRAME: &str = "needs an iframe's document or window (the renderer loads no frames)";

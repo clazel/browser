@@ -58,17 +58,37 @@ pub fn field(head: &[u8], name: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Read one request head, up to 64 KiB, waiting at most 60 s (a guard against a client that never sends).
+/// The end of a request head in `got`: the index just past its blank line.
+fn head_end(got: &[u8]) -> Option<usize> {
+    got.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|i| i.saturating_add(4))
+}
+
+/// Read one request head, up to 64 KiB, waiting at most 60 s (a guard
+/// against a client that never sends), and then its body (as its
+/// `Content-Length` says, up to 64 KiB), which is read and dropped so that
+/// closing the connection does not reset it.
 fn read_head(s: &mut TcpStream) -> Vec<u8> {
     let _ = s.set_read_timeout(Some(Duration::from_secs(60)));
     let mut got = Vec::new();
     let mut buf = [0u8; 4096];
-    while !got.ends_with(b"\r\n\r\n") && got.len() < 65536 {
+    while head_end(&got).is_none() && got.len() < 65536 {
         match s.read(&mut buf) {
             Ok(0) | Err(_) => break,
             Ok(n) => got.extend_from_slice(buf.get(..n).unwrap_or_default()),
         }
     }
+    let end = head_end(&got).unwrap_or(got.len());
+    let length: usize = field(&got, "content-length").parse().unwrap_or(0);
+    let mut body = got.len().saturating_sub(end);
+    while body < length.min(65536) {
+        match s.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => body = body.saturating_add(n),
+        }
+    }
+    got.truncate(end);
     got
 }
 
