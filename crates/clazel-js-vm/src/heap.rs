@@ -822,7 +822,9 @@ impl Heap {
     /// internal methods.
     ///
     /// # Errors
-    /// [`HeapError::Corrupt`] if the chain runs past [`MAX_PROTO_DEPTH`].
+    /// [`HeapError::ChainTooLong`] if the chain runs past [`MAX_PROTO_DEPTH`]
+    /// (a chain a page built, phase-7.md 7.19: a `RangeError`, as for
+    /// [`Heap::find`]).
     pub fn find_ordinary(&self, start: Value, key: Key) -> Result<Lookup, HeapError> {
         let mut cur = start;
         for depth in 0..MAX_PROTO_DEPTH {
@@ -847,7 +849,7 @@ impl Heap {
             }
             cur = o.proto;
         }
-        Err(HeapError::Corrupt)
+        Err(HeapError::ChainTooLong)
     }
 
     /// Whether `v` is an object whose internal methods are not all ordinary
