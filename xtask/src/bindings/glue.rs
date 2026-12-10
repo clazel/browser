@@ -82,6 +82,7 @@ pub const EXPOSED: &[&str] = &[
     "HTMLSpanElement",
     "HTMLParagraphElement",
     "HTMLAnchorElement",
+    "HTMLMetaElement",
     "NodeList",
     "HTMLCollection",
     "DOMTokenList",
