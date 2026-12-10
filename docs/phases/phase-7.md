@@ -573,6 +573,19 @@ and G2 is a Phase 8 decision if the pause matters.
   embedder in one process has no kill to fall back on. The browser's policy
   is unchanged: it still ends a stuck renderer on the user's word, and may
   use the check later to keep the tab.
+- *Later note (2026-12-09):* the detection is the host's, from what it can
+  already observe, decided under the maintainer's delegation. A turning
+  event loop reads its kernel channel, so "10 seconds without a turn" is
+  observed as "what the host wrote to the renderer has gone unanswered for
+  10 seconds". The host cannot see a read without a new OS call in
+  `clazel-sys`, so it uses the nearest equivalent: no frame from the
+  renderer and no `FrameReady` from its GPU process since the first write
+  after its last answer, with the tab's size sent again at half the time
+  (a renderer that reads answers it with a paint). It then reports
+  `RendererUnresponsive` to the kernel, which shows the notice only for a
+  visible tab (one the host has sized). "End" is `Host::end_renderer`;
+  "wait" restarts the host's timer; a renderer that answers again takes
+  the notice down. No renderer change and no new renderer message.
 
 ### 7.1 Inventory and test data (M)
 

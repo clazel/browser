@@ -252,7 +252,7 @@ pub proof fn lemma_addressed_same(
 {
     if crate::noninterference::addressed_to(rules, d, s1, s1b, o) {
         let r = choose|r: Renderer|
-            (s1.renderers.contains(r) || s1b.renderers.contains(r)) && (if o is Show || o is Paint || o is GpuStopped {
+            (s1.renderers.contains(r) || s1b.renderers.contains(r)) && (if o is Show || o is Paint || o is GpuStopped || o is NotResponding {
                 r.tab == crate::domain::output_id(o)
             } else {
                 r.id == crate::domain::output_id(o)
@@ -267,7 +267,7 @@ pub proof fn lemma_addressed_same(
     }
     if crate::noninterference::addressed_to(rules, d, s2, s2b, o) {
         let r = choose|r: Renderer|
-            (s2.renderers.contains(r) || s2b.renderers.contains(r)) && (if o is Show || o is Paint || o is GpuStopped {
+            (s2.renderers.contains(r) || s2b.renderers.contains(r)) && (if o is Show || o is Paint || o is GpuStopped || o is NotResponding {
                 r.tab == crate::domain::output_id(o)
             } else {
                 r.id == crate::domain::output_id(o)

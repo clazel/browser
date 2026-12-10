@@ -211,7 +211,7 @@ impl Vm {
                 return Ok(true);
             }
         }
-        Err(Abrupt::Internal("prototype chain too long"))
+        Err(Abrupt::Internal(crate::heap::PROTO_CHAIN_TOO_LONG))
     }
 
     // -----------------------------------------------------------------

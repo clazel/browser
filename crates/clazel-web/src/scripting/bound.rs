@@ -291,6 +291,21 @@ impl Page {
         self.rt.scope(now_ms)
     }
 
+    /// Holds the page's event loop to `limits`: pending timers, queued tasks
+    /// and queued microtasks (phase-7.md 7.19, the embedder's choice). Past
+    /// `max_timers`, `setTimeout` and `setInterval` throw a `RangeError`; past
+    /// `max_microtasks`, `queueMicrotask` does. A page starts with
+    /// [`crate::event_loop::Limits::default`].
+    ///
+    /// # Errors
+    /// What `clazel-js` returns.
+    pub fn set_event_loop_limits(&mut self, limits: crate::event_loop::Limits) -> Result<()> {
+        self.rt.scope(|scope| {
+            state(scope)?.event_loop.set_limits(limits);
+            Ok(())
+        })
+    }
+
     /// Runs the event loop at the page clock's time until no task or
     /// microtask is queued and no timer is due. Returns the iterations run.
     ///

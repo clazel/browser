@@ -39,7 +39,7 @@ use clazel_js_heap::shape::Attrs;
 use clazel_js_heap::string::{JsString, Key};
 use clazel_js_heap::value::Value;
 use clazel_js_syntax::ast::NodeKind;
-use clazel_js_syntax::exec::{EvalContext, parse, parse_eval};
+use clazel_js_syntax::exec::{EvalContext, parse_eval_within, parse_within};
 use clazel_js_syntax::spec::SourceGoal;
 
 /// Which function CreateDynamicFunction makes (its `kind`, §20.2.1.1.1).
@@ -280,7 +280,9 @@ impl Vm {
         };
         // 11. ParseText(x, Script) and the early errors of 11.e to 11.h; a
         // List of errors is a SyntaxError (11.b).
-        let Ok(ast) = parse_eval(&src, &cx) else {
+        // The embedder's nesting limit (phase-7.md 7.19) bounds the parse.
+        let depth = usize::try_from(self.nesting_depth_limit()).unwrap_or(usize::MAX);
+        let Ok(ast) = parse_eval_within(&src, &cx, depth) else {
             return Err(self.syntax_error("Invalid or unexpected token in eval code"));
         };
         // 12 and 13 (strictEval) and the declarations: the compiler.
@@ -606,7 +608,8 @@ impl Vm {
         src.push(0x0A);
         src.push(u32::from(b'}'));
         // 16 to 24: the parses (see above).
-        let ast = match parse(&src, SourceGoal::Script) {
+        let depth = usize::try_from(self.nesting_depth_limit()).unwrap_or(usize::MAX);
+        let ast = match parse_within(&src, SourceGoal::Script, depth) {
             Ok(ast) if dynamic_function_shape(&ast, brace, src.len(), kind) => ast,
             _ => return Err(self.syntax_error("Invalid function text")),
         };

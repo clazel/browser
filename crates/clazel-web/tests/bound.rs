@@ -149,10 +149,15 @@ impl Harness {
 
     /// The global `r`, as a string.
     fn r(&mut self) -> Result<String> {
+        self.r_named("r")
+    }
+
+    /// The global `name`, as a string.
+    fn r_named(&mut self, name: &str) -> Result<String> {
         let realm = self.page.realm().clone();
         self.page.runtime().scope(|scope| {
             let g = scope.global(&realm)?;
-            let r = scope.get(g, Key::Str("r"))?;
+            let r = scope.get(g, Key::Str(name))?;
             let s = scope.to_string(r)?;
             scope.string_to_string_lossy(s)
         })
@@ -808,5 +813,76 @@ fn a_response_in_pieces_runs_its_scripts_as_they_arrive() -> Test {
     // Nothing more is taken after the end.
     assert_eq!(h.append("<p id=c>c</p>")?, Progress::Loaded);
     assert_eq!(h.page.with_document(body)?, 5);
+    Ok(())
+}
+
+/// Phase-7.md 7.19, 10^6 timers: the embedder's `max_timers`
+/// (`Page::set_event_loop_limits`) caps `setTimeout`, and the call past it
+/// throws a `RangeError` the page can catch. A thousand stands for the
+/// renderer's 65,536, which `crates/clazel/tests/hostile_scripts.rs` reaches.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed"
+)]
+fn the_embedders_timer_limit_caps_set_timeout() -> Test {
+    let mut h = Harness::new(
+        "<!DOCTYPE html><body><script>var r = '', n = 0; function f() {}\
+         try { for (var i = 0; i < 1000000; i++) { setTimeout(f, 100000); n++; } }\
+         catch (e) { r = (e instanceof RangeError) + ' ' + n; }</script>",
+    )?;
+    h.page
+        .set_event_loop_limits(clazel_web::event_loop::Limits {
+            max_timers: 1000,
+            max_tasks: 1000,
+            max_microtasks: 1000,
+        })?;
+    h.page.run()?;
+    assert_eq!(h.r()?, "true 1000");
+    Ok(())
+}
+
+/// Phase-7.md 7.19, a `MutationObserver` that mutates in its callback: each
+/// callback queues the next mutation observer microtask, so the microtask
+/// checkpoint never ends and the page never returns to its event loop. No
+/// limit stops it (no queue grows: one microtask at a time), so it runs until
+/// the embedder stops it: here its `Terminator`, from another thread; in the
+/// browser, the host ending the renderer (7.0(g), see
+/// `crates/clazel/tests/hostile_scripts.rs`). It ends as `Terminated`, without
+/// a panic, soon after the flag is set.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "builds a page with every generated WebIDL interface installed, and runs until stopped"
+)]
+fn a_mutation_observer_that_mutates_in_its_callback_is_terminated() -> Test {
+    for mutate in [
+        "document.body.setAttribute('n', String(n))",
+        "document.body.firstChild.data = String(n)",
+    ] {
+        let mut h = Harness::new(&format!(
+            "<!DOCTYPE html><body>x<script>var n = 0;\
+             new MutationObserver(function () {{ n++; {mutate}; }})\
+             .observe(document.body, {{ attributes: true, characterData: true, subtree: true }});\
+             {mutate};</script>"
+        ))?;
+        let terminator = h.page.runtime().terminator();
+        let started = std::time::Instant::now();
+        let watchdog = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            terminator.terminate();
+        });
+        let ran = h.page.run();
+        let _ = watchdog.join();
+        assert!(
+            matches!(ran, Err(clazel_js::Error::Terminated)),
+            "{mutate}: {ran:?}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+        h.page.runtime().terminator().clear();
+        // The observer ran its callback many times before it was stopped.
+        let n: f64 = h.r_named("n")?.parse().unwrap_or(0.0);
+        assert!(n > 10.0, "{mutate}: {n}");
+    }
     Ok(())
 }

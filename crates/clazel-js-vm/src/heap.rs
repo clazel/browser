@@ -28,8 +28,15 @@ use clazel_js_heap::value::Value;
 
 /// The longest prototype chain a lookup walks before it gives up (a cycle
 /// cannot be built by this slice's handlers; the bound keeps a corrupt heap
-/// from looping).
+/// from looping). A page can build a longer chain (`Object.create` in a
+/// loop): walking it is then a `RangeError` (phase-7.md 7.19), see
+/// [`PROTO_CHAIN_TOO_LONG`].
 pub const MAX_PROTO_DEPTH: usize = 100_000;
+
+/// The reason an operation gives up on a prototype chain longer than
+/// [`MAX_PROTO_DEPTH`]: [`crate::interp::Vm::report_heap_limit`] turns it into
+/// a `RangeError` the page can catch, not an internal error.
+pub const PROTO_CHAIN_TOO_LONG: &str = "Maximum prototype chain length exceeded";
 
 /// The attribute bit of an accessor property (§6.1.7.1† Table 4): the
 /// property's slot holds a [`Cell::Accessor`] (or a [`Cell::LazyAccessor`])
@@ -240,6 +247,8 @@ pub enum HeapError {
     /// A reference is stale or out of range, or a cell is not what the
     /// operation needs: the heap invariants do not hold.
     Corrupt,
+    /// A prototype chain is longer than [`MAX_PROTO_DEPTH`].
+    ChainTooLong,
 }
 
 impl From<ArenaError> for HeapError {
@@ -784,7 +793,7 @@ impl Heap {
     /// `[[Prototype]]`, §10.1.8.1 step 3).
     ///
     /// # Errors
-    /// [`HeapError::Corrupt`] if the chain runs past [`MAX_PROTO_DEPTH`].
+    /// [`HeapError::ChainTooLong`] if the chain runs past [`MAX_PROTO_DEPTH`].
     pub fn find(&self, start: Value, key: Key) -> Result<Option<Found>, HeapError> {
         let mut cur = start;
         for depth in 0..MAX_PROTO_DEPTH {
@@ -802,7 +811,7 @@ impl Heap {
             }
             cur = o.proto;
         }
-        Err(HeapError::Corrupt)
+        Err(HeapError::ChainTooLong)
     }
 
     /// [`Heap::find`] that stops at the first object of the chain whose
@@ -813,7 +822,9 @@ impl Heap {
     /// internal methods.
     ///
     /// # Errors
-    /// [`HeapError::Corrupt`] if the chain runs past [`MAX_PROTO_DEPTH`].
+    /// [`HeapError::ChainTooLong`] if the chain runs past [`MAX_PROTO_DEPTH`]
+    /// (a chain a page built, phase-7.md 7.19: a `RangeError`, as for
+    /// [`Heap::find`]).
     pub fn find_ordinary(&self, start: Value, key: Key) -> Result<Lookup, HeapError> {
         let mut cur = start;
         for depth in 0..MAX_PROTO_DEPTH {
@@ -838,7 +849,7 @@ impl Heap {
             }
             cur = o.proto;
         }
-        Err(HeapError::Corrupt)
+        Err(HeapError::ChainTooLong)
     }
 
     /// Whether `v` is an object whose internal methods are not all ordinary

@@ -341,7 +341,7 @@ pub proof fn lemma_open_tab_outputs(rules: Seq<clazel_psl::spec::Rule>, urls: Ur
                     Output::Show { .. } => false,
                     Output::ToGpu { id: x, .. } => x == s.next_id && out.contains(Output::Spawn { id: x, policy: Policy::Gpu }),
                     Output::Paint { .. } => false,
-                    Output::GpuStopped { .. } | Output::GpuAllSoftware => false,
+                    Output::GpuStopped { .. } | Output::GpuAllSoftware | Output::NotResponding { .. } => false,
                     Output::SubConnect { .. } | Output::SubSend { .. } | Output::SubClose { .. } => false,
                 }
         }),
@@ -370,7 +370,7 @@ pub proof fn lemma_open_tab_outputs(rules: Seq<clazel_psl::spec::Rule>, urls: Ur
             Output::Show { .. } => false,
             Output::ToGpu { id: x, .. } => x == s.next_id && out.contains(Output::Spawn { id: x, policy: Policy::Gpu }),
             Output::Paint { .. } => false,
-            Output::GpuStopped { .. } | Output::GpuAllSoftware => false,
+            Output::GpuStopped { .. } | Output::GpuAllSoftware | Output::NotResponding { .. } => false,
             Output::SubConnect { .. } | Output::SubSend { .. } | Output::SubClose { .. } => false,
         } by {
             if k >= 2 {

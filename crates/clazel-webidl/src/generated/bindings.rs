@@ -170,6 +170,8 @@ pub enum InterfaceId {
     HTMLParagraphElement,
     /// `HTMLAnchorElement`.
     HTMLAnchorElement,
+    /// `HTMLMetaElement`.
+    HTMLMetaElement,
     /// `NodeList`.
     NodeList,
     /// `HTMLCollection`.
@@ -241,6 +243,7 @@ impl InterfaceId {
         InterfaceId::HTMLSpanElement,
         InterfaceId::HTMLParagraphElement,
         InterfaceId::HTMLAnchorElement,
+        InterfaceId::HTMLMetaElement,
         InterfaceId::NodeList,
         InterfaceId::HTMLCollection,
         InterfaceId::DOMTokenList,
@@ -293,6 +296,7 @@ impl InterfaceId {
             InterfaceId::HTMLSpanElement => "HTMLSpanElement",
             InterfaceId::HTMLParagraphElement => "HTMLParagraphElement",
             InterfaceId::HTMLAnchorElement => "HTMLAnchorElement",
+            InterfaceId::HTMLMetaElement => "HTMLMetaElement",
             InterfaceId::NodeList => "NodeList",
             InterfaceId::HTMLCollection => "HTMLCollection",
             InterfaceId::DOMTokenList => "DOMTokenList",
@@ -346,6 +350,7 @@ impl InterfaceId {
             InterfaceId::HTMLSpanElement => Some(InterfaceId::HTMLElement),
             InterfaceId::HTMLParagraphElement => Some(InterfaceId::HTMLElement),
             InterfaceId::HTMLAnchorElement => Some(InterfaceId::HTMLElement),
+            InterfaceId::HTMLMetaElement => Some(InterfaceId::HTMLElement),
             InterfaceId::NodeList => None,
             InterfaceId::HTMLCollection => None,
             InterfaceId::DOMTokenList => None,
@@ -3359,6 +3364,11 @@ pub trait HTMLAnchorElementImpl: Platform {
     }
 }
 
+/// What the platform implements for `interface HTMLMetaElement : HTMLElement`. Each method's
+/// default throws a `NotSupportedError`.
+pub trait HTMLMetaElementImpl: Platform {
+}
+
 /// What the platform implements for `interface NodeList`. Each method's
 /// default throws a `NotSupportedError`.
 pub trait NodeListImpl: Platform {
@@ -4322,6 +4332,7 @@ pub trait AllInterfaces: Platform
     + HTMLSpanElementImpl
     + HTMLParagraphElementImpl
     + HTMLAnchorElementImpl
+    + HTMLMetaElementImpl
     + NodeListImpl
     + HTMLCollectionImpl
     + DOMTokenListImpl
@@ -4372,6 +4383,7 @@ impl<T: Platform
     + HTMLSpanElementImpl
     + HTMLParagraphElementImpl
     + HTMLAnchorElementImpl
+    + HTMLMetaElementImpl
     + NodeListImpl
     + HTMLCollectionImpl
     + DOMTokenListImpl
@@ -13699,6 +13711,118 @@ fn set_html_anchor_element_target<'s, P: AllInterfaces>(scope: &mut Scope<'s>, a
     Ok(scope.undefined())
 }
 
+/// The interface object of `HTMLMetaElement`: [[Call]] and [[Construct]] (WebIDL §3.7.1†).
+fn ctor_html_meta_element<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let _ = args;
+    let _: core::marker::PhantomData<P> = core::marker::PhantomData;
+    Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Illegal constructor"))
+}
+
+/// The getter of `HTMLMetaElement.name` (WebIDL §3.7.5.1†).
+fn get_html_meta_element_name<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "name")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLMetaElement.name` (WebIDL §3.7.5.2†).
+fn set_html_meta_element_name<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "name", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLMetaElement.httpEquiv` (WebIDL §3.7.5.1†).
+fn get_html_meta_element_http_equiv<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "httpequiv")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLMetaElement.httpEquiv` (WebIDL §3.7.5.2†).
+fn set_html_meta_element_http_equiv<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "httpequiv", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLMetaElement.content` (WebIDL §3.7.5.1†).
+fn get_html_meta_element_content<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "content")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLMetaElement.content` (WebIDL §3.7.5.2†).
+fn set_html_meta_element_content<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "content", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLMetaElement.media` (WebIDL §3.7.5.1†).
+fn get_html_meta_element_media<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "media")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLMetaElement.media` (WebIDL §3.7.5.2†).
+fn set_html_meta_element_media<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "media", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLMetaElement.scheme` (WebIDL §3.7.5.1†).
+fn get_html_meta_element_scheme<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "scheme")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLMetaElement.scheme` (WebIDL §3.7.5.2†).
+fn set_html_meta_element_scheme<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLMetaElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "scheme", Some(value))?;
+    Ok(scope.undefined())
+}
+
 /// The interface object of `NodeList`: [[Call]] and [[Construct]] (WebIDL §3.7.1†).
 fn ctor_node_list<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
     let _ = args;
@@ -19707,6 +19831,30 @@ pub fn install<P: AllInterfaces>(scope: &mut Scope<'_>, realm: &clazel_js::Realm
         install::operation(scope, proto, "toString", 0, get_html_anchor_element_href::<P>, false)?;
         install::attribute(scope, proto, "target", get_html_anchor_element_target::<P>, Some(Box::new(set_html_anchor_element_target::<P>)), false)?;
     install::expose(scope, global, "HTMLAnchorElement", ctor)?;
+    }
+    // `interface HTMLMetaElement` (WebIDL §3.7.1† interface object, §3.7.3† interface
+    // prototype object).
+    {
+    let parent_ctor = scope.host_mut::<P>()?.bindings().interface_objects.get(&InterfaceId::HTMLElement).cloned();
+    let parent_ctor = match parent_ctor { Some(h) => Some(scope.local(&h)?), None => None };
+    let parent_proto = Some(platform::prototype::<P>(scope, InterfaceId::HTMLElement)?);
+    let ctor = install::interface_object(scope, "HTMLMetaElement", 0, parent_ctor, ctor_html_meta_element::<P>)?;
+    let proto = scope.new_object()?;
+    if let Some(pp) = parent_proto {
+        scope.set_prototype_of(proto, pp)?;
+    }
+    install::link(scope, ctor, proto)?;
+    let h = scope.persist(proto);
+    scope.host_mut::<P>()?.bindings().prototypes.insert(InterfaceId::HTMLMetaElement, h);
+    let h = scope.persist(ctor);
+    scope.host_mut::<P>()?.bindings().interface_objects.insert(InterfaceId::HTMLMetaElement, h);
+    let _ = (&ctor, &proto, &global);
+        install::attribute(scope, proto, "name", get_html_meta_element_name::<P>, Some(Box::new(set_html_meta_element_name::<P>)), false)?;
+        install::attribute(scope, proto, "httpEquiv", get_html_meta_element_http_equiv::<P>, Some(Box::new(set_html_meta_element_http_equiv::<P>)), false)?;
+        install::attribute(scope, proto, "content", get_html_meta_element_content::<P>, Some(Box::new(set_html_meta_element_content::<P>)), false)?;
+        install::attribute(scope, proto, "media", get_html_meta_element_media::<P>, Some(Box::new(set_html_meta_element_media::<P>)), false)?;
+        install::attribute(scope, proto, "scheme", get_html_meta_element_scheme::<P>, Some(Box::new(set_html_meta_element_scheme::<P>)), false)?;
+    install::expose(scope, global, "HTMLMetaElement", ctor)?;
     }
     // `interface NodeList` (WebIDL §3.7.1† interface object, §3.7.3† interface
     // prototype object).

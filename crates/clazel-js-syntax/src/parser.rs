@@ -72,6 +72,11 @@ pub struct Parser<'a> {
     pub lv: Vec<i32>,
     /// The nesting of recursive calls that each sit inside a node.
     pub depth: usize,
+    /// The most such calls [`Parser::nest`] allows: four times the height
+    /// the caller accepts (at most [`MAX_DEPTH`]), so that the host stack the
+    /// parse takes is bounded by the embedder's nesting limit, not only by
+    /// the parser's own (phase-7.md 7.19).
+    pub max_nest: usize,
     /// Nodes that are only valid as a cover grammar (§13.2.5.1's
     /// `CoverInitializedName`, `()`, `(a,)`, `(...a)`): an error if reachable.
     pub bad: HashSet<u32>,
@@ -100,6 +105,7 @@ impl<'a> Parser<'a> {
             gap_events: Vec::new(),
             lv: Vec::new(),
             depth: 0,
+            max_nest: MAX_DEPTH.saturating_mul(4),
             bad: HashSet::new(),
             covers: HashMap::new(),
             async_calls: HashSet::new(),
@@ -205,7 +211,7 @@ impl<'a> Parser<'a> {
         // assignment expression whose right side is a function), so the counter
         // may be a few times the height: it bounds the stack, and [`crate::check`]
         // applies the exact limit, to the height.
-        if self.depth >= MAX_DEPTH.saturating_mul(4) {
+        if self.depth >= self.max_nest {
             return Err(ParseError::TooDeep);
         }
         self.depth = self.depth.saturating_add(1);

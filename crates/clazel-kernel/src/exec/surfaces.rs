@@ -664,6 +664,32 @@ pub fn resize_exec(s: StateRecord, tab: u64, width: u64, height: u64, scale: u64
     }
 }
 
+/// `RendererUnresponsive(id)` ([`renderer_unresponsive`], phase-7.md
+/// 7.0(g)): the notice for the renderer's tab if it is visible. No state
+/// changes.
+pub fn renderer_unresponsive_exec(s: StateRecord, id: u64) -> (out: (StateRecord, Vec<OutputRecord>))
+    ensures
+        result_view(out) == renderer_unresponsive(s@, id as nat),
+        out.0 == s,
+{
+    match find_by_id_exec(s.renderers.as_slice(), id) {
+        None => (s, no_outputs()),
+        Some(i) => {
+            let tab = match s.renderers.get(i) {
+                Some(r) => r.tab,
+                None => 0,
+            };
+            proof {
+                assert(s@.renderers[i as int] == s.renderers@[i as int]@);
+            }
+            match find_viewport_exec(s.viewports.as_slice(), tab) {
+                None => (s, no_outputs()),
+                Some(_) => (s, one_output(OutputRecord::NotResponding { tab })),
+            }
+        },
+    }
+}
+
 /// `Input(tab, input)` ([`user_input`]).
 /// The input is `(kind, x, y, negative, delta, key)`.
 pub fn user_input_exec(s: StateRecord, tab: u64, input: (u64, u64, u64, bool, u64, u64)) -> (out: (StateRecord, Vec<OutputRecord>))

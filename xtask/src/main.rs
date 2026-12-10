@@ -360,6 +360,27 @@ fn static_checks(r: &mut Runner, crates: &[Crate], pins: &Pins) {
         "engine crates depend on no browser crate",
         outcome(status::engine_problems(&engine_deps), Vec::new()),
     );
+    let api_deps: Vec<(String, Vec<String>, Vec<String>)> = crates
+        .iter()
+        .map(|c| {
+            let normal = c.deps_normal();
+            let other = c
+                .deps
+                .iter()
+                .filter(|d| !normal.contains(d))
+                .map(|(n, _)| n.clone())
+                .collect();
+            (
+                c.name.clone(),
+                normal.into_iter().map(|(n, _)| n).collect(),
+                other,
+            )
+        })
+        .collect();
+    r.step(
+        "the browser and embedders use only clazel-js's public API",
+        outcome(status::api_problems(&api_deps), Vec::new()),
+    );
     // Unreviewed specs are not a failure (agents must be able to edit
     // them), but every run lists them.
     let review_notes: Vec<String> = review_status

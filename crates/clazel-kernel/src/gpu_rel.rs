@@ -293,7 +293,7 @@ pub proof fn lemma_exit_outputs_not_d(rules: Seq<clazel_psl::spec::Rule>, urls: 
     assert forall|k: int| 0 <= k < o1.len() implies !crate::noninterference::addressed_to(rules, d, s1, s1b, #[trigger] o1[k]) by {
         if crate::noninterference::addressed_to(rules, d, s1, s1b, o1[k]) {
             let q = choose|q: Renderer|
-                (s1.renderers.contains(q) || s1b.renderers.contains(q)) && (if o1[k] is Show || o1[k] is Paint || o1[k] is GpuStopped {
+                (s1.renderers.contains(q) || s1b.renderers.contains(q)) && (if o1[k] is Show || o1[k] is Paint || o1[k] is GpuStopped || o1[k] is NotResponding {
                     q.tab == crate::domain::output_id(o1[k])
                 } else {
                     q.id == crate::domain::output_id(o1[k])

@@ -97,9 +97,8 @@ return an error, so they record it and the next fallible call returns it.
   the object is made; other host objects are ordinary objects with their
   data beside them. `[[Get]]` and `[[Set]]` are the ordinary ones over the
   hooks' `[[GetOwnProperty]]` and `[[DefineOwnProperty]]`.
-- **Limits.** All but `code_bytes` (no JIT) and `regexp_backtrack_entries`
-  (no RegExp built-in; the VM stores it for one) are applied; see "Limits
-  and the `Terminator`". The heap limit's `RangeError` comes without a
+- **Limits.** All but `code_bytes` are applied; see "Limits and the
+  `Terminator`". The heap limit's `RangeError` comes without a
   collection first, because the VM does not use the collector yet and never
   frees anything.
 - **Stack traces.** `ErrorReport::stack` is empty and `Source::start_line` is
@@ -108,14 +107,24 @@ return an error, so they record it and the next fallible call returns it.
 ## The boundary
 
 - Engine crates depend on no browser crate. `cargo xtask check` enforces it
-  with the `ENGINE` list in `xtask/src/status.rs`, which holds this crate.
+  with the `ENGINE` list in `xtask/src/status.rs`, which holds this crate, the
+  other `clazel-js*` crates, `clazel-json` and jit.md's crates.
 - `clazel-js` depends on the engine's `clazel-js-vm`, `clazel-js-builtins`,
   `clazel-js-syntax` and `clazel-js-heap` and no other crate. No type of
   theirs is in its public API: a `Local` is private data over the heap's value.
 - The browser uses only this public API. A binding that needs something the API
-  lacks gets it added here, not a private path.
-- The Test262 runner (`clazel-js-shell`, a later item) is a second embedder and
-  builds `$262` from public calls alone.
+  lacks gets it added here, not a private path. `cargo xtask check` enforces it
+  too: a crate outside `ENGINE` may name, in any of its dependency tables, no
+  engine crate but this one and the engine's Primitives (`ENGINE_PUBLIC`:
+  `clazel-json` and jit.md's instruction-set layer and validators), so
+  `clazel-webidl` and `clazel-web` reach the engine through `clazel_js::` paths
+  alone, and Rust's privacy does the rest.
+- `clazel-js-shell` is the second embedder. It runs Test262 with its own `Host`
+  and builds `$262` from public calls alone, and its shipped code names this
+  crate only (`EMBEDDERS` in the same file). Its `tests/same_as_browser.rs`
+  runs it beside the browser's runner (`clazel-js-builtins`'
+  `tests/conformance_builtins.rs`) and checks that every test lands in the
+  same class, with two runtimes on two threads at once.
 
 ## A `Runtime`
 
@@ -302,7 +311,7 @@ each embedder choose. `Limits::unlimited()` is a named choice for tests, and
 | `value_stack_bytes` | 4 MiB | `RangeError` ("Maximum call stack size exceeded") |
 | `native_depth` | 32 | `RangeError` ("Maximum call stack size exceeded", or "too many nested native calls" for the embedder's closures) |
 | `code_bytes` | 64 MiB | the JIT stops compiling; not an error (no JIT yet) |
-| `regexp_backtrack_entries` | 1 Mi entries | `RangeError` from the match (no RegExp built-in yet) |
+| `regexp_backtrack_entries` | 1 Mi entries | `RangeError` ("Maximum regular expression backtracking depth exceeded") from the match |
 | `nesting_depth` | 512 | `SyntaxError` (source, `JSON.parse`), `RangeError` (`JSON.stringify`) |
 
 What each counts:
@@ -325,15 +334,28 @@ What each counts:
   32 fits a 2 MiB thread in either build. The thread must hold the limit the
   embedder chooses, or a page can overflow the host stack and abort the
   process; `unlimited()` does not bound it.
-- **`nesting_depth`** is the height of the parse tree for source, and levels
-  of arrays and objects for JSON. Each also has a fixed bound that keeps its
-  own recursion on the host stack, and the smaller applies: 1024 (source),
-  512 (`JSON.parse`), 128 (`JSON.stringify`). JSON past it is a
-  `SyntaxError`, as phase-7.md 7.11 lists.
+- **`nesting_depth`** is the height of the parse tree for source (a script,
+  `eval` and the `Function` constructors alike), and levels of arrays and
+  objects for JSON. Each also has a fixed bound that keeps its own recursion
+  on the host stack, and the smaller applies: 1024 (source), 512
+  (`JSON.parse`), 128 (`JSON.stringify`). JSON past it is a `SyntaxError`,
+  as phase-7.md 7.11 lists. The parse itself stops at the limit
+  (`clazel_js_syntax::exec::parse_within`), so the host stack a parse takes
+  is bounded by it: an embedder that parses on its own thread
+  (`set_inline_parsing`) chooses the limit for that thread's stack (about
+  32 KiB a level unoptimised, measured on aarch64 macOS; the renderer
+  chooses 128 for an 8 MiB main thread).
+
+One bound is the VM's own and fixed: a lookup walks at most 100,000
+prototypes (`MAX_PROTO_DEPTH`). A page can build a longer chain
+(`Object.create` in a loop), and walking it is a `RangeError` ("Maximum
+prototype chain length exceeded").
 
 Pending timers are the event loop's to bound (`clazel-web`'s
-`event_loop::Limits`), and fetches in flight the kernel's; neither is the
-engine's. `tests/hostile.rs` runs the hostile pages of 7.19 through this API.
+`event_loop::Limits`, set by `Page::set_event_loop_limits`), and fetches in
+flight the kernel's; neither is the engine's. `tests/hostile.rs` runs the
+hostile pages of 7.19 through this API; a finalizer that resurrects waits
+for `FinalizationRegistry` (item 7.6).
 
 **`Terminator`** (`Runtime::terminator()`; `Clone`, `Send`, `Sync`) stops a runtime
 from another thread. It sets a flag; the interpreter checks it at loop back-edges
@@ -345,6 +367,18 @@ and tested here, because it is only an atomic flag. The browser keeps 7.0(g)'s
 policy (it ends a stuck renderer, on the user's word) and may use this later to
 keep the tab. jit.md adds no interaction beyond "JIT code checks the same flag at
 the same points".
+
+`tests/terminator.rs` is phase-7.md exit criterion 8's interpreter half: a
+`Terminator` set from another thread stops endless loops of each kind (plain,
+labelled, in a function, in a callback a built-in calls, in a generator, in an
+async function, in a promise job), `catch` and `finally` do not run, the
+runtime runs again after `clear`, and a second runtime on another thread keeps
+running meanwhile. **Follow-up (JIT half):** the JIT back ends have landed
+(#311, `clazel-jit`'s `jitrt`), but this API cannot turn them on yet: `JitMode`
+has only `Off`, and no `Runtime` installs the JIT as the VM's tier. Once a
+`JitMode` variant does (jit.md J.0(b)'s `CodeMapper`), each loop of
+`tests/terminator.rs` runs again with the JIT on and forced on, and must end in
+`Error::Terminated` the same way.
 
 **Executable memory** is the embedder's choice (jit.md J.0(b)). `JitMode` gains a
 variant that carries a `CodeMapper` when `clazel-jit` exists. Until then it is

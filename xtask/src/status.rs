@@ -74,6 +74,10 @@ const PLACES: &[(&str, Place)] = &[
     ("clazel-selectors", Place::Renderer),
     ("clazel-js-lexer", Place::Renderer),
     ("clazel-js", Place::Renderer),
+    // The engine's second embedder, a command-line host that runs Test262
+    // (phase-7.md, "The engine as a library"). Never shipped: it is placed
+    // with the engine for the status images only.
+    ("clazel-js-shell", Place::Renderer),
     ("clazel-js-vm", Place::Renderer),
     // The global object's built-ins (phase 7 item 7.9).
     ("clazel-js-builtins", Place::Renderer),
@@ -118,9 +122,10 @@ const PLACES: &[(&str, Place)] = &[
     ("clazel-sys", Place::Os),
 ];
 
-/// The engine crates (phase-7.md, "The engine as a library"): a program other
-/// than the browser can embed them, so none may depend, directly or through
-/// other crates, on a crate in [`BROWSER`]. `cargo xtask check` enforces this.
+/// The engine crates (phase-7.md, "The engine as a library": `clazel-js-*`,
+/// `clazel-json`, `clazel-js` and jit.md's crates): a program other than the
+/// browser can embed them, so none may depend, directly or through other
+/// crates, on a crate in [`BROWSER`]. `cargo xtask check` enforces this.
 /// `clazel-js*` crates not listed here fail the check too, so a new engine
 /// crate cannot skip the rule by being left out.
 const ENGINE: &[&str] = &[
@@ -130,10 +135,38 @@ const ENGINE: &[&str] = &[
     "clazel-js-lexer",
     "clazel-js-number",
     "clazel-js-regexp",
+    "clazel-js-shell",
     "clazel-js-syntax",
     "clazel-js-vm",
     "clazel-json",
+    // jit.md's crates: the instruction-set layer, its validators, the LIR
+    // and the back ends.
+    "clazel-x64",
+    "clazel-a64",
+    "clazel-codecheck",
+    "clazel-lir",
+    "clazel-jit",
 ];
+
+/// The engine crates that a crate outside [`ENGINE`] may name (phase-7.md,
+/// "The boundary": "`clazel-js` is the one crate an embedder names"). The
+/// others are the engine's implementation, reached only through `clazel-js`,
+/// except the engine's Primitives, which other processes use on their own:
+/// `clazel-json` (the kernel's import maps), and jit.md's instruction-set
+/// layer and validators (linked into whichever process validates code).
+const ENGINE_PUBLIC: &[&str] = &[
+    "clazel-js",
+    "clazel-json",
+    "clazel-x64",
+    "clazel-a64",
+    "clazel-codecheck",
+];
+
+/// Engine crates that embed the engine as any other program would, so their
+/// shipped code (normal dependencies) names only [`ENGINE_PUBLIC`] crates
+/// too: the second embedder (phase-7.md, "A second embedder from the
+/// start"). Its tests may compare it with the engine's own runners.
+const EMBEDDERS: &[&str] = &["clazel-js-shell"];
 
 /// The crates an engine crate must never reach (phase-7.md, "The boundary").
 const BROWSER: &[&str] = &[
@@ -228,6 +261,40 @@ pub fn engine_problems(deps: &[(String, Vec<String>)]) -> Vec<String> {
                     seen.push(d.as_str());
                 }
             }
+        }
+    }
+    out
+}
+
+/// Crates that reach past the engine's embedding API (phase-7.md, "The
+/// browser uses only `clazel-js`'s public API"): a crate outside [`ENGINE`]
+/// that names, in any of its dependency tables, an engine crate not in
+/// [`ENGINE_PUBLIC`], and an [`EMBEDDERS`] crate whose normal dependencies do.
+/// Each entry of `deps` is a workspace crate's name, its normal dependencies'
+/// names, and its other (dev and build) dependencies' names.
+pub fn api_problems(deps: &[(String, Vec<String>, Vec<String>)]) -> Vec<String> {
+    let mut out = Vec::new();
+    for (name, normal, other) in deps {
+        let outside = !ENGINE.contains(&name.as_str());
+        let embedder = EMBEDDERS.contains(&name.as_str());
+        if !outside && !embedder {
+            continue;
+        }
+        let named = normal
+            .iter()
+            .chain(other.iter().filter(|_| outside))
+            .filter(|d| ENGINE.contains(&d.as_str()) && !ENGINE_PUBLIC.contains(&d.as_str()));
+        for d in named {
+            out.push(format!(
+                "{name}: names engine crate {d}; outside the engine, and in an embedder, only clazel-js's public API is used (ENGINE_PUBLIC in xtask/src/status.rs)"
+            ));
+        }
+    }
+    for e in EMBEDDERS {
+        if !ENGINE.contains(e) {
+            out.push(format!(
+                "xtask/src/status.rs: EMBEDDERS names {e}, which is not in ENGINE"
+            ));
         }
     }
     out
@@ -1085,7 +1152,7 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::{
-        ENGINE, PLACES, Place, Rows, SCOREBOARD_PER_LINE, engine_problems, numbers,
+        ENGINE, PLACES, Place, Rows, SCOREBOARD_PER_LINE, api_problems, engine_problems, numbers,
         placement_problems, render, short_count,
     };
 
@@ -1241,6 +1308,43 @@ mod tests {
         // An engine crate left out of ENGINE (a name no real crate has, so the
         // test does not break when a real crate joins the list).
         assert_eq!(graph(&[], &["clazel-js-not-listed"]).len(), 1);
+    }
+
+    #[test]
+    fn only_the_embedding_api_is_named_outside_the_engine() {
+        let row = |n: &str, normal: &[&str], other: &[&str]| {
+            (
+                n.to_owned(),
+                normal.iter().map(|d| (*d).to_owned()).collect::<Vec<_>>(),
+                other.iter().map(|d| (*d).to_owned()).collect::<Vec<_>>(),
+            )
+        };
+        // The browser names clazel-js, and a Primitive of the engine.
+        assert!(api_problems(&[row("clazel-web", &["clazel-js", "clazel-json"], &[])]).is_empty());
+        // An engine crate may name the engine's internals.
+        assert!(api_problems(&[row("clazel-js", &["clazel-js-vm"], &[])]).is_empty());
+        // A browser crate may not, in any table.
+        assert_eq!(
+            api_problems(&[row("clazel-webidl", &["clazel-js-heap"], &[])]).len(),
+            1
+        );
+        assert_eq!(
+            api_problems(&[row("clazel-web", &[], &["clazel-js-vm"])]).len(),
+            1
+        );
+        // The embedder may not in its shipped code; its tests may.
+        assert_eq!(
+            api_problems(&[row("clazel-js-shell", &["clazel-js-builtins"], &[])]).len(),
+            1
+        );
+        assert!(
+            api_problems(&[row("clazel-js-shell", &["clazel-js"], &["clazel-js-vm"])]).is_empty()
+        );
+        // Nothing outside the engine names the embedder.
+        assert_eq!(
+            api_problems(&[row("clazel-renderer", &["clazel-js-shell"], &[])]).len(),
+            1
+        );
     }
 
     #[test]

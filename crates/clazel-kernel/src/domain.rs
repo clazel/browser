@@ -218,6 +218,12 @@ pub open spec fn event_domain(rules: Seq<clazel_psl::spec::Rule>, s: State, e: E
             Some(i) => Some(domain_of_renderer(rules, s.renderers[i])),
             None => None,
         },
+        // Phase-7.md 7.0(g): a renderer's being stuck is its own, as its
+        // frames are (a page chooses to loop).
+        Event::RendererUnresponsive { id } => match find_by_id(s.renderers, id, 0) {
+            Some(i) => Some(domain_of_renderer(rules, s.renderers[i])),
+            None => None,
+        },
         _ => None,
     }
 }
@@ -333,7 +339,7 @@ pub open spec fn ipurge_event(
     e: Event,
 ) -> Option<Event> {
     match e {
-        Event::FromRenderer { .. } | Event::FromGpu { .. } | Event::SubNet { .. } | Event::GpuExited { .. } => match event_domain(rules, s, e) {
+        Event::FromRenderer { .. } | Event::FromGpu { .. } | Event::SubNet { .. } | Event::GpuExited { .. } | Event::RendererUnresponsive { .. } => match event_domain(rules, s, e) {
             Some(d2) => if d2 == d { Some(e) } else { declassified(urls, s, e) },
             None => None,
         },
@@ -387,6 +393,7 @@ pub open spec fn output_id(o: Output) -> nat {
         Output::Paint { tab, .. } => tab,
         Output::GpuStopped { tab, .. } => tab,
         Output::GpuAllSoftware => 0,
+        Output::NotResponding { tab } => tab,
     }
 }
 
