@@ -62,8 +62,7 @@ the VM asks for meanwhile is handed to the host when the hook returns.
 
 Still `NotImplemented`, each because the VM lacks the feature: `iterate` and symbols (`new_symbol`,
 `well_known_symbol`), BigInt, ArrayBuffer, a second realm and `RealmOptions::global`, `construct` with a
-`new_target` other than the constructor, `instance_of` of a bound function,
-`ErrorKind::EvalError` and `UriError`. The infallible constructors for the
+`new_target` other than the constructor, `instance_of` of a bound function. The infallible constructors for the
 missing values (`new_symbol`, `well_known_symbol`, `bigint_from_*`) cannot
 return an error, so they record it and the next fallible call returns it.
 

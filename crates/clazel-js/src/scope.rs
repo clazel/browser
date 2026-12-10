@@ -1360,11 +1360,8 @@ impl<'s> Scope<'s> {
             ErrorKind::ReferenceError => Intrinsic::ReferenceErrorPrototype,
             ErrorKind::SyntaxError => Intrinsic::SyntaxErrorPrototype,
             ErrorKind::TypeError => Intrinsic::TypeErrorPrototype,
-            ErrorKind::EvalError | ErrorKind::UriError => {
-                return Err(Error::NotImplemented(
-                    "Scope::new_exception for EvalError and URIError: the built-ins have no such constructor yet",
-                ));
-            }
+            ErrorKind::EvalError => Intrinsic::EvalErrorPrototype,
+            ErrorKind::UriError => Intrinsic::UriErrorPrototype,
         };
         // §20.5.6.1.1 NativeError ( message ), steps 2 to 4: `[[ErrorData]]`,
         // the intrinsic prototype and an own, non-enumerable `message`.

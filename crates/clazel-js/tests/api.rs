@@ -690,11 +690,16 @@ fn an_exception_is_a_handle() -> Test {
     let report = rt.scope(|scope| scope.report(&exception))?;
     assert_eq!(report.name, "SyntaxError");
     assert_eq!(report.message, "made by hand");
-    // Not every kind has a constructor in the built-ins yet.
-    match rt.scope(|scope| scope.new_exception(ErrorKind::EvalError, "x")) {
-        Err(Error::NotImplemented(_)) => Ok(()),
-        _ => Err(Error::WrongType("NotImplemented for EvalError")),
+    // Every kind has its constructor in the built-ins.
+    for (kind, name) in [
+        (ErrorKind::EvalError, "EvalError"),
+        (ErrorKind::UriError, "URIError"),
+    ] {
+        let exception = rt.scope(|scope| scope.new_exception(kind, "x"))?;
+        let report = rt.scope(|scope| scope.report(&exception))?;
+        assert_eq!(report.name, name);
     }
+    Ok(())
 }
 
 #[test]
