@@ -145,6 +145,8 @@
 pub mod arith;
 pub mod bitops;
 pub mod blocks;
+pub mod calllower;
+pub mod callproofs;
 pub mod callspec;
 pub mod contract;
 pub mod dblops;

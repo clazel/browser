@@ -47,7 +47,7 @@
 //! frame whose return address is [`crate::frame::RET_NONE`] (the entry of
 //! [`Vm::call`]) is left, which makes the throw the result of that call.
 
-use crate::bytecode::{Const, FunctionCode, FunctionKind, Instr, Program, check_program};
+use crate::bytecode::{Const, Flavor, FunctionCode, FunctionKind, Instr, Program, check_program};
 use crate::frame::{
     FrameError, HDR_ARGC, HDR_CALLEE, HDR_RET, KIND_CONSTRUCT, KIND_PLAIN, RET_NONE, Region, Ret,
     enc_argc, frame_size, pack_ret, unpack_ret,
@@ -317,6 +317,24 @@ pub(crate) struct IcEntry {
     pub(crate) slot: u32,
 }
 
+/// A call site's cache entry, which a [`Tier`] reads (`clazel-jit`'s
+/// `front::callspec`, modelling choice 20): the callee the site last called,
+/// when it was a closure the fast call takes ([`Vm::fast_callable`]), and
+/// that closure's code, parameter count and register count. `callee` 0:
+/// empty.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CallEntry {
+    pub(crate) callee: u64,
+    pub(crate) code: u32,
+    pub(crate) nparams: u32,
+    pub(crate) nregs: u32,
+}
+
+/// The most slots after the running frame that [`TierFrame::frame`] holds,
+/// where a [`Tier`] may write the frame of a call it makes (fewer at the end
+/// of the region).
+pub const TIER_CALL_ROOM: usize = 20;
+
 /// A function, loaded into a VM.
 #[derive(Debug)]
 pub(crate) struct LoadedFn {
@@ -327,6 +345,10 @@ pub(crate) struct LoadedFn {
     /// program: `NewClosure::func` and the declarations are relative to it.
     pub(crate) base: u32,
     pub(crate) ics: Vec<IcEntry>,
+    /// The call cache, one entry per `Call` op in order.
+    pub(crate) calls: Vec<CallEntry>,
+    /// For each op, its call site if it is a `Call`.
+    pub(crate) call_site: Vec<Option<u32>>,
     pub(crate) entries: u64,
     pub(crate) back_edges: u64,
     pub(crate) name_value: Option<Value>,
@@ -425,6 +447,18 @@ impl Default for Config {
 /// ([`TierRan::back_edges`]); the loop charges them as its own `Loop` would
 /// have. A back-edge the tier does not take, it stops at, and the
 /// interpreter's `Loop` checks the flag and the budget there.
+///
+/// The tier may also make a call ([`TierRan::call`]): at a `Call` op whose
+/// callee is the one its site's cache entry names
+/// ([`TierFrame::call_entries`], filled only for closures the fast call
+/// takes), it writes the callee's frame into the slots after the running
+/// frame ([`TierFrame::frame`]) as the interpreter's `Call` would push it,
+/// and stops at the `Call`. The loop then makes that frame the running one,
+/// charges the call to the step budget and the callee's entry counter, and
+/// goes on at the callee's first op. It does so only when it has checked
+/// the callee again and the [`Terminator`] and the budget allow the call;
+/// otherwise it runs the `Call` itself, which overwrites those slots. A
+/// tier may call only when [`TierFrame::may_call`] says so.
 pub trait Tier: Send + std::fmt::Debug {
     /// Run compiled code for `at`'s function from `at.pc`, if there is any;
     /// where the interpreter goes on from, or `None` if nothing ran.
@@ -439,6 +473,9 @@ pub struct TierRan {
     /// The `Loop` back-edges the compiled code took, at most
     /// [`TierFrame::back_edge_budget`].
     pub back_edges: u64,
+    /// The code stopped at a `Call` op after writing the callee's frame
+    /// after the running one (see [`Tier`]).
+    pub call: bool,
 }
 
 /// What [`Tier::run`] is handed: the running function and its frame.
@@ -458,10 +495,18 @@ pub struct TierFrame<'a> {
     /// The function's bytecode.
     pub function: &'a FunctionCode,
     consts: &'a [ConstVal],
-    /// The frame's slots from the frame base: the header, the arguments and
-    /// the registers (`frame_size` of the function).
+    /// The running frame's base slot in the region.
+    pub fp: usize,
+    /// The slots from the frame base: the frame (the header, the arguments
+    /// and the registers, `frame_size` of the function), then up to
+    /// [`TIER_CALL_ROOM`] slots after it, where a call's frame goes.
     pub frame: &'a mut [Value],
+    /// Whether the tier may make a call: the [`Terminator`] is clear and
+    /// the step budget allows a call after [`TierFrame::back_edge_budget`]
+    /// back-edges, which is then one less than the interpreter's budget.
+    pub may_call: bool,
     ics: &'a [IcEntry],
+    calls: &'a [CallEntry],
     /// The heap's object table and slot store (`Heap::prop_regions`), which
     /// compiled `GetProp` and `SetProp` read, and whose slot values a
     /// `SetProp` writes as the interpreter's cache hit would.
@@ -473,6 +518,16 @@ impl TierFrame<'_> {
     /// order (shape 0: empty).
     pub fn ic_entries(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
         self.ics.iter().map(|e| (e.shape, e.slot))
+    }
+
+    /// The function's call-cache entries, `(callee, code, nparams, nregs)`
+    /// for each call site in order (callee 0: empty). A filled entry names a
+    /// closure the fast call takes: no `this` coercion, no `arguments`
+    /// object, not a class constructor, generator or async function.
+    pub fn call_entries(&self) -> impl Iterator<Item = (u64, u32, u32, u32)> + '_ {
+        self.calls
+            .iter()
+            .map(|e| (e.callee, e.code, e.nparams, e.nregs))
     }
 
     /// The value `LoadConst` of constant `k` stores, or `None` if that
@@ -864,12 +919,25 @@ impl Vm {
             keys.push(key);
         }
         let nics = usize::try_from(f.nics).map_err(|_| Abrupt::OutOfMemory)?;
+        let mut nsites: u32 = 0;
+        let mut call_site = Vec::with_capacity(f.instrs.len());
+        for i in &f.instrs {
+            if matches!(i, Instr::Call { .. }) {
+                call_site.push(Some(nsites));
+                nsites = nsites.checked_add(1).ok_or(Abrupt::OutOfMemory)?;
+            } else {
+                call_site.push(None);
+            }
+        }
+        let nsites = usize::try_from(nsites).map_err(|_| Abrupt::OutOfMemory)?;
         Ok(LoadedFn {
             code: f.clone(),
             consts,
             keys,
             base,
             ics: vec![IcEntry::default(); nics],
+            calls: vec![CallEntry::default(); nsites],
+            call_site,
             entries: 0,
             back_edges: 0,
             name_value: None,
@@ -1166,25 +1234,54 @@ impl Vm {
     /// may run the running frame's function from `pc`, and leaves `pc` at the
     /// op the interpreter runs next. Only the frame is handed over.
     fn offer_tier(&mut self) {
+        // A call the tier made runs its callee next: offer that too.
+        while self.offer_tier_once() {}
+    }
+
+    /// One [`Tier::run`]; whether it made a call that is now running.
+    fn offer_tier_once(&mut self) -> bool {
         let Some(tier) = self.tier.as_mut() else {
-            return;
+            return false;
         };
         let Some(f) = self.codes.get(self.cur) else {
-            return;
+            return false;
         };
         let Some(size) = frame_size(f.code.nparams, f.code.nregs) else {
-            return;
+            return false;
         };
         let (Ok(code), Ok(pc)) = (u32::try_from(self.cur), u32::try_from(self.pc)) else {
-            return;
+            return false;
         };
-        let back_edge_budget = if self.terminator.is_set() {
+        let stopped = self.terminator.is_set();
+        // A call needs one step of the budget after every back-edge.
+        let may_call = !stopped && self.budget > 0 && !f.calls.is_empty();
+        let back_edge_budget = if stopped {
             0
+        } else if may_call {
+            self.budget.saturating_sub(1)
         } else {
             self.budget
         };
-        let Some(frame) = self.region.window_mut(self.fp, size) else {
-            return;
+        if may_call {
+            // Room for a callee's frame, as far as the region's limit allows
+            // (the slots past the running frame are not live).
+            let want = self
+                .fp
+                .saturating_add(size)
+                .saturating_add(TIER_CALL_ROOM)
+                .min(self.region.limit());
+            let _ = self.region.ensure(want);
+        }
+        let room = self
+            .region
+            .len()
+            .saturating_sub(self.fp)
+            .min(size.saturating_add(TIER_CALL_ROOM));
+        if room < size {
+            return false;
+        }
+        let Some(frame) = self.region.window_mut(self.fp, room) else {
+            return false;
         };
         let at = TierFrame {
             code,
@@ -1194,20 +1291,119 @@ impl Vm {
             back_edge_budget,
             function: &f.code,
             consts: &f.consts,
+            fp: self.fp,
             frame,
+            may_call,
             ics: &f.ics,
+            calls: &f.calls,
             props: self.heap.prop_regions(),
         };
-        if let Some(ran) = tier.run(at)
-            && let Ok(next) = usize::try_from(ran.pc)
+        let Some(ran) = tier.run(at) else {
+            return false;
+        };
+        let Ok(next) = usize::try_from(ran.pc) else {
+            return false;
+        };
+        self.pc = next;
+        // The back-edges the code took, charged as `Loop` charges them.
+        let taken = ran.back_edges.min(back_edge_budget);
+        self.budget = self.budget.saturating_sub(taken);
+        if let Some(f) = self.codes.get_mut(self.cur) {
+            f.back_edges = f.back_edges.saturating_add(taken);
+        }
+        ran.call && may_call && self.tier_call(size)
+    }
+
+    /// The tier stopped at a `Call` with the callee's frame written after
+    /// the running one (`size` slots): enter it as `enter_closure` would
+    /// have, if the callee is still the site's cached one, a closure the
+    /// fast call takes, and the [`Terminator`] and the budget allow the call
+    /// (`charge`). Otherwise the interpreter runs the `Call`, as if the tier
+    /// had not called.
+    fn tier_call(&mut self, size: usize) -> bool {
+        let Some(nb) = self.fp.checked_add(size) else {
+            return false;
+        };
+        let Some(Ok(op_site)) = self
+            .codes
+            .get(self.cur)
+            .and_then(|f| f.call_site.get(self.pc).copied().flatten())
+            .map(usize::try_from)
+        else {
+            return false;
+        };
+        let Ok(callee) = self.region.get(nb.saturating_add(HDR_CALLEE)) else {
+            return false;
+        };
+        let Some(ObjKind::Closure { code, .. }) = self.heap.obj(callee).map(|o| o.kind) else {
+            return false;
+        };
+        let Ok(code) = usize::try_from(code) else {
+            return false;
+        };
+        let cached = self
+            .codes
+            .get(self.cur)
+            .and_then(|f| f.calls.get(op_site))
+            .is_some_and(|e| e.callee == callee.bits() && usize::try_from(e.code) == Ok(code));
+        if !cached || self.fast_callable(code).is_none() {
+            return false;
+        }
+        if self.charge().is_err() {
+            return false;
+        }
+        if self.set_frame(nb, 0, code).is_err() {
+            return false;
+        }
+        self.suspendable_entered(nb, None);
+        if let Some(f) = self.codes.get_mut(code) {
+            f.entries = f.entries.saturating_add(1);
+        }
+        true
+    }
+
+    /// The parameter and register counts of code `code`, if a call of a
+    /// closure of it takes the fast path (`spec::FnInfo::fast_callable`):
+    /// `enter_closure` would push a plain frame and nothing else, with no
+    /// `this` coercion (strict or arrow), no `arguments` object or rest
+    /// parameter, not a class constructor, generator or async function.
+    pub(crate) fn fast_callable(&self, code: usize) -> Option<(u32, u32)> {
+        let f = self.codes.get(code)?;
+        let kind_ok = matches!(
+            f.code.kind,
+            FunctionKind::Normal | FunctionKind::Arrow | FunctionKind::Method
+        );
+        let this_ok = f.code.strict || f.code.kind == FunctionKind::Arrow;
+        let ok = kind_ok && this_ok && f.code.flavor == Flavor::Plain && !f.needs_args;
+        ok.then_some((f.code.nparams, f.code.nregs))
+    }
+
+    /// Records the callee of the running `Call` op in its site's cache
+    /// entry, when a tier is installed and it is a closure the fast call
+    /// takes; empties the entry otherwise.
+    fn note_call(&mut self, callee: Value) {
+        if self.tier.is_none() {
+            return;
+        }
+        let entry = match self.heap.obj(callee).map(|o| o.kind) {
+            Some(ObjKind::Closure { code, .. }) => usize::try_from(code)
+                .ok()
+                .and_then(|c| self.fast_callable(c))
+                .map(|(nparams, nregs)| CallEntry {
+                    callee: callee.bits(),
+                    code,
+                    nparams,
+                    nregs,
+                }),
+            _ => None,
+        };
+        let pc = self.pc;
+        if let Some(f) = self.codes.get_mut(self.cur)
+            && let Some(Some(site)) = f.call_site.get(pc).copied()
+            && let Ok(site) = usize::try_from(site)
+            && let Some(e) = f.calls.get_mut(site)
         {
-            self.pc = next;
-            // The back-edges the code took, charged as `Loop` charges them.
-            let taken = ran.back_edges.min(back_edge_budget);
-            self.budget = self.budget.saturating_sub(taken);
-            if let Some(f) = self.codes.get_mut(self.cur) {
-                f.back_edges = f.back_edges.saturating_add(taken);
-            }
+            *e = entry.unwrap_or_default();
         }
     }
 
@@ -1741,6 +1937,7 @@ impl Vm {
                         .ok_or(Abrupt::Internal("argument register"))?;
                     vals.push(self.r(reg)?);
                 }
+                self.note_call(f);
                 if self.call_op(dst, f, t, vals)? {
                     return Ok(Flow::Continue);
                 }

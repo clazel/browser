@@ -95,6 +95,8 @@ static JIT_COMPILED: AtomicU64 = AtomicU64::new(0);
 static JIT_FAULTS: AtomicU64 = AtomicU64::new(0);
 /// `Loop` back-edges taken inside compiled code, summed likewise.
 static JIT_BACK_EDGES: AtomicU64 = AtomicU64::new(0);
+/// Calls compiled code made itself.
+static JIT_CALLS: AtomicU64 = AtomicU64::new(0);
 
 /// The JIT, counting into the statics above when its VM drops it.
 #[derive(Debug)]
@@ -113,6 +115,7 @@ impl Drop for Counted {
         JIT_COMPILED.fetch_add(st.compiled, Ordering::Relaxed);
         JIT_FAULTS.fetch_add(st.faults.saturating_add(st.invalid), Ordering::Relaxed);
         JIT_BACK_EDGES.fetch_add(st.back_edges, Ordering::Relaxed);
+        JIT_CALLS.fetch_add(st.calls, Ordering::Relaxed);
     }
 }
 
@@ -941,6 +944,10 @@ fn test262_with_the_jit_matches_the_interpreter() -> Result<(), String> {
     println!(
         "  compiled code took {} loop back-edges itself",
         JIT_BACK_EDGES.load(Ordering::Relaxed)
+    );
+    println!(
+        "  compiled code made {} calls itself",
+        JIT_CALLS.load(Ordering::Relaxed)
     );
     for d in &differ {
         println!("  DIFFER {d}");

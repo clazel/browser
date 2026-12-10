@@ -130,6 +130,8 @@ pub struct JitStats {
     pub ops_run: u64,
     /// `Loop` back-edges compiled code took.
     pub back_edges: u64,
+    /// Calls compiled code made (`front::callspec`).
+    pub calls: u64,
     /// Runs discarded because the code left through an exit it should not
     /// have (a failed bounds check, a bad resume index).
     pub faults: u64,
@@ -154,6 +156,7 @@ pub struct Jit {
     fns: HashMap<u32, FnState>,
     buf: Vec<u64>,
     ics: Vec<u64>,
+    calls: Vec<u64>,
     stats: JitStats,
 }
 
@@ -186,6 +189,7 @@ impl Jit {
             fns: HashMap::new(),
             buf: Vec::new(),
             ics: Vec::new(),
+            calls: Vec::new(),
             stats: JitStats::default(),
         }
     }
@@ -209,7 +213,10 @@ impl Jit {
     /// Compile, translate, validate and map `at`'s function.
     fn compile(&mut self, at: &TierFrame<'_>) -> FnState {
         let konst = |k: u32| at.konst(k).map(Value::bits);
-        let Some(compiled) = fnemit::compile(&at.function.instrs, &konst) else {
+        let frame = 4u64
+            .saturating_add(u64::from(at.function.nparams))
+            .saturating_add(u64::from(at.function.nregs));
+        let Some(compiled) = fnemit::compile(&at.function.instrs, frame, &konst) else {
             self.stats.refused = self.stats.refused.saturating_add(1);
             return FnState::Never;
         };
@@ -264,6 +271,7 @@ impl Tier for Jit {
             region,
             buf,
             ics,
+            calls,
             stats,
             ..
         } = self;
@@ -276,6 +284,14 @@ impl Tier for Jit {
         }
         let resume = (*compiled.starts.get(p)?)?;
         let fuel = at.back_edge_budget.min(FUEL_PER_ENTRY);
+        let size = usize::try_from(
+            4u64.checked_add(u64::from(at.function.nparams))?
+                .checked_add(u64::from(at.function.nregs))?,
+        )
+        .ok()?;
+        if at.frame.len() < size {
+            return None;
+        }
         let n = at.function.instrs.len();
         let region = region.as_ref()?;
         // Copy the frame and the function's cache table in.
@@ -285,16 +301,42 @@ impl Tier for Jit {
         for (shape, slot) in at.ic_entries() {
             ics.extend([u64::from(shape), u64::from(slot)]);
         }
+        // The call cache (`front::callspec`, modelling choice 20): the
+        // permission, the frame base, an entry per site. Entries are left
+        // empty when the frame has no room for a callee's frame.
+        calls.clear();
+        calls.extend([u64::from(at.may_call), u64::try_from(at.fp).ok()?]);
+        let room = at.frame.len().saturating_sub(size)
+            >= usize::try_from(fnemit::MAX_FILL).ok()?.checked_add(4)?;
+        let mut sites = 0u32;
+        for (callee, code, nparams, nregs) in at.call_entries() {
+            if room {
+                calls.extend([
+                    callee,
+                    u64::from(code),
+                    u64::from(nparams),
+                    u64::from(nregs),
+                ]);
+            } else {
+                calls.extend([0, 0, 0, 0]);
+            }
+            sites = sites.checked_add(1)?;
+        }
+        if sites != compiled.call_sites {
+            return None;
+        }
         let mut ctx = Context::new();
         let (table, slots) = at.props;
-        // The region table (`front::propspec`, modelling choice 11): the
-        // frame, the object table, the slot store, the cache table. Four
-        // distinct allocations, so the regions are apart.
+        // The region table (`front::propspec`, modelling choice 11, and
+        // `front::callspec`, 20): the frame and the slots after it, the
+        // object table, the slot store, the cache table, the call cache.
+        // Five distinct allocations, so the regions are apart.
         let regions = [
             region_of(buf)?,
             region_of(table)?,
             region_of(slots)?,
             region_of(ics)?,
+            region_of(calls)?,
         ];
         {
             let w = ctx.words_mut();
@@ -321,13 +363,23 @@ impl Tier for Jit {
         let left = *ctx
             .words()
             .get(FRAME_WORD.checked_add(fnemit::FUEL_LOCAL)?)?;
-        let known = code == u64::from(fnemit::STOP_CODE) || code < 105;
+        let call = code == u64::from(fnemit::CALL_CODE);
+        let known = call || code == u64::from(fnemit::STOP_CODE) || code < 105;
         let pc_ok = usize::try_from(pc).is_ok_and(|q| q <= n);
         let Some(back_edges) = fuel.checked_sub(left) else {
             return fault(fns, stats, at.code);
         };
         if !known || !pc_ok {
             return fault(fns, stats, at.code);
+        }
+        // A call moved the frame base past the running frame, and only when
+        // it was allowed to.
+        if call {
+            let base = *ctx.words().get(FRAME_WORD)?;
+            let want = u64::try_from(size.checked_mul(8)?).ok()?;
+            if base != want || !at.may_call {
+                return fault(fns, stats, at.code);
+            }
         }
         // Copy the frame back: every slot must still be a value.
         let mut vals = Vec::with_capacity(buf.len());
@@ -343,7 +395,14 @@ impl Tier for Jit {
             .ops_run
             .saturating_add(u64::from(pc.saturating_sub(at.pc)));
         stats.back_edges = stats.back_edges.saturating_add(back_edges);
-        Some(TierRan { pc, back_edges })
+        if call {
+            stats.calls = stats.calls.saturating_add(1);
+        }
+        Some(TierRan {
+            pc,
+            back_edges,
+            call,
+        })
     }
 }
 
