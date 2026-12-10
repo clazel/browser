@@ -472,8 +472,23 @@ impl<'s> Scope<'s> {
     /// A well-known symbol. The same symbol in every call and every realm of
     /// this runtime, as ECMA-262 says.
     pub fn well_known_symbol(&mut self, symbol: WellKnownSymbol) -> Local<'s> {
-        let _ = symbol;
-        self.missing("Scope::well_known_symbol: the VM has no Symbols yet")
+        use clazel_js_heap::symbol as wk;
+        // ECMA-262 §6.1.5.1† Table 1: the VM makes the well-known symbols
+        // once, when it starts, and every realm shares them.
+        let id = match symbol {
+            WellKnownSymbol::AsyncIterator => wk::ASYNC_ITERATOR,
+            WellKnownSymbol::HasInstance => wk::HAS_INSTANCE,
+            WellKnownSymbol::IsConcatSpreadable => wk::IS_CONCAT_SPREADABLE,
+            WellKnownSymbol::Iterator => wk::ITERATOR,
+            WellKnownSymbol::ToPrimitive => wk::TO_PRIMITIVE,
+            WellKnownSymbol::ToStringTag => wk::TO_STRING_TAG,
+            WellKnownSymbol::Unscopables => wk::UNSCOPABLES,
+        };
+        let value = self.vm.well_known_symbol(id);
+        if value == Value::UNDEFINED {
+            return self.missing("Scope::well_known_symbol: the VM has not made its symbols");
+        }
+        self.lv(value)
     }
 
     /// What kind of value this is. Never throws and never runs JavaScript.

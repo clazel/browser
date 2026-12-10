@@ -1031,8 +1031,14 @@ fn what_the_vm_lacks_says_so() -> Test {
         assert!(scope.to_number(big).is_ok());
         let _ = scope.new_symbol(Some("d"));
         assert!(not_implemented(scope.new_object().map(|_| ())));
-        let _ = scope.well_known_symbol(WellKnownSymbol::Iterator);
-        assert!(not_implemented(scope.new_object().map(|_| ())));
+        // The well-known symbols exist: Symbol.iterator is the one script
+        // sees.
+        let iterator = scope.well_known_symbol(WellKnownSymbol::Iterator);
+        assert_eq!(scope.kind(iterator), ValueKind::Symbol);
+        let global = scope.global(&realm)?;
+        let symbol = scope.get(global, Key::Str("Symbol"))?;
+        let seen = scope.get(symbol, Key::Str("iterator"))?;
+        assert!(scope.strict_equals(iterator, seen));
         Ok(())
     })
 }
