@@ -275,6 +275,7 @@ pub(crate) fn interface_of_node(arena: &Arena, n: usize) -> InterfaceId {
                 ("span", InterfaceId::HTMLSpanElement),
                 ("p", InterfaceId::HTMLParagraphElement),
                 ("a", InterfaceId::HTMLAnchorElement),
+                ("meta", InterfaceId::HTMLMetaElement),
                 // HTML §3.2.2† "element interfaces": the obsolete and
                 // unknown names that HTMLUnknownElement is for.
                 ("applet", InterfaceId::HTMLUnknownElement),
@@ -3418,6 +3419,10 @@ impl HTMLDivElementImpl for Page {}
 impl HTMLSpanElementImpl for Page {}
 impl HTMLParagraphElementImpl for Page {}
 impl HTMLAnchorElementImpl for Page {}
+// HTML §4.2.5† the meta element: "DOM interface: HTMLMetaElement", whose
+// `name`, `httpEquiv`, `content`, `media` and `scheme` all reflect their
+// content attributes (testharness.js reads `name` to find `timeout`).
+impl HTMLMetaElementImpl for Page {}
 
 impl HTMLTitleElementImpl for Page {
     /// HTML §4.2.2† `text` getter: "the child text content of the title

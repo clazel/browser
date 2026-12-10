@@ -135,7 +135,7 @@
 0 0 0 - dom/nodes/Node-cloneNode-on-inactive-document-crash.html
 2 0 0 - dom/nodes/Node-cloneNode-parser-created-names.html
 4 0 0 - dom/nodes/Node-cloneNode-svg.html
-63 72 0 - dom/nodes/Node-cloneNode.html
+64 71 0 - dom/nodes/Node-cloneNode.html
 0 0 0 needs_../common.js dom/nodes/Node-compareDocumentPosition.html
 0 0 0 needs_../constants.js dom/nodes/Node-constants.html
 0 0 0 needs_../common.js dom/nodes/Node-contains.html

@@ -67,6 +67,19 @@ const HDR_SLOTS: u64 = 4;
 const HDR_CALLEE: u64 = 0;
 /// `spec::hdr_this`.
 const HDR_THIS: u64 = 1;
+/// `spec::hdr_argc`.
+const HDR_ARGC: u64 = 2;
+/// `spec::hdr_ret`.
+const HDR_RET: u64 = 3;
+/// `callspec::call_code`: the exit of a compiled call.
+pub const CALL_CODE: u32 = 202;
+/// `callspec::max_fill`: the most parameter and register slots of a callee
+/// a compiled call writes.
+pub const MAX_FILL: u64 = 16;
+/// `spec::ret_limit`.
+const RET_LIMIT: u64 = 0xFF_FFFF;
+/// `calllower::ret_low`'s tag: `spec::enc_raw`'s.
+const RAW_TAG: u64 = 0xFFFC_0000_0000_0000;
 
 /// `spec::enc_int32`.
 fn enc_int32(i: i32) -> u64 {
@@ -603,6 +616,7 @@ const H_NOT: u32 = 22;
 const H_TOBOOLEAN: u32 = 25;
 const H_GETPROP: u32 = 28;
 const H_SETPROP: u32 = 29;
+const H_CALL: u32 = 32;
 
 // ----------------------------------------------------------------------------
 // `fnspec`: one op, starts, the body.
@@ -642,10 +656,184 @@ pub fn straight(i: &Instr) -> bool {
     )
 }
 
+// ----------------------------------------------------------------------------
+// `calllower`: calls through the call cache.
+// ----------------------------------------------------------------------------
+
+/// `calllower::cc_ld`.
+fn cc_ld(off: u64) -> Vec<Node> {
+    vec![
+        i64c(off),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 4,
+            size: 8,
+            code: BOUNDS_CODE,
+        }),
+        Node::Mem(MemOp::Load {
+            region: 4,
+            ty: MTy::I64,
+        }),
+    ]
+}
+
+/// `callspec::site_off`.
+fn site_off(k: u32) -> Option<u64> {
+    u64::from(k).checked_mul(32)?.checked_add(16)
+}
+
+/// `calllower::call_flag`.
+fn call_flag(k: u32, callee: u32, argc: u32) -> Option<Vec<Node>> {
+    let e = site_off(k)?;
+    let (e2, e3) = (e.checked_add(16)?, e.checked_add(24)?);
+    let mut v = cc_ld(0);
+    v.extend([i64c(0), cmp64(ICmp::Ne)]);
+    v.extend(load_ins(reg_off(callee)?));
+    v.extend(cc_ld(e));
+    v.extend([cmp64(ICmp::Eq), bin32(IBin::And)]);
+    v.extend(cc_ld(e));
+    v.extend([i64c(0), cmp64(ICmp::Ne), bin32(IBin::And)]);
+    v.push(i64c(u64::from(argc)));
+    v.extend(cc_ld(e2));
+    v.extend([cmp64(ICmp::LeU), bin32(IBin::And)]);
+    v.extend(cc_ld(e2));
+    v.extend([i64c(MAX_FILL), cmp64(ICmp::LeU), bin32(IBin::And)]);
+    v.extend(cc_ld(e3));
+    v.extend([i64c(MAX_FILL), cmp64(ICmp::LeU), bin32(IBin::And)]);
+    v.extend(cc_ld(e2));
+    v.extend(cc_ld(e3));
+    v.extend([
+        bin64(IBin::Add),
+        local_tee(1),
+        i64c(MAX_FILL),
+        cmp64(ICmp::LeU),
+        bin32(IBin::And),
+    ]);
+    v.extend(cc_ld(8));
+    v.extend([i64c(RET_LIMIT), cmp64(ICmp::LtU), bin32(IBin::And)]);
+    Some(v)
+}
+
+/// `calllower::fit_ins`.
+fn fit_ins(cs: u64) -> Option<Vec<Node>> {
+    Some(vec![
+        local_get(0),
+        i64c(cs.checked_add(HDR_SLOTS)?.checked_mul(8)?.checked_sub(8)?),
+        bin64(IBin::Add),
+        local_get(1),
+        i64c(8),
+        bin64(IBin::Mul),
+        bin64(IBin::Add),
+        Node::Mem(MemOp::BoundsCheck {
+            region: 0,
+            size: 8,
+            code: H_CALL,
+        }),
+        op(Op::Drop),
+    ])
+}
+
+/// `calllower::new_off`.
+fn new_off(cs: u64, j: u64) -> Option<u64> {
+    cs.checked_add(j)?.checked_mul(8)
+}
+
+/// `calllower::header_ins`.
+fn header_ins(cs: u64, callee: u32, this: u32, argc: u32, pc: u32) -> Option<Vec<Node>> {
+    let argc_word = enc_int32(i32::try_from(argc).ok()?);
+    let mut v = store_ins(new_off(cs, HDR_CALLEE)?, load_ins(reg_off(callee)?));
+    v.extend(store_ins(new_off(cs, HDR_THIS)?, load_ins(reg_off(this)?)));
+    v.extend(store_ins(new_off(cs, HDR_ARGC)?, vec![i64c(argc_word)]));
+    let mut ret = cc_ld(8);
+    ret.extend([
+        i64c(24),
+        bin64(IBin::Shl),
+        i64c(RAW_TAG | u64::from(pc)),
+        bin64(IBin::Or),
+    ]);
+    v.extend(store_ins(new_off(cs, HDR_RET)?, ret));
+    Some(v)
+}
+
+/// `calllower::args_ins`.
+fn args_ins(cs: u64, args: u32, argc: u32) -> Option<Vec<Node>> {
+    let mut v = Vec::new();
+    for j in 0..argc {
+        v.extend(store_ins(
+            new_off(cs, HDR_SLOTS.checked_add(u64::from(j))?)?,
+            load_ins(reg_off(args.checked_add(j)?)?),
+        ));
+    }
+    Some(v)
+}
+
+/// `calllower::fill_one`.
+fn fill_one(cs: u64, j: u64) -> Option<Node> {
+    Some(then(
+        chain(vec![i64c(j), local_get(1), cmp64(ICmp::LtU)]),
+        if_(
+            chain(store_ins(
+                new_off(cs, HDR_SLOTS.checked_add(j)?)?,
+                vec![i64c(UNDEFINED)],
+            )),
+            op(Op::Nop),
+        ),
+    ))
+}
+
+/// `calllower::push_ins`.
+fn push_ins(cs: u64, callee: u32, this: u32, args: u32, argc: u32, pc: u32) -> Option<Vec<Node>> {
+    let mut v = header_ins(cs, callee, this, argc, pc)?;
+    v.extend(args_ins(cs, args, argc)?);
+    for j in u64::from(argc)..MAX_FILL {
+        v.push(fill_one(cs, j)?);
+    }
+    v.extend([
+        local_get(0),
+        i64c(cs.checked_mul(8)?),
+        bin64(IBin::Add),
+        local_set(0),
+        Node::Exit(CALL_CODE, 0),
+    ]);
+    Some(v)
+}
+
+/// `calllower::lower_call`: `cs` is the running function's frame size,
+/// `site` the call site of the `Call` at `pc`.
+fn lower_call(
+    cs: u64,
+    site: u32,
+    callee: u32,
+    this: u32,
+    args: u32,
+    argc: u32,
+    pc: u32,
+) -> Option<Node> {
+    if u64::from(pc) >= RET_LIMIT || u64::from(argc) > MAX_FILL {
+        return Some(chain(exit_ins(H_CALL, pc)));
+    }
+    let mut rest = fit_ins(cs)?;
+    rest.extend(push_ins(cs, callee, this, args, argc, pc)?);
+    Some(guarded(
+        call_flag(site, callee, argc)?,
+        H_CALL,
+        pc,
+        chain(rest),
+    ))
+}
+
 /// The lowering of the op at `pc` (`lower::lower`), with `lbl` the label of
 /// its jump's target; `None` if the op is not lowered inline (a stop),
 /// including a `LoadConst` whose constant `konst` gives no value for.
-fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> Option<Node> {
+/// `cs` is the function's frame size and `site` the call site at `pc` (for
+/// a `Call`).
+fn lower(
+    i: &Instr,
+    pc: u32,
+    lbl: usize,
+    cs: u64,
+    site: u32,
+    konst: &dyn Fn(u32) -> Option<u64>,
+) -> Option<Node> {
     let set = |dst, v| set_const(dst, v).map(chain);
     match *i {
         Instr::Nop => Some(op(Op::Nop)),
@@ -707,6 +895,13 @@ fn lower(i: &Instr, pc: u32, lbl: usize, konst: &dyn Fn(u32) -> Option<u64>) -> 
         Instr::JumpIfFalse { cond, .. } => lower_jump(true, cond, lbl, H_TOBOOLEAN, pc),
         Instr::GetProp { dst, obj, ic, .. } => lower_get_prop(dst, obj, ic, pc),
         Instr::SetProp { obj, val, ic, .. } => lower_set_prop(obj, val, ic, pc),
+        Instr::Call {
+            callee,
+            this,
+            args,
+            argc,
+            ..
+        } => lower_call(cs, site, callee, this, args, argc, pc),
         _ => None,
     }
 }
@@ -990,6 +1185,8 @@ pub struct Compiled {
     /// For each `pc`, whether entering there runs at least one op before an
     /// exit: a start whose op is compiled inline. The host enters only there.
     pub worth_entering: Vec<bool>,
+    /// The number of call sites (`callspec::n_sites`): the `Call` ops.
+    pub call_sites: u32,
 }
 
 impl std::fmt::Debug for Compiled {
@@ -1002,15 +1199,28 @@ impl std::fmt::Debug for Compiled {
 
 /// Compile the function whose ops are `ops` (`fnspec::fn_body`). `konst(k)`
 /// is the value `LoadConst` of constant `k` stores (its bits), if any.
+/// `frame` is the function's frame size in slots (`spec::frame_size`).
 /// `None` if the function is too large ([`MAX_OPS`], [`MAX_STARTS`]) or a
 /// register is out of reach.
 #[must_use]
-pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Compiled> {
+pub fn compile(ops: &[Instr], frame: u64, konst: &dyn Fn(u32) -> Option<u64>) -> Option<Compiled> {
     let n = ops.len();
     if n > MAX_OPS {
         return None;
     }
     u32::try_from(n).ok()?;
+    let cs = frame;
+    // `callspec::call_site`, at each `pc`.
+    let mut sites = Vec::with_capacity(n.checked_add(1)?);
+    let mut nsites: u32 = 0;
+    for i in ops {
+        sites.push(nsites);
+        if matches!(i, Instr::Call { .. }) {
+            nsites = nsites.checked_add(1)?;
+        }
+    }
+    sites.push(nsites);
+    let site_of = |p: usize| sites.get(p).copied();
     // `fnspec::straight`, except that a `LoadConst` with no value is a stop.
     let falls = |i: &Instr| match *i {
         Instr::LoadConst { k, .. } => konst(k).is_some(),
@@ -1072,7 +1282,7 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
             return Some(back_edge(pc, resume, lbl));
         }
         let lowered = if forward && !matches!(i, Instr::Loop { .. }) {
-            lower(i, pc, lbl, konst)
+            lower(i, pc, lbl, cs, site_of(p)?, konst)
         } else {
             None
         };
@@ -1090,7 +1300,7 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
                     is_back_edge(i, pc)
                         || (jump_target(i).is_none_or(|t| t > pc)
                             && !matches!(i, Instr::Loop { .. })
-                            && lower(i, pc, 0, konst).is_some())
+                            && site_of(p).is_some_and(|k| lower(i, pc, 0, cs, k, konst).is_some()))
                 })
         })
         .collect();
@@ -1133,5 +1343,6 @@ pub fn compile(ops: &[Instr], konst: &dyn Fn(u32) -> Option<u64>) -> Option<Comp
         body,
         starts,
         worth_entering,
+        call_sites: nsites,
     })
 }

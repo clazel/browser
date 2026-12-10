@@ -722,6 +722,37 @@ caches.*
   (4047 pass in every mode), 440,420 functions compiled, compiled code
   entered 40.1 million times, 1,330,555 back-edges in compiled code, no fault.
 
+*Status (2026-12-10, ninth slice): calls from compiled code.*
+- **The call cache** (`front::callspec`, spec committed first, modelling
+  choices 19 to 22): LIR region 4 holds whether the code may call, the
+  frame base, and one entry per `Call` op (callee, its code, parameter and
+  register counts), filled by the VM's own per-site cache with callees it
+  would push a plain frame for (strict or arrow, no `arguments` object,
+  not a native, a bound function or a class constructor).
+- **Front end (J.10):** `Call` is lowered inline (`front::calllower`):
+  test the site's entry against the callee register and the frame's room,
+  write the callee's frame after the caller's (header with the return
+  word, the arguments, `undefined` in the remaining parameter and register
+  slots), move the frame base, and leave through the call exit; the VM
+  then enters the callee, compiled or interpreted. Every other case exits
+  to the `Call`'s handler. `front::callproofs::lemma_lower_call_refines`
+  proves it satisfies `contract::lowers_c`, with no new hypothesis.
+- **Step budget and `Terminator`:** the host lets the code call only when
+  the `Terminator` is clear and the budget is positive, gives the code one
+  step less fuel than the budget, and the VM charges a call as one step,
+  so a run stops at the same op in every mode (`tests/jit_run.rs`, not
+  proven). **Not proven:** that the VM's cache names only such callees
+  (it checks again before entering), that the runtime establishes
+  `rel_c`, and composition over a function, as for property access.
+  `Return` is not lowered yet.
+- Test262 (8637 tests locally, macOS arm64): the same outcome three ways
+  (4047 pass in every mode), 439,921 functions compiled, compiled code
+  entered 42.5 million times, no fault, but **no compiled call**: the
+  suite's code is mostly sloppy-mode functions (which need `this` boxed)
+  or larger than the 16 slots a compiled call fills, so the evidence for
+  calls is `tests/jit_run.rs` (compiled calls compared with the
+  interpreter, the step budget and the `Terminator`).
+
 ### J.11 Code cache, memory bounds, measurement, hostile pages (M)
 
 - Bound the code bytes per renderer. When the cache is full, evict and fall

@@ -22,7 +22,9 @@
 //! ones (`.https.`), which need a TLS server with WPT's certificates. Each page
 //! runs in its own host (a fresh kernel, so an empty jar and empty storage),
 //! at `http://web-platform.test/`, for at most 30 s (testharness.js's own
-//! timeout is 10 s); eight pages run at a time.
+//! timeout is 10 s), or 70 s for a page marked `<meta name=timeout
+//! content=long>` or `// META: timeout=long` (testharness.js's is then 60 s);
+//! eight pages run at a time.
 //!
 //! A page passes when its harness completes `OK` with every subtest passing.
 //! Every page that does not pass is in [`KNOWN`] with the reason, and a page
@@ -57,13 +59,26 @@ const ORIGIN: &str = "http://web-platform.test";
 /// The directories run.
 const DIRS: [&str; 2] = ["cookies", "webstorage"];
 
-/// The page has a `meta` element, and testharness.js reads
-/// `document.getElementsByTagName("meta")[i].name`. Until WebIDL's legacy
-/// platform objects (pull request #310) that stopped it as it loaded; now it
-/// loads, but each of these pages times out with every subtest failed, and
-/// why has not been looked into yet.
-const META: &str = "testharness.js now loads (HTMLCollection indexing came with #310), \
-     but every subtest fails and the harness times out: not yet diagnosed";
+/// The page's subtests are `httpCookieTest`s or `httpRedirectCookieTest`s
+/// (`/cookies/resources/cookie-test.js`). Each first reads and expires the
+/// cookies through an iframe of `echo-cookie.html` (or of the redirect
+/// target, answered by `postMessage`), whose `load` never fires because the
+/// renderer loads no frames, so its first `await` never settles and the
+/// harness times out; it would then set the cookie with `fetch()` of WPT's
+/// `cookie.py` handler, which this runner does not serve.
+/// The `promise_test`s run one at a time, so every subtest after the first
+/// of these is not run. (`name-ctl.html` and `value-ctl.html` begin with 33
+/// `domCookieTest`s through `document.cookie`, which pass.)
+const HTTP: &str = "httpCookieTest needs an iframe of echo-cookie.html (never loads: no frames), \
+     fetch() and WPT's cookie.py; its first await never settles, so the harness times out";
+/// The page calls testdriver.js's `get_all_cookies` or `get_named_cookie`,
+/// WebDriver commands this runner's `testdriver-vendor.js` does not
+/// implement: a page cannot read a cookie's `SameSite` itself.
+const DRIVER: &str = "test_driver.get_all_cookies/get_named_cookie (WebDriver) are not implemented by the runner's testdriver-vendor.js";
+/// `eventTestHarness.js` runs each test for `sessionStorage` first, which is
+/// not modelled, then for `localStorage`, which waits for an iframe's `load`
+/// the renderer never fires.
+const EVENTS: &str = "eventTestHarness.js: sessionStorage is not modelled, and the localStorage half needs an iframe (the renderer loads no frames)";
 /// The page uses `fetch()` to set or read cookies through HTTP, from WPT's
 /// Python handlers (`cookies/resources/cookie.py` and the others, some
 /// reached through `cookie-helper.sub.js`). `fetch()` reaches the kernel now
@@ -106,20 +121,20 @@ const QUOTA: &str = "a full storage throws an Error, not a QuotaExceededError DO
 /// The pages that do not pass, and why. Each reason is what the page's
 /// failures say (run with `CLAZEL_WPT_ONLY=PATH` and `--nocapture`).
 const KNOWN: &[(&str, &str)] = &[
-    ("cookies/attributes/expires.html", META),
-    ("cookies/attributes/invalid.html", META),
-    ("cookies/attributes/max-age.html", META),
-    ("cookies/attributes/path-redirect.html", META),
-    ("cookies/attributes/path.html", META),
-    ("cookies/attributes/secure-non-secure.html", META),
+    ("cookies/attributes/expires.html", HTTP),
+    ("cookies/attributes/invalid.html", HTTP),
+    ("cookies/attributes/max-age.html", HTTP),
+    ("cookies/attributes/path-redirect.html", HTTP),
+    ("cookies/attributes/path.html", HTTP),
+    ("cookies/attributes/secure-non-secure.html", OPEN),
     ("cookies/cookie-enabled-noncookie-frame.html", FRAME),
-    ("cookies/encoding/charset.html", META),
-    ("cookies/name/name-ctl.html", META),
-    ("cookies/name/name.html", META),
+    ("cookies/encoding/charset.html", HTTP),
+    ("cookies/name/name-ctl.html", HTTP),
+    ("cookies/name/name.html", HTTP),
     ("cookies/navigated-away.html", FRAME),
     ("cookies/origin-bound-cookies/port-bound-cookies.html", SUB),
-    ("cookies/path/default.html", META),
-    ("cookies/path/match.html", META),
+    ("cookies/path/default.html", FRAME),
+    ("cookies/path/match.html", FRAME),
     ("cookies/prefix/__host.document-cookie.html", FETCH),
     ("cookies/prefix/__host.header.html", FETCH),
     ("cookies/prefix/__secure.document-cookie.html", FETCH),
@@ -127,11 +142,11 @@ const KNOWN: &[(&str, &str)] = &[
     ("cookies/prefix/document-cookie.non-secure.html", FETCH),
     (
         "cookies/samesite/get_all_cookies-default-samesite.html",
-        META,
+        DRIVER,
     ),
     (
         "cookies/samesite/get_named_cookie-default-samesite.html",
-        META,
+        DRIVER,
     ),
     (
         "cookies/schemeful-same-site/schemeful-iframe-subresource.tentative.html",
@@ -139,26 +154,26 @@ const KNOWN: &[(&str, &str)] = &[
     ),
     (
         "cookies/schemeful-same-site/schemeful-navigation.tentative.html",
-        META,
+        SUB,
     ),
     (
         "cookies/schemeful-same-site/schemeful-subresource.tentative.html",
-        META,
+        SUB,
     ),
-    ("cookies/size/name-and-value.html", META),
-    ("cookies/value/value-ctl.html", META),
-    ("cookies/value/value.html", META),
+    ("cookies/size/name-and-value.html", HTTP),
+    ("cookies/value/value-ctl.html", HTTP),
+    ("cookies/value/value.html", HTTP),
     ("webstorage/defineProperty.window.js", NAMED),
     ("webstorage/document-domain.html", FRAME),
-    ("webstorage/event_basic.html", META),
-    ("webstorage/event_body_attribute.html", META),
-    ("webstorage/event_case_sensitive.html", META),
+    ("webstorage/event_basic.html", EVENTS),
+    ("webstorage/event_body_attribute.html", EVENTS),
+    ("webstorage/event_case_sensitive.html", EVENTS),
     ("webstorage/event_constructor.window.js", EVENT),
     ("webstorage/event_initstorageevent.window.js", EVENT),
     ("webstorage/event_local_key.html", FRAME),
     ("webstorage/event_local_newvalue.html", FRAME),
     ("webstorage/event_local_oldvalue.html", FRAME),
-    ("webstorage/event_local_removeitem.html", META),
+    ("webstorage/event_local_removeitem.html", FRAME),
     ("webstorage/event_local_storagearea.html", FRAME),
     ("webstorage/event_local_url.html", FRAME),
     ("webstorage/event_local_window_open_oldvalue.html", OPEN),
@@ -166,18 +181,18 @@ const KNOWN: &[(&str, &str)] = &[
     ("webstorage/event_session_key.html", SESSION),
     ("webstorage/event_session_newvalue.html", SESSION),
     ("webstorage/event_session_oldvalue.html", SESSION),
-    ("webstorage/event_session_removeitem.html", META),
+    ("webstorage/event_session_removeitem.html", SESSION),
     ("webstorage/event_session_storagearea.html", SESSION),
     ("webstorage/event_session_url.html", SESSION),
     ("webstorage/event_session_window_open_scope.html", SESSION),
-    ("webstorage/event_setattribute.html", META),
+    ("webstorage/event_setattribute.html", EVENTS),
     (
         "webstorage/localstorage-about-blank-3P-iframe-opens-3P-window.partitioned.html",
-        META,
+        SUB,
     ),
     (
         "webstorage/localstorage-share-data-unrelated-origins.html",
-        META,
+        SUB,
     ),
     ("webstorage/missing_arguments.window.js", ARGS),
     ("webstorage/set.window.js", NAMED),
@@ -319,6 +334,11 @@ fn wrapper(rel: &str, text: &str) -> String {
          <script src=/resources/testharness.js></script>\n\
          <script src=/resources/testharnessreport.js></script>\n",
     );
+    // WPT's server writes `// META: timeout=long` as the meta element
+    // testharness.js reads.
+    if meta(text, "timeout").iter().any(|t| t == "long") {
+        html.push_str("<meta name=timeout content=long>\n");
+    }
     for s in meta(text, "script") {
         let _ = writeln!(html, "<script src=\"{s}\"></script>");
     }
@@ -335,6 +355,22 @@ fn reply(status: &str, content_type: &str, body: Vec<u8>) -> Reply {
         piece: body,
         times: 1,
     }
+}
+
+/// Whether testharness.js gives the page its long timeout (60 s, not 10 s):
+/// the page has `<meta name="timeout" content="long">`, or is a `.js` test
+/// with `// META: timeout=long`.
+fn is_long(rel: &str) -> bool {
+    let text = std::fs::read_to_string(root().join(rel)).unwrap_or_default();
+    if rel.ends_with(".js") {
+        return meta(&text, "timeout").iter().any(|t| t == "long");
+    }
+    let flat: String = text
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\''))
+        .collect::<String>()
+        .to_ascii_lowercase();
+    flat.contains("name=timeout content=long")
 }
 
 /// What the server answers for `path`.
@@ -480,8 +516,9 @@ fn run_page(rel: &str, renderer: &Path, gpu: &Path) -> Outcome {
         height: 600,
         scale: 1,
     });
+    let budget = if is_long(rel) { 70 } else { 30 };
     let end = Instant::now()
-        .checked_add(Duration::from_secs(30))
+        .checked_add(Duration::from_secs(budget))
         .unwrap_or_else(Instant::now);
     let report = loop {
         let done = server.seen.lock().ok().and_then(|l| {

@@ -83,6 +83,12 @@
 //!     are not [`straight`], so the `pc` local is set before each. The host
 //!     enters with regions 1 to 3 holding the object table, the slot store
 //!     and the function's cache table as [`super::propspec::rel_p`] says.
+//! 16. **`Call` is compiled inline** ([`inline`]), with its lowering through
+//!     the call cache ([`super::callspec`]); it is not [`straight`]. Its
+//!     call exit ([`super::callspec::call_code`]) ends the run like a stop,
+//!     with the callee's frame pushed: the host makes it the running frame
+//!     and runs the callee from `pc` 0. The host enters with region 4
+//!     holding the call cache as [`super::callspec::rel_c`] says.
 //!
 //! # What is not here
 //!
@@ -160,7 +166,7 @@ pub open spec fn straight(op: js::Op) -> bool {
 /// (a handler op's lowering is only its exit, which a stop does as well), and
 /// a jump only forward (modelling choice 10).
 pub open spec fn inline(op: js::Op, pc: nat) -> bool {
-    &&& (super::lower::lowered(op) || super::propspec::prop_op(op))
+    &&& (super::lower::lowered(op) || super::propspec::prop_op(op) || super::callspec::call_op(op))
     &&& !(js::op_class(op) is Handler)
     &&& match jump_target(op) {
         Some(t) => t > pc,
