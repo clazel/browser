@@ -115,7 +115,9 @@
 //!   caller registers (`Call::args`). The callee frame is pushed at the first
 //!   slot after the caller's frame and arguments are copied into it, missing
 //!   parameters filled with `undefined`. Calls with more arguments than
-//!   parameters, any sloppy-mode `this` coercion, any `arguments` object and
+//!   parameters, a sloppy-mode `this` coercion the callee can observe (it
+//!   reads its `this` with `GetThis`; one that never does is entered with
+//!   `this` as passed, which no op can tell apart), any `arguments` object and
 //!   every non-ordinary callee (bound, native, class constructor, generator,
 //!   async, Proxy) are not fast (`FnInfo::fast_callable`), so go to the call
 //!   handler, which pushes the same frame layout.
@@ -946,7 +948,8 @@ pub struct FnInfo {
     /// The captured environment: a heap reference, or `undefined`.
     pub env: u64,
     /// The function is ordinary for the fast call: [[Call]] is
-    /// OrdinaryCallEvaluateBody (§10.2.1.4) with no `this` coercion, no
+    /// OrdinaryCallEvaluateBody (§10.2.1.4) with no observable `this`
+    /// coercion (strict, arrow, or no `GetThis` in the body), no
     /// `arguments` object, not a class constructor, generator or async.
     /// Decided by the heap (7.5) when the function is created.
     pub fast_callable: bool,
