@@ -727,8 +727,9 @@ caches.*
   choices 19 to 22): LIR region 4 holds whether the code may call, the
   frame base, and one entry per `Call` op (callee, its code, parameter and
   register counts), filled by the VM's own per-site cache with callees it
-  would push a plain frame for (strict or arrow, no `arguments` object,
-  not a native, a bound function or a class constructor).
+  would push a plain frame for (strict, arrow, or no `GetThis`; no
+  `arguments` object; not a native, a bound function or a class
+  constructor).
 - **Front end (J.10):** `Call` is lowered inline (`front::calllower`):
   test the site's entry against the callee register and the frame's room,
   write the callee's frame after the caller's (header with the return
@@ -745,13 +746,31 @@ caches.*
   (it checks again before entering), that the runtime establishes
   `rel_c`, and composition over a function, as for property access.
   `Return` is not lowered yet.
+- **Sloppy callees** (2026-12-10): a sloppy-mode function with no
+  `GetThis` never reads the `this` a call binds (an arrow's or eval
+  code's `this` is its home function's, read through a binding that
+  function's `GetThis` fills), so the interpreter no longer coerces it
+  there and such a function is fast-callable too (`clazel-js-vm`'s
+  `FnInfo::fast_callable` note, spec committed first).
+- **Why Test262 calls are not compiled** (`Vm::call_census`, every `Call`
+  the interpreter ran with the JIT on or forced on, first reason that
+  applies): not a closure 3,516,462 (the runner's harness functions are
+  natives); class constructor, generator or async 6,996; `arguments` or
+  a rest parameter 2,574; sloppy and reads `this` 152; more than 16
+  parameter and register slots 376 (all at most 64); more arguments than
+  parameters 0; fast 11,046 (10,522 of them sloppy). Of the fast ones,
+  466 found their site's cache already naming the callee, all with the
+  JIT on (callers not yet compiled); with the JIT forced on that count is
+  0, because compiled code made every such call itself. The rest are the
+  first call at their site in a run, which fills the cache. So the limit
+  is how often a test repeats a call site, not eligibility; raising the 16
+  slots would add at most 376 calls and is not done.
 - Test262 (8637 tests locally, macOS arm64): the same outcome three ways
   (4047 pass in every mode), 439,921 functions compiled, compiled code
-  entered 42.5 million times, no fault, but **no compiled call**: the
-  suite's code is mostly sloppy-mode functions (which need `this` boxed)
-  or larger than the 16 slots a compiled call fills, so the evidence for
-  calls is `tests/jit_run.rs` (compiled calls compared with the
-  interpreter, the step budget and the `Terminator`).
+  entered 42.5 million times, **466 calls made by compiled code**, no
+  fault. `tests/jit_run.rs` exercises calls far more (compiled calls
+  against the interpreter, sloppy callers and callees, the step budget
+  and the `Terminator`).
 
 ### J.11 Code cache, memory bounds, measurement, hostile pages (M)
 
