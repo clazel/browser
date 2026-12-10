@@ -765,3 +765,45 @@ fn natives_work_without_the_builtins_installed() -> Result<(), String> {
     assert_eq!(vm.string_text(r).as_deref(), Some("TypeError:undefined"));
     Ok(())
 }
+
+/// The URI handling functions (§19.2.6†) and the `URIError` and
+/// `EvalError` constructors (§20.5.5†).
+#[test]
+fn uri_functions_and_their_error() -> Result<(), String> {
+    check(&[
+        (
+            "var r = encodeURIComponent('a b&c/\u{e9}?');",
+            "a%20b%26c%2F%C3%A9%3F",
+        ),
+        (
+            "var r = encodeURI('http://x.test/a b?q=1&r=\u{e9}#h');",
+            "http://x.test/a%20b?q=1&r=%C3%A9#h",
+        ),
+        (
+            "var r = decodeURIComponent('a%20b%26c%2F%C3%A9%3F');",
+            "a b&c/\u{e9}?",
+        ),
+        ("var r = decodeURI('%3B%41%2F%c3%a9');", "%3BA%2F\u{e9}"),
+        (
+            "var r = decodeURIComponent(encodeURIComponent('\\u{1F600}x')) === '\\u{1F600}x';",
+            "true",
+        ),
+        (
+            "var r = encodeURIComponent.length + ',' + decodeURI.name;",
+            "1,decodeURI",
+        ),
+        (
+            "var r; try { decodeURIComponent('%E0%A4%A'); } catch (e) { r = (e instanceof URIError) + ',' + e.name + ',' + (e.constructor === URIError); }",
+            "true,URIError,true",
+        ),
+        (
+            "var r; try { encodeURIComponent('\\uD800'); } catch (e) { r = e instanceof URIError; }",
+            "true",
+        ),
+        (
+            "var r = new URIError('m') instanceof Error && Object.getPrototypeOf(URIError) === Error;",
+            "true",
+        ),
+        ("var r = String(new EvalError('x'));", "EvalError: x"),
+    ])
+}

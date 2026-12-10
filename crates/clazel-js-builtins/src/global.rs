@@ -1,5 +1,6 @@
 //! The function and value properties of the global object (§19†):
-//! `globalThis`, `eval`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`.
+//! `globalThis`, `eval`, `isNaN`, `isFinite`, `parseInt`, `parseFloat`, and
+//! the URI handling functions ([`crate::uri`], §19.2.6†).
 //! (`undefined`, `NaN` and `Infinity` are made by the VM.)
 
 use crate::util::{METHOD, arg, define, method, number};
@@ -22,6 +23,7 @@ pub fn install(vm: &mut Vm) -> Result<(), Abrupt> {
     method(vm, g, "isNaN", 1, is_nan)?;
     let parse_float_fn = method(vm, g, "parseFloat", 1, parse_float)?;
     let parse_int_fn = method(vm, g, "parseInt", 2, parse_int)?;
+    crate::uri::install(vm)?;
     crate::number::share_parse_functions(vm, parse_float_fn, parse_int_fn)
 }
 

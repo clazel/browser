@@ -44,7 +44,9 @@
 //! - [`proxy`]: `Proxy` and `Proxy.revocable` (§28.2†), over the VM's Proxy
 //!   exotic object (`clazel_js_vm::proxy`);
 //! - [`global`]: `globalThis`, `eval` (`%eval%`, the VM's PerformEval),
-//!   `isNaN`, `isFinite`, `parseInt`, `parseFloat` (§19†).
+//!   `isNaN`, `isFinite`, `parseInt`, `parseFloat` (§19†);
+//! - [`uri`]: `decodeURI`, `decodeURIComponent`, `encodeURI`,
+//!   `encodeURIComponent` (§19.2.6†).
 //!
 //! # What this slice does not have, all listed
 //!
@@ -90,6 +92,7 @@ pub mod reflect;
 pub mod regexp;
 pub mod string;
 pub mod symbol;
+pub mod uri;
 pub mod util;
 
 use clazel_js_vm::interp::{Abrupt, Vm};

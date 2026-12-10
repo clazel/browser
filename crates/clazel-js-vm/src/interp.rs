@@ -230,6 +230,11 @@ pub enum Intrinsic {
     /// `%eval%` (§19.2.1): the function a direct eval compares the callee
     /// with (CallExpression evaluation §13.3.6.1 step 6.b).
     Eval,
+    /// `%EvalError.prototype%` (§20.5.5.1†).
+    EvalErrorPrototype,
+    /// `%URIError.prototype%` (§20.5.5.6†): the prototype of the error the
+    /// URI handling functions (§19.2.6†) throw.
+    UriErrorPrototype,
 }
 
 /// The most natives that may run one inside another, until
@@ -255,7 +260,7 @@ pub const DEFAULT_NESTING_DEPTH: u32 = 512;
 pub const DEFAULT_REGEXP_BACKTRACK: u64 = 1 << 20;
 
 /// How many [`Intrinsic`]s there are.
-const INTRINSICS: usize = 39;
+const INTRINSICS: usize = 41;
 
 /// What a built-in asks the embedder about the world ([`Vm::world`]): the two
 /// host-defined answers `Date` needs, which `clazel-js` forwards to its

@@ -1,5 +1,5 @@
 //! `Error` and the native errors (§20.5†): `TypeError`, `RangeError`,
-//! `SyntaxError`, `ReferenceError`, and `AggregateError` (§20.5.7†). The
+//! `SyntaxError`, `ReferenceError`, `EvalError`, `URIError`, and `AggregateError` (§20.5.7†). The
 //! VM's own throws
 //! (`Vm::type_error`, ...) build the same objects, from the prototypes
 //! installed here.
@@ -10,7 +10,7 @@ use clazel_js_heap::value::Value;
 use clazel_js_vm::heap::ObjKind;
 use clazel_js_vm::interp::{Abrupt, Intrinsic, Vm};
 
-/// Installs the five error constructors and their prototypes.
+/// Installs the seven error constructors and their prototypes.
 ///
 /// # Errors
 /// As [`crate::install`].
@@ -29,6 +29,8 @@ pub fn install(vm: &mut Vm) -> Result<(), Abrupt> {
         ("RangeError", Intrinsic::RangeErrorPrototype),
         ("SyntaxError", Intrinsic::SyntaxErrorPrototype),
         ("ReferenceError", Intrinsic::ReferenceErrorPrototype),
+        ("EvalError", Intrinsic::EvalErrorPrototype),
+        ("URIError", Intrinsic::UriErrorPrototype),
     ] {
         // §20.5.6.2†: the prototype's [[Prototype]] is %Error.prototype%;
         // §20.5.6.1†: the constructor's is %Error%.
@@ -60,7 +62,7 @@ fn describe(vm: &mut Vm, proto: Value, name: &str) -> Result<(), Abrupt> {
 
 /// `Error ( message [ , options ] )`, §20.5.1.1†, and
 /// `NativeError ( message [ , options ] )`, §20.5.6.1.1† (one function
-/// serves all five: the running constructor says which):
+/// serves all seven: the running constructor says which):
 /// 1. If NewTarget is undefined, let newTarget be the active function
 ///    object; else let newTarget be NewTarget.
 /// 2. Let O be ? OrdinaryCreateFromConstructor(newTarget, "%Error.prototype%"
