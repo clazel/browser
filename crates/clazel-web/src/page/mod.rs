@@ -39,10 +39,12 @@
 
 pub mod attr;
 pub mod console;
+pub mod controls;
 pub mod event;
 pub mod forms;
 pub mod fragment;
 pub mod handlers;
+pub mod hyperlink;
 pub mod input;
 pub mod mutation;
 pub mod node;

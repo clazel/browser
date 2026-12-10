@@ -65,6 +65,10 @@
 // - HTMLElement.attachInternals: interface ElementInternals is not exposed
 // - HTMLElement.style: interface CSSStyleProperties is not exposed
 // - HTMLElement.onpointerrawupdate: [SecureContext] (no secure contexts yet)
+// - HTMLInputElement.form: interface HTMLFormElement is not exposed
+// - HTMLInputElement.files: FileList is not in the vendored IDL
+// - HTMLInputElement.list: interface HTMLDataListElement is not exposed
+// - HTMLInputElement.validity: interface ValidityState is not exposed
 // - NodeList iterable: needs Symbol.iterator
 // - DOMTokenList iterable: needs Symbol.iterator
 // - Window.navigation: interface Navigation is not exposed
@@ -170,6 +174,8 @@ pub enum InterfaceId {
     HTMLParagraphElement,
     /// `HTMLAnchorElement`.
     HTMLAnchorElement,
+    /// `HTMLInputElement`.
+    HTMLInputElement,
     /// `NodeList`.
     NodeList,
     /// `HTMLCollection`.
@@ -241,6 +247,7 @@ impl InterfaceId {
         InterfaceId::HTMLSpanElement,
         InterfaceId::HTMLParagraphElement,
         InterfaceId::HTMLAnchorElement,
+        InterfaceId::HTMLInputElement,
         InterfaceId::NodeList,
         InterfaceId::HTMLCollection,
         InterfaceId::DOMTokenList,
@@ -293,6 +300,7 @@ impl InterfaceId {
             InterfaceId::HTMLSpanElement => "HTMLSpanElement",
             InterfaceId::HTMLParagraphElement => "HTMLParagraphElement",
             InterfaceId::HTMLAnchorElement => "HTMLAnchorElement",
+            InterfaceId::HTMLInputElement => "HTMLInputElement",
             InterfaceId::NodeList => "NodeList",
             InterfaceId::HTMLCollection => "HTMLCollection",
             InterfaceId::DOMTokenList => "DOMTokenList",
@@ -346,6 +354,7 @@ impl InterfaceId {
             InterfaceId::HTMLSpanElement => Some(InterfaceId::HTMLElement),
             InterfaceId::HTMLParagraphElement => Some(InterfaceId::HTMLElement),
             InterfaceId::HTMLAnchorElement => Some(InterfaceId::HTMLElement),
+            InterfaceId::HTMLInputElement => Some(InterfaceId::HTMLElement),
             InterfaceId::NodeList => None,
             InterfaceId::HTMLCollection => None,
             InterfaceId::DOMTokenList => None,
@@ -1716,6 +1725,51 @@ fn enum_scroll_restoration(scope: &mut Scope<'_>, v: Local<'_>) -> Result<Scroll
         return Ok(ScrollRestoration::Manual);
     }
     Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Value is not a valid ScrollRestoration"))
+}
+
+/// `enum SelectionMode` (WebIDL §3.2.19†).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionMode {
+    /// "select".
+    Select,
+    /// "start".
+    Start,
+    /// "end".
+    End,
+    /// "preserve".
+    Preserve,
+}
+
+impl SelectionMode {
+    /// The value as the IDL spells it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SelectionMode::Select => "select",
+            SelectionMode::Start => "start",
+            SelectionMode::End => "end",
+            SelectionMode::Preserve => "preserve",
+        }
+    }
+}
+
+/// §3.2.19† enumeration: "Let S be the result of calling ? ToString(V). If
+/// S is not one of E's enumeration values, then throw a TypeError."
+fn enum_selection_mode(scope: &mut Scope<'_>, v: Local<'_>) -> Result<SelectionMode> {
+    let s = convert::dom_string(scope, v, false)?;
+    if "select".encode_utf16().eq(s.iter().copied()) {
+        return Ok(SelectionMode::Select);
+    }
+    if "start".encode_utf16().eq(s.iter().copied()) {
+        return Ok(SelectionMode::Start);
+    }
+    if "end".encode_utf16().eq(s.iter().copied()) {
+        return Ok(SelectionMode::End);
+    }
+    if "preserve".encode_utf16().eq(s.iter().copied()) {
+        return Ok(SelectionMode::Preserve);
+    }
+    Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Value is not a valid SelectionMode"))
 }
 
 /// What the platform implements for `interface EventTarget`. Each method's
@@ -3359,6 +3413,255 @@ pub trait HTMLAnchorElementImpl: Platform {
     }
 }
 
+/// What the platform implements for `interface HTMLInputElement : HTMLElement`. Each method's
+/// default throws a `NotSupportedError`.
+pub trait HTMLInputElementImpl: Platform {
+    /// The getter of `attribute DOMString autocomplete`.
+    fn autocomplete<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.autocomplete"))
+    }
+    /// The setter of `attribute DOMString autocomplete`.
+    fn set_autocomplete<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.autocomplete"))
+    }
+    /// The getter of `attribute boolean checked`.
+    fn checked<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<bool> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.checked"))
+    }
+    /// The setter of `attribute boolean checked`.
+    fn set_checked<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: bool) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.checked"))
+    }
+    /// The getter of `attribute DOMString colorSpace`.
+    fn color_space<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.colorSpace"))
+    }
+    /// The setter of `attribute DOMString colorSpace`.
+    fn set_color_space<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.colorSpace"))
+    }
+    /// The getter of `attribute USVString formAction`.
+    fn form_action<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<String> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.formAction"))
+    }
+    /// The setter of `attribute USVString formAction`.
+    fn set_form_action<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: String) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.formAction"))
+    }
+    /// The getter of `attribute DOMString formEnctype`.
+    fn form_enctype<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.formEnctype"))
+    }
+    /// The setter of `attribute DOMString formEnctype`.
+    fn set_form_enctype<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.formEnctype"))
+    }
+    /// The getter of `attribute DOMString formMethod`.
+    fn form_method<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.formMethod"))
+    }
+    /// The setter of `attribute DOMString formMethod`.
+    fn set_form_method<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.formMethod"))
+    }
+    /// The getter of `attribute unsigned long height`.
+    fn height<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<u32> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.height"))
+    }
+    /// The setter of `attribute unsigned long height`.
+    fn set_height<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: u32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.height"))
+    }
+    /// The getter of `attribute boolean indeterminate`.
+    fn indeterminate<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<bool> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.indeterminate"))
+    }
+    /// The setter of `attribute boolean indeterminate`.
+    fn set_indeterminate<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: bool) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.indeterminate"))
+    }
+    /// The getter of `attribute long maxLength`.
+    fn max_length<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<i32> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.maxLength"))
+    }
+    /// The setter of `attribute long maxLength`.
+    fn set_max_length<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: i32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.maxLength"))
+    }
+    /// The getter of `attribute long minLength`.
+    fn min_length<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<i32> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.minLength"))
+    }
+    /// The setter of `attribute long minLength`.
+    fn set_min_length<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: i32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.minLength"))
+    }
+    /// The getter of `attribute unsigned long size`.
+    fn size<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<u32> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.size"))
+    }
+    /// The setter of `attribute unsigned long size`.
+    fn set_size<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: u32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.size"))
+    }
+    /// The getter of `attribute USVString src`.
+    fn src<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<String> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.src"))
+    }
+    /// The setter of `attribute USVString src`.
+    fn set_src<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: String) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.src"))
+    }
+    /// The getter of `attribute DOMString type`.
+    fn type_<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.type"))
+    }
+    /// The setter of `attribute DOMString type`.
+    fn set_type_<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.type"))
+    }
+    /// The getter of `attribute DOMString value`.
+    fn value<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.value"))
+    }
+    /// The setter of `attribute DOMString value`.
+    fn set_value<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.value"))
+    }
+    /// The getter of `attribute object? valueAsDate`.
+    fn value_as_date<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<Local<'s>>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.valueAsDate"))
+    }
+    /// The setter of `attribute object? valueAsDate`.
+    fn set_value_as_date<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: Option<Local<'s>>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.valueAsDate"))
+    }
+    /// The getter of `attribute unrestricted double valueAsNumber`.
+    fn value_as_number<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<f64> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.valueAsNumber"))
+    }
+    /// The setter of `attribute unrestricted double valueAsNumber`.
+    fn set_value_as_number<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: f64) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.valueAsNumber"))
+    }
+    /// The getter of `attribute unsigned long width`.
+    fn width<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<u32> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.width"))
+    }
+    /// The setter of `attribute unsigned long width`.
+    fn set_width<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: u32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.width"))
+    }
+    /// The getter of `readonly attribute boolean willValidate`.
+    fn will_validate<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<bool> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.willValidate"))
+    }
+    /// The getter of `readonly attribute DOMString validationMessage`.
+    fn validation_message<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.validationMessage"))
+    }
+    /// The getter of `readonly attribute NodeList? labels`.
+    fn labels<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<ObjectKey>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.labels"))
+    }
+    /// The getter of `attribute unsigned long? selectionStart`.
+    fn selection_start<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<u32>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.selectionStart"))
+    }
+    /// The setter of `attribute unsigned long? selectionStart`.
+    fn set_selection_start<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: Option<u32>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.selectionStart"))
+    }
+    /// The getter of `attribute unsigned long? selectionEnd`.
+    fn selection_end<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<u32>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.selectionEnd"))
+    }
+    /// The setter of `attribute unsigned long? selectionEnd`.
+    fn set_selection_end<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: Option<u32>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.selectionEnd"))
+    }
+    /// The getter of `attribute DOMString? selectionDirection`.
+    fn selection_direction<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<DomString>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.selectionDirection"))
+    }
+    /// The setter of `attribute DOMString? selectionDirection`.
+    fn set_selection_direction<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: Option<DomString>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.selectionDirection"))
+    }
+    /// The getter of `attribute unsigned long hspace`.
+    fn hspace<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<u32> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.hspace"))
+    }
+    /// The setter of `attribute unsigned long hspace`.
+    fn set_hspace<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: u32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.hspace"))
+    }
+    /// The getter of `attribute unsigned long vspace`.
+    fn vspace<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<u32> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.vspace"))
+    }
+    /// The setter of `attribute unsigned long vspace`.
+    fn set_vspace<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: u32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.vspace"))
+    }
+    /// The getter of `attribute Element? popoverTargetElement`.
+    fn popover_target_element<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<ObjectKey>> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.popoverTargetElement"))
+    }
+    /// The setter of `attribute Element? popoverTargetElement`.
+    fn set_popover_target_element<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: Option<ObjectKey>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.popoverTargetElement"))
+    }
+    /// The getter of `attribute DOMString popoverTargetAction`.
+    fn popover_target_action<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<DomString> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.popoverTargetAction"))
+    }
+    /// The setter of `attribute DOMString popoverTargetAction`.
+    fn set_popover_target_action<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _value: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.popoverTargetAction"))
+    }
+    /// `undefined stepUp(optional long n)`.
+    fn step_up<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _n: i32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.stepUp"))
+    }
+    /// `undefined stepDown(optional long n)`.
+    fn step_down<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _n: i32) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.stepDown"))
+    }
+    /// `boolean checkValidity()`.
+    fn check_validity<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<bool> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.checkValidity"))
+    }
+    /// `boolean reportValidity()`.
+    fn report_validity<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<bool> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.reportValidity"))
+    }
+    /// `undefined setCustomValidity(DOMString error)`.
+    fn set_custom_validity<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _error: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.setCustomValidity"))
+    }
+    /// `undefined select()`.
+    fn select<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.select"))
+    }
+    /// `undefined setRangeText(DOMString replacement)`.
+    fn set_range_text_0<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _replacement: DomString) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.setRangeText"))
+    }
+    /// `undefined setRangeText(DOMString replacement, unsigned long start, unsigned long end, optional SelectionMode selectionMode)`.
+    fn set_range_text_1<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _replacement: DomString, _start: u32, _end: u32, _selection_mode: SelectionMode) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.setRangeText"))
+    }
+    /// `undefined setSelectionRange(unsigned long start, unsigned long end, optional DOMString direction)`.
+    fn set_selection_range<'s>(scope: &mut Scope<'s>, _this: ObjectKey, _start: u32, _end: u32, _direction: Option<DomString>) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.setSelectionRange"))
+    }
+    /// `undefined showPicker()`.
+    fn show_picker<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<()> {
+        Err(platform::not_implemented::<Self>(scope, "HTMLInputElement.showPicker"))
+    }
+}
+
 /// What the platform implements for `interface NodeList`. Each method's
 /// default throws a `NotSupportedError`.
 pub trait NodeListImpl: Platform {
@@ -4322,6 +4625,7 @@ pub trait AllInterfaces: Platform
     + HTMLSpanElementImpl
     + HTMLParagraphElementImpl
     + HTMLAnchorElementImpl
+    + HTMLInputElementImpl
     + NodeListImpl
     + HTMLCollectionImpl
     + DOMTokenListImpl
@@ -4372,6 +4676,7 @@ impl<T: Platform
     + HTMLSpanElementImpl
     + HTMLParagraphElementImpl
     + HTMLAnchorElementImpl
+    + HTMLInputElementImpl
     + NodeListImpl
     + HTMLCollectionImpl
     + DOMTokenListImpl
@@ -13699,6 +14004,1137 @@ fn set_html_anchor_element_target<'s, P: AllInterfaces>(scope: &mut Scope<'s>, a
     Ok(scope.undefined())
 }
 
+/// The interface object of `HTMLInputElement`: [[Call]] and [[Construct]] (WebIDL §3.7.1†).
+fn ctor_html_input_element<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let _ = args;
+    let _: core::marker::PhantomData<P> = core::marker::PhantomData;
+    Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Illegal constructor"))
+}
+
+/// The getter of `HTMLInputElement.accept` (WebIDL §3.7.5.1†).
+fn get_html_input_element_accept<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "accept")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.accept` (WebIDL §3.7.5.2†).
+fn set_html_input_element_accept<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "accept", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.alpha` (WebIDL §3.7.5.1†).
+fn get_html_input_element_alpha<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "alpha")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLInputElement.alpha` (WebIDL §3.7.5.2†).
+fn set_html_input_element_alpha<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "alpha", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.alt` (WebIDL §3.7.5.1†).
+fn get_html_input_element_alt<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "alt")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.alt` (WebIDL §3.7.5.2†).
+fn set_html_input_element_alt<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "alt", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.autocomplete` (WebIDL §3.7.5.1†).
+fn get_html_input_element_autocomplete<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::autocomplete(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.autocomplete` (WebIDL §3.7.5.2†).
+fn set_html_input_element_autocomplete<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLInputElementImpl>::set_autocomplete(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.defaultChecked` (WebIDL §3.7.5.1†).
+fn get_html_input_element_default_checked<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "defaultchecked")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLInputElement.defaultChecked` (WebIDL §3.7.5.2†).
+fn set_html_input_element_default_checked<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "defaultchecked", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.checked` (WebIDL §3.7.5.1†).
+fn get_html_input_element_checked<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::checked(scope, this)?;
+    let v = scope.boolean(r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.checked` (WebIDL §3.7.5.2†).
+fn set_html_input_element_checked<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::boolean(scope, v);
+    <P as HTMLInputElementImpl>::set_checked(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.colorSpace` (WebIDL §3.7.5.1†).
+fn get_html_input_element_color_space<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::color_space(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.colorSpace` (WebIDL §3.7.5.2†).
+fn set_html_input_element_color_space<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLInputElementImpl>::set_color_space(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.dirName` (WebIDL §3.7.5.1†).
+fn get_html_input_element_dir_name<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "dirname")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.dirName` (WebIDL §3.7.5.2†).
+fn set_html_input_element_dir_name<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "dirname", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.disabled` (WebIDL §3.7.5.1†).
+fn get_html_input_element_disabled<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "disabled")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLInputElement.disabled` (WebIDL §3.7.5.2†).
+fn set_html_input_element_disabled<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "disabled", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.formAction` (WebIDL §3.7.5.1†).
+fn get_html_input_element_form_action<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::form_action(scope, this)?;
+    let v = convert::from_usv_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.formAction` (WebIDL §3.7.5.2†).
+fn set_html_input_element_form_action<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::usv_string(scope, v)?;
+    <P as HTMLInputElementImpl>::set_form_action(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.formEnctype` (WebIDL §3.7.5.1†).
+fn get_html_input_element_form_enctype<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::form_enctype(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.formEnctype` (WebIDL §3.7.5.2†).
+fn set_html_input_element_form_enctype<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLInputElementImpl>::set_form_enctype(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.formMethod` (WebIDL §3.7.5.1†).
+fn get_html_input_element_form_method<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::form_method(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.formMethod` (WebIDL §3.7.5.2†).
+fn set_html_input_element_form_method<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLInputElementImpl>::set_form_method(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.formNoValidate` (WebIDL §3.7.5.1†).
+fn get_html_input_element_form_no_validate<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "formnovalidate")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLInputElement.formNoValidate` (WebIDL §3.7.5.2†).
+fn set_html_input_element_form_no_validate<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "formnovalidate", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.formTarget` (WebIDL §3.7.5.1†).
+fn get_html_input_element_form_target<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "formtarget")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.formTarget` (WebIDL §3.7.5.2†).
+fn set_html_input_element_form_target<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "formtarget", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.height` (WebIDL §3.7.5.1†).
+fn get_html_input_element_height<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::height(scope, this)?;
+    let v = scope.number(f64::from(r));
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.height` (WebIDL §3.7.5.2†).
+fn set_html_input_element_height<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    <P as HTMLInputElementImpl>::set_height(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.indeterminate` (WebIDL §3.7.5.1†).
+fn get_html_input_element_indeterminate<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::indeterminate(scope, this)?;
+    let v = scope.boolean(r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.indeterminate` (WebIDL §3.7.5.2†).
+fn set_html_input_element_indeterminate<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::boolean(scope, v);
+    <P as HTMLInputElementImpl>::set_indeterminate(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.max` (WebIDL §3.7.5.1†).
+fn get_html_input_element_max<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "max")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.max` (WebIDL §3.7.5.2†).
+fn set_html_input_element_max<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "max", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.maxLength` (WebIDL §3.7.5.1†).
+fn get_html_input_element_max_length<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::max_length(scope, this)?;
+    let v = scope.number(f64::from(r));
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.maxLength` (WebIDL §3.7.5.2†).
+fn set_html_input_element_max_length<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    <P as HTMLInputElementImpl>::set_max_length(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.min` (WebIDL §3.7.5.1†).
+fn get_html_input_element_min<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "min")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.min` (WebIDL §3.7.5.2†).
+fn set_html_input_element_min<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "min", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.minLength` (WebIDL §3.7.5.1†).
+fn get_html_input_element_min_length<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::min_length(scope, this)?;
+    let v = scope.number(f64::from(r));
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.minLength` (WebIDL §3.7.5.2†).
+fn set_html_input_element_min_length<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    <P as HTMLInputElementImpl>::set_min_length(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.multiple` (WebIDL §3.7.5.1†).
+fn get_html_input_element_multiple<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "multiple")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLInputElement.multiple` (WebIDL §3.7.5.2†).
+fn set_html_input_element_multiple<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "multiple", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.name` (WebIDL §3.7.5.1†).
+fn get_html_input_element_name<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "name")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.name` (WebIDL §3.7.5.2†).
+fn set_html_input_element_name<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "name", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.pattern` (WebIDL §3.7.5.1†).
+fn get_html_input_element_pattern<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "pattern")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.pattern` (WebIDL §3.7.5.2†).
+fn set_html_input_element_pattern<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "pattern", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.placeholder` (WebIDL §3.7.5.1†).
+fn get_html_input_element_placeholder<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "placeholder")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.placeholder` (WebIDL §3.7.5.2†).
+fn set_html_input_element_placeholder<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "placeholder", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.readOnly` (WebIDL §3.7.5.1†).
+fn get_html_input_element_read_only<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "readonly")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLInputElement.readOnly` (WebIDL §3.7.5.2†).
+fn set_html_input_element_read_only<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "readonly", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.required` (WebIDL §3.7.5.1†).
+fn get_html_input_element_required<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "required")?;
+    Ok(scope.boolean(v.is_some()))
+}
+
+/// The setter of `HTMLInputElement.required` (WebIDL §3.7.5.2†).
+fn set_html_input_element_required<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = convert::boolean(scope, args.get(0));
+    let value = if v { Some(DomString::new()) } else { None };
+    P::reflect_set(scope, this, "required", value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.size` (WebIDL §3.7.5.1†).
+fn get_html_input_element_size<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::size(scope, this)?;
+    let v = scope.number(f64::from(r));
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.size` (WebIDL §3.7.5.2†).
+fn set_html_input_element_size<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    <P as HTMLInputElementImpl>::set_size(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.src` (WebIDL §3.7.5.1†).
+fn get_html_input_element_src<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::src(scope, this)?;
+    let v = convert::from_usv_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.src` (WebIDL §3.7.5.2†).
+fn set_html_input_element_src<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::usv_string(scope, v)?;
+    <P as HTMLInputElementImpl>::set_src(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.step` (WebIDL §3.7.5.1†).
+fn get_html_input_element_step<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "step")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.step` (WebIDL §3.7.5.2†).
+fn set_html_input_element_step<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "step", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.type` (WebIDL §3.7.5.1†).
+fn get_html_input_element_type_<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::type_(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.type` (WebIDL §3.7.5.2†).
+fn set_html_input_element_type_<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLInputElementImpl>::set_type_(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.defaultValue` (WebIDL §3.7.5.1†).
+fn get_html_input_element_default_value<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "defaultvalue")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.defaultValue` (WebIDL §3.7.5.2†).
+fn set_html_input_element_default_value<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "defaultvalue", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.value` (WebIDL §3.7.5.1†).
+fn get_html_input_element_value<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::value(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.value` (WebIDL §3.7.5.2†).
+fn set_html_input_element_value<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, true)?;
+    <P as HTMLInputElementImpl>::set_value(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.valueAsDate` (WebIDL §3.7.5.1†).
+fn get_html_input_element_value_as_date<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::value_as_date(scope, this)?;
+    let v = match r { Some(x) => x, None => scope.null() };
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.valueAsDate` (WebIDL §3.7.5.2†).
+fn set_html_input_element_value_as_date<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = if convert::is_nullish(scope, v) { None } else { Some(convert::object(scope, v)?) };
+    <P as HTMLInputElementImpl>::set_value_as_date(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.valueAsNumber` (WebIDL §3.7.5.1†).
+fn get_html_input_element_value_as_number<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::value_as_number(scope, this)?;
+    let v = scope.number(r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.valueAsNumber` (WebIDL §3.7.5.2†).
+fn set_html_input_element_value_as_number<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::double(scope, v, true)?;
+    <P as HTMLInputElementImpl>::set_value_as_number(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.width` (WebIDL §3.7.5.1†).
+fn get_html_input_element_width<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::width(scope, this)?;
+    let v = scope.number(f64::from(r));
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.width` (WebIDL §3.7.5.2†).
+fn set_html_input_element_width<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    <P as HTMLInputElementImpl>::set_width(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.willValidate` (WebIDL §3.7.5.1†).
+fn get_html_input_element_will_validate<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::will_validate(scope, this)?;
+    let v = scope.boolean(r);
+    Ok(v)
+}
+
+/// The getter of `HTMLInputElement.validationMessage` (WebIDL §3.7.5.1†).
+fn get_html_input_element_validation_message<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::validation_message(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The getter of `HTMLInputElement.labels` (WebIDL §3.7.5.1†).
+fn get_html_input_element_labels<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::labels(scope, this)?;
+    let v = match r { Some(x) => convert::from_interface::<P>(scope, x)?, None => scope.null() };
+    Ok(v)
+}
+
+/// The getter of `HTMLInputElement.selectionStart` (WebIDL §3.7.5.1†).
+fn get_html_input_element_selection_start<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::selection_start(scope, this)?;
+    let v = match r { Some(x) => scope.number(f64::from(x)), None => scope.null() };
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.selectionStart` (WebIDL §3.7.5.2†).
+fn set_html_input_element_selection_start<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = if convert::is_nullish(scope, v) { None } else { Some(convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?) };
+    <P as HTMLInputElementImpl>::set_selection_start(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.selectionEnd` (WebIDL §3.7.5.1†).
+fn get_html_input_element_selection_end<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::selection_end(scope, this)?;
+    let v = match r { Some(x) => scope.number(f64::from(x)), None => scope.null() };
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.selectionEnd` (WebIDL §3.7.5.2†).
+fn set_html_input_element_selection_end<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = if convert::is_nullish(scope, v) { None } else { Some(convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?) };
+    <P as HTMLInputElementImpl>::set_selection_end(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.selectionDirection` (WebIDL §3.7.5.1†).
+fn get_html_input_element_selection_direction<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::selection_direction(scope, this)?;
+    let v = match r { Some(x) => convert::from_dom_string(scope, &x), None => scope.null() };
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.selectionDirection` (WebIDL §3.7.5.2†).
+fn set_html_input_element_selection_direction<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = if convert::is_nullish(scope, v) { None } else { Some(convert::dom_string(scope, v, false)?) };
+    <P as HTMLInputElementImpl>::set_selection_direction(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.align` (WebIDL §3.7.5.1†).
+fn get_html_input_element_align<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "align")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.align` (WebIDL §3.7.5.2†).
+fn set_html_input_element_align<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "align", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.useMap` (WebIDL §3.7.5.1†).
+fn get_html_input_element_use_map<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let v = P::reflect_get(scope, this, "usemap")?.unwrap_or_default();
+    Ok(scope.string_utf16(&v))
+}
+
+/// The setter of `HTMLInputElement.useMap` (WebIDL §3.7.5.2†).
+fn set_html_input_element_use_map<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let value = convert::dom_string(scope, args.get(0), false)?;
+    P::reflect_set(scope, this, "usemap", Some(value))?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.hspace` (WebIDL §3.7.5.1†).
+fn get_html_input_element_hspace<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::hspace(scope, this)?;
+    let v = scope.number(f64::from(r));
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.hspace` (WebIDL §3.7.5.2†).
+fn set_html_input_element_hspace<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    <P as HTMLInputElementImpl>::set_hspace(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.vspace` (WebIDL §3.7.5.1†).
+fn get_html_input_element_vspace<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::vspace(scope, this)?;
+    let v = scope.number(f64::from(r));
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.vspace` (WebIDL §3.7.5.2†).
+fn set_html_input_element_vspace<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    <P as HTMLInputElementImpl>::set_vspace(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.popoverTargetElement` (WebIDL §3.7.5.1†).
+fn get_html_input_element_popover_target_element<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::popover_target_element(scope, this)?;
+    let v = match r { Some(x) => convert::from_interface::<P>(scope, x)?, None => scope.null() };
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.popoverTargetElement` (WebIDL §3.7.5.2†).
+fn set_html_input_element_popover_target_element<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = if convert::is_nullish(scope, v) { None } else { Some(convert::interface::<P>(scope, v, InterfaceId::Element)?) };
+    <P as HTMLInputElementImpl>::set_popover_target_element(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The getter of `HTMLInputElement.popoverTargetAction` (WebIDL §3.7.5.1†).
+fn get_html_input_element_popover_target_action<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let _ = &this;
+    let r = <P as HTMLInputElementImpl>::popover_target_action(scope, this)?;
+    let v = convert::from_dom_string(scope, &r);
+    Ok(v)
+}
+
+/// The setter of `HTMLInputElement.popoverTargetAction` (WebIDL §3.7.5.2†).
+fn set_html_input_element_popover_target_action<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+    // "If no arguments were passed, then throw a TypeError."
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "1 argument required"));
+    }
+    let v = args.get(0);
+    let value = convert::dom_string(scope, v, false)?;
+    <P as HTMLInputElementImpl>::set_popover_target_action(scope, this, value)?;
+    Ok(scope.undefined())
+}
+
+/// The operation `HTMLInputElement.stepUp` (WebIDL §3.7.6†).
+fn op_html_input_element_step_up<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let v = args.get(0);
+    let a0 = if scope.kind(v) == ValueKind::Undefined { 1 } else { convert::long(scope, v, IntegerFlags { enforce_range: false, clamp: false })? };
+    <P as HTMLInputElementImpl>::step_up(scope, this, a0)?;
+    Ok(scope.undefined())
+}
+
+/// The operation `HTMLInputElement.stepDown` (WebIDL §3.7.6†).
+fn op_html_input_element_step_down<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let v = args.get(0);
+    let a0 = if scope.kind(v) == ValueKind::Undefined { 1 } else { convert::long(scope, v, IntegerFlags { enforce_range: false, clamp: false })? };
+    <P as HTMLInputElementImpl>::step_down(scope, this, a0)?;
+    Ok(scope.undefined())
+}
+
+/// The operation `HTMLInputElement.checkValidity` (WebIDL §3.7.6†).
+fn op_html_input_element_check_validity<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let r = <P as HTMLInputElementImpl>::check_validity(scope, this)?;
+    let v = scope.boolean(r);
+    Ok(v)
+}
+
+/// The operation `HTMLInputElement.reportValidity` (WebIDL §3.7.6†).
+fn op_html_input_element_report_validity<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let r = <P as HTMLInputElementImpl>::report_validity(scope, this)?;
+    let v = scope.boolean(r);
+    Ok(v)
+}
+
+/// The operation `HTMLInputElement.setCustomValidity` (WebIDL §3.7.6†).
+fn op_html_input_element_set_custom_validity<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    if args.is_empty() {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Failed to execute 'setCustomValidity' on 'HTMLInputElement': 1 argument(s) required"));
+    }
+    let v = args.get(0);
+    let a0 = convert::dom_string(scope, v, false)?;
+    <P as HTMLInputElementImpl>::set_custom_validity(scope, this, a0)?;
+    Ok(scope.undefined())
+}
+
+/// The operation `HTMLInputElement.select` (WebIDL §3.7.6†).
+fn op_html_input_element_select<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    <P as HTMLInputElementImpl>::select(scope, this)?;
+    Ok(scope.undefined())
+}
+
+/// The operation `HTMLInputElement.setRangeText` (WebIDL §3.7.6†).
+fn op_html_input_element_set_range_text<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    let values: Vec<Local<'s>> = (0..args.len()).map(|i| args.get(i)).collect();
+    match overload::resolve::<P>(scope, &OVERLOADS_HTML_INPUT_ELEMENT_SET_RANGE_TEXT, &values)? {
+        0 => {
+        let v = args.get(0);
+        let a0 = convert::dom_string(scope, v, false)?;
+        <P as HTMLInputElementImpl>::set_range_text_0(scope, this, a0)?;
+        Ok(scope.undefined())
+        }
+        1 => {
+        let v = args.get(0);
+        let a0 = convert::dom_string(scope, v, false)?;
+        let v = args.get(1);
+        let a1 = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+        let v = args.get(2);
+        let a2 = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+        let v = args.get(3);
+        let a3 = if scope.kind(v) == ValueKind::Undefined { SelectionMode::Preserve } else { enum_selection_mode(scope, v)? };
+        <P as HTMLInputElementImpl>::set_range_text_1(scope, this, a0, a1, a2, a3)?;
+        Ok(scope.undefined())
+        }
+        _ => Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "no overload")),
+    }
+}
+
+/// The overloads of `HTMLInputElement.setRangeText`.
+static OVERLOADS_HTML_INPUT_ELEMENT_SET_RANGE_TEXT: [Overload; 2] = [Overload { args: &[Arg { types: TypeSet { interfaces: &[], nullable: false, string: true, ..EMPTY_SET }, optional: false, variadic: false }] }, Overload { args: &[Arg { types: TypeSet { interfaces: &[], nullable: false, string: true, ..EMPTY_SET }, optional: false, variadic: false }, Arg { types: TypeSet { interfaces: &[], nullable: false, numeric: true, ..EMPTY_SET }, optional: false, variadic: false }, Arg { types: TypeSet { interfaces: &[], nullable: false, numeric: true, ..EMPTY_SET }, optional: false, variadic: false }, Arg { types: TypeSet { interfaces: &[], nullable: false, string: true, ..EMPTY_SET }, optional: true, variadic: false }] }, ];
+
+/// The operation `HTMLInputElement.setSelectionRange` (WebIDL §3.7.6†).
+fn op_html_input_element_set_selection_range<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    if args.len() < 2 {
+        return Err(scope.throw_error(clazel_js::ErrorKind::TypeError, "Failed to execute 'setSelectionRange' on 'HTMLInputElement': 2 argument(s) required"));
+    }
+    let v = args.get(0);
+    let a0 = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    let v = args.get(1);
+    let a1 = convert::unsigned_long(scope, v, IntegerFlags { enforce_range: false, clamp: false })?;
+    let v = args.get(2);
+    let a2 = if scope.kind(v) == ValueKind::Undefined { None } else { Some(convert::dom_string(scope, v, false)?) };
+    <P as HTMLInputElementImpl>::set_selection_range(scope, this, a0, a1, a2)?;
+    Ok(scope.undefined())
+}
+
+/// The operation `HTMLInputElement.showPicker` (WebIDL §3.7.6†).
+fn op_html_input_element_show_picker<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
+    let this = platform::this_object::<P>(scope, args, InterfaceId::HTMLInputElement)?;
+
+    <P as HTMLInputElementImpl>::show_picker(scope, this)?;
+    Ok(scope.undefined())
+}
+
 /// The interface object of `NodeList`: [[Call]] and [[Construct]] (WebIDL §3.7.1†).
 fn ctor_node_list<'s, P: AllInterfaces>(scope: &mut Scope<'s>, args: &Args<'s>) -> Result<Local<'s>> {
     let _ = args;
@@ -19707,6 +21143,81 @@ pub fn install<P: AllInterfaces>(scope: &mut Scope<'_>, realm: &clazel_js::Realm
         install::operation(scope, proto, "toString", 0, get_html_anchor_element_href::<P>, false)?;
         install::attribute(scope, proto, "target", get_html_anchor_element_target::<P>, Some(Box::new(set_html_anchor_element_target::<P>)), false)?;
     install::expose(scope, global, "HTMLAnchorElement", ctor)?;
+    }
+    // `interface HTMLInputElement` (WebIDL §3.7.1† interface object, §3.7.3† interface
+    // prototype object).
+    {
+    let parent_ctor = scope.host_mut::<P>()?.bindings().interface_objects.get(&InterfaceId::HTMLElement).cloned();
+    let parent_ctor = match parent_ctor { Some(h) => Some(scope.local(&h)?), None => None };
+    let parent_proto = Some(platform::prototype::<P>(scope, InterfaceId::HTMLElement)?);
+    let ctor = install::interface_object(scope, "HTMLInputElement", 0, parent_ctor, ctor_html_input_element::<P>)?;
+    let proto = scope.new_object()?;
+    if let Some(pp) = parent_proto {
+        scope.set_prototype_of(proto, pp)?;
+    }
+    install::link(scope, ctor, proto)?;
+    let h = scope.persist(proto);
+    scope.host_mut::<P>()?.bindings().prototypes.insert(InterfaceId::HTMLInputElement, h);
+    let h = scope.persist(ctor);
+    scope.host_mut::<P>()?.bindings().interface_objects.insert(InterfaceId::HTMLInputElement, h);
+    let _ = (&ctor, &proto, &global);
+        install::attribute(scope, proto, "accept", get_html_input_element_accept::<P>, Some(Box::new(set_html_input_element_accept::<P>)), false)?;
+        install::attribute(scope, proto, "alpha", get_html_input_element_alpha::<P>, Some(Box::new(set_html_input_element_alpha::<P>)), false)?;
+        install::attribute(scope, proto, "alt", get_html_input_element_alt::<P>, Some(Box::new(set_html_input_element_alt::<P>)), false)?;
+        install::attribute(scope, proto, "autocomplete", get_html_input_element_autocomplete::<P>, Some(Box::new(set_html_input_element_autocomplete::<P>)), false)?;
+        install::attribute(scope, proto, "defaultChecked", get_html_input_element_default_checked::<P>, Some(Box::new(set_html_input_element_default_checked::<P>)), false)?;
+        install::attribute(scope, proto, "checked", get_html_input_element_checked::<P>, Some(Box::new(set_html_input_element_checked::<P>)), false)?;
+        install::attribute(scope, proto, "colorSpace", get_html_input_element_color_space::<P>, Some(Box::new(set_html_input_element_color_space::<P>)), false)?;
+        install::attribute(scope, proto, "dirName", get_html_input_element_dir_name::<P>, Some(Box::new(set_html_input_element_dir_name::<P>)), false)?;
+        install::attribute(scope, proto, "disabled", get_html_input_element_disabled::<P>, Some(Box::new(set_html_input_element_disabled::<P>)), false)?;
+        install::attribute(scope, proto, "formAction", get_html_input_element_form_action::<P>, Some(Box::new(set_html_input_element_form_action::<P>)), false)?;
+        install::attribute(scope, proto, "formEnctype", get_html_input_element_form_enctype::<P>, Some(Box::new(set_html_input_element_form_enctype::<P>)), false)?;
+        install::attribute(scope, proto, "formMethod", get_html_input_element_form_method::<P>, Some(Box::new(set_html_input_element_form_method::<P>)), false)?;
+        install::attribute(scope, proto, "formNoValidate", get_html_input_element_form_no_validate::<P>, Some(Box::new(set_html_input_element_form_no_validate::<P>)), false)?;
+        install::attribute(scope, proto, "formTarget", get_html_input_element_form_target::<P>, Some(Box::new(set_html_input_element_form_target::<P>)), false)?;
+        install::attribute(scope, proto, "height", get_html_input_element_height::<P>, Some(Box::new(set_html_input_element_height::<P>)), false)?;
+        install::attribute(scope, proto, "indeterminate", get_html_input_element_indeterminate::<P>, Some(Box::new(set_html_input_element_indeterminate::<P>)), false)?;
+        install::attribute(scope, proto, "max", get_html_input_element_max::<P>, Some(Box::new(set_html_input_element_max::<P>)), false)?;
+        install::attribute(scope, proto, "maxLength", get_html_input_element_max_length::<P>, Some(Box::new(set_html_input_element_max_length::<P>)), false)?;
+        install::attribute(scope, proto, "min", get_html_input_element_min::<P>, Some(Box::new(set_html_input_element_min::<P>)), false)?;
+        install::attribute(scope, proto, "minLength", get_html_input_element_min_length::<P>, Some(Box::new(set_html_input_element_min_length::<P>)), false)?;
+        install::attribute(scope, proto, "multiple", get_html_input_element_multiple::<P>, Some(Box::new(set_html_input_element_multiple::<P>)), false)?;
+        install::attribute(scope, proto, "name", get_html_input_element_name::<P>, Some(Box::new(set_html_input_element_name::<P>)), false)?;
+        install::attribute(scope, proto, "pattern", get_html_input_element_pattern::<P>, Some(Box::new(set_html_input_element_pattern::<P>)), false)?;
+        install::attribute(scope, proto, "placeholder", get_html_input_element_placeholder::<P>, Some(Box::new(set_html_input_element_placeholder::<P>)), false)?;
+        install::attribute(scope, proto, "readOnly", get_html_input_element_read_only::<P>, Some(Box::new(set_html_input_element_read_only::<P>)), false)?;
+        install::attribute(scope, proto, "required", get_html_input_element_required::<P>, Some(Box::new(set_html_input_element_required::<P>)), false)?;
+        install::attribute(scope, proto, "size", get_html_input_element_size::<P>, Some(Box::new(set_html_input_element_size::<P>)), false)?;
+        install::attribute(scope, proto, "src", get_html_input_element_src::<P>, Some(Box::new(set_html_input_element_src::<P>)), false)?;
+        install::attribute(scope, proto, "step", get_html_input_element_step::<P>, Some(Box::new(set_html_input_element_step::<P>)), false)?;
+        install::attribute(scope, proto, "type", get_html_input_element_type_::<P>, Some(Box::new(set_html_input_element_type_::<P>)), false)?;
+        install::attribute(scope, proto, "defaultValue", get_html_input_element_default_value::<P>, Some(Box::new(set_html_input_element_default_value::<P>)), false)?;
+        install::attribute(scope, proto, "value", get_html_input_element_value::<P>, Some(Box::new(set_html_input_element_value::<P>)), false)?;
+        install::attribute(scope, proto, "valueAsDate", get_html_input_element_value_as_date::<P>, Some(Box::new(set_html_input_element_value_as_date::<P>)), false)?;
+        install::attribute(scope, proto, "valueAsNumber", get_html_input_element_value_as_number::<P>, Some(Box::new(set_html_input_element_value_as_number::<P>)), false)?;
+        install::attribute(scope, proto, "width", get_html_input_element_width::<P>, Some(Box::new(set_html_input_element_width::<P>)), false)?;
+        install::attribute(scope, proto, "willValidate", get_html_input_element_will_validate::<P>, None, false)?;
+        install::attribute(scope, proto, "validationMessage", get_html_input_element_validation_message::<P>, None, false)?;
+        install::attribute(scope, proto, "labels", get_html_input_element_labels::<P>, None, false)?;
+        install::attribute(scope, proto, "selectionStart", get_html_input_element_selection_start::<P>, Some(Box::new(set_html_input_element_selection_start::<P>)), false)?;
+        install::attribute(scope, proto, "selectionEnd", get_html_input_element_selection_end::<P>, Some(Box::new(set_html_input_element_selection_end::<P>)), false)?;
+        install::attribute(scope, proto, "selectionDirection", get_html_input_element_selection_direction::<P>, Some(Box::new(set_html_input_element_selection_direction::<P>)), false)?;
+        install::attribute(scope, proto, "align", get_html_input_element_align::<P>, Some(Box::new(set_html_input_element_align::<P>)), false)?;
+        install::attribute(scope, proto, "useMap", get_html_input_element_use_map::<P>, Some(Box::new(set_html_input_element_use_map::<P>)), false)?;
+        install::attribute(scope, proto, "hspace", get_html_input_element_hspace::<P>, Some(Box::new(set_html_input_element_hspace::<P>)), false)?;
+        install::attribute(scope, proto, "vspace", get_html_input_element_vspace::<P>, Some(Box::new(set_html_input_element_vspace::<P>)), false)?;
+        install::attribute(scope, proto, "popoverTargetElement", get_html_input_element_popover_target_element::<P>, Some(Box::new(set_html_input_element_popover_target_element::<P>)), false)?;
+        install::attribute(scope, proto, "popoverTargetAction", get_html_input_element_popover_target_action::<P>, Some(Box::new(set_html_input_element_popover_target_action::<P>)), false)?;
+        install::operation(scope, proto, "stepUp", 0, op_html_input_element_step_up::<P>, false)?;
+        install::operation(scope, proto, "stepDown", 0, op_html_input_element_step_down::<P>, false)?;
+        install::operation(scope, proto, "checkValidity", 0, op_html_input_element_check_validity::<P>, false)?;
+        install::operation(scope, proto, "reportValidity", 0, op_html_input_element_report_validity::<P>, false)?;
+        install::operation(scope, proto, "setCustomValidity", 1, op_html_input_element_set_custom_validity::<P>, false)?;
+        install::operation(scope, proto, "select", 0, op_html_input_element_select::<P>, false)?;
+        install::operation(scope, proto, "setRangeText", 1, op_html_input_element_set_range_text::<P>, false)?;
+        install::operation(scope, proto, "setSelectionRange", 2, op_html_input_element_set_selection_range::<P>, false)?;
+        install::operation(scope, proto, "showPicker", 0, op_html_input_element_show_picker::<P>, false)?;
+    install::expose(scope, global, "HTMLInputElement", ctor)?;
     }
     // `interface NodeList` (WebIDL §3.7.1† interface object, §3.7.3† interface
     // prototype object).

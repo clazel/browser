@@ -275,6 +275,7 @@ pub(crate) fn interface_of_node(arena: &Arena, n: usize) -> InterfaceId {
                 ("span", InterfaceId::HTMLSpanElement),
                 ("p", InterfaceId::HTMLParagraphElement),
                 ("a", InterfaceId::HTMLAnchorElement),
+                ("input", InterfaceId::HTMLInputElement),
                 // HTML §3.2.2† "element interfaces": the obsolete and
                 // unknown names that HTMLUnknownElement is for.
                 ("applet", InterfaceId::HTMLUnknownElement),
@@ -1858,6 +1859,65 @@ impl DocumentImpl for Page {
         Ok(points_to_units(&words.join(&u32::from(' '))))
     }
 
+    /// HTML §3.1.? `document.title` setter: "If the document element is in
+    /// the HTML namespace: 1. If the title element is null and the head
+    /// element is null, then return. 2. If the title element is non-null,
+    /// let element be the title element. 3. Otherwise: 1. Let element be the
+    /// result of creating an element given the document element's node
+    /// document, "title", and the HTML namespace. 2. Append element to the
+    /// head element. 4. String replace all with the given value within
+    /// element." "Otherwise: Do nothing." The first branch, for an SVG `svg`
+    /// document element, is not modelled: such a document does nothing. The
+    /// title element is the one the getter reads.
+    fn set_title<'s>(scope: &mut Scope<'s>, this: ObjectKey, value: DomString) -> Result<()> {
+        let n = node_of(scope, this)?;
+        let (in_html, title, head) = {
+            let arena = &page(scope)?.arena;
+            let in_html = element_children(arena, 0)
+                .into_iter()
+                .next()
+                .is_some_and(|r| is_html_element(arena, r));
+            let title = descendants(arena, n).into_iter().find(|&d| {
+                is_element(arena, d) && local_name_of(arena, d).is_some_and(|l| eq_str(l, "title"))
+            });
+            (in_html, title, html_child(arena, &["head"]))
+        };
+        if !in_html {
+            return Ok(());
+        }
+        // Steps 1 to 3.
+        let element = match (title, head) {
+            (Some(t), _) => t,
+            (None, None) => return Ok(()),
+            (None, Some(h)) => {
+                let e = create(
+                    scope,
+                    ExecKind::Element {
+                        namespace: Some(Namespace::Html),
+                        prefix: None,
+                        local_name: str_points("title"),
+                        attributes: Vec::new(),
+                        template_contents: None,
+                        form_owner: None,
+                    },
+                )?;
+                pre_insert(scope, e, h, None)?;
+                e
+            }
+        };
+        // Step 4, DOM §4.2.? "string replace all": "1. Let node be null. 2.
+        // If string is not the empty string, then set node to a new Text node
+        // whose data is string ... 3. Replace all with node within parent."
+        let value = units_to_points(&value);
+        let node = if value.is_empty() {
+            None
+        } else {
+            Some(create(scope, ExecKind::Text { data: value })?)
+        };
+        page(scope)?.replace_all_with(node, element);
+        crate::scripting::element::run_connected(scope)
+    }
+
     /// HTML §3.1.? "the body element": the first `body` or `frameset` child
     /// of the `html` document element.
     fn body<'s>(scope: &mut Scope<'s>, _this: ObjectKey) -> Result<Option<ObjectKey>> {
@@ -3417,7 +3477,8 @@ impl HTMLBodyElementImpl for Page {}
 impl HTMLDivElementImpl for Page {}
 impl HTMLSpanElementImpl for Page {}
 impl HTMLParagraphElementImpl for Page {}
-impl HTMLAnchorElementImpl for Page {}
+// `HTMLAnchorElementImpl` (`href` and the URL's parts) is in `hyperlink.rs`,
+// `HTMLInputElementImpl` (`value`, `checked`, `type`) in `controls.rs`.
 
 impl HTMLTitleElementImpl for Page {
     /// HTML §4.2.2† `text` getter: "the child text content of the title
