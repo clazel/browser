@@ -61,8 +61,16 @@ it running:
   it), so the loop gets a turn between the kernel's messages; where the
   descriptor is not a socket (Windows), timers run when a message arrives.
 
-What is not done: `fetch()` and `XMLHttpRequest` (item 7.16's `Fetch`); a pending
-`requestAnimationFrame` animation is not kept going without another event.
+- **`fetch()` and `XMLHttpRequest`** (item 7.16, `clazel-web`'s
+  `scripting::fetch`) are the kernel's `Fetch`: the kernel does the CORS
+  check, ORB and the credentials, and answers with `FetchResponse`,
+  `FetchBody` chunks and `FetchEnd`, or `FetchFailed`, each given to the page
+  as it arrives and run as a task. A response has only a status, its
+  `Content-Type` and its body (the kernel sends no other header); a body over
+  `MAX_BODY` is a network error.
+
+What is not done: a pending `requestAnimationFrame` animation is not kept
+going without another event.
 
 ### Limits (item 7.19)
 
@@ -84,6 +92,7 @@ chosen there.
 | Queued microtasks (`max_microtasks`) | 1,048,576 | `RangeError` from `queueMicrotask` |
 | A prototype chain walked (the VM's `MAX_PROTO_DEPTH`, fixed) | 100,000 | `RangeError` ("Maximum prototype chain length exceeded") |
 | Fetches in flight (the kernel's `max_subfetches_at_once`, `max_subfetches_per_document`) | 8 at once, 64 a document | `ScriptFailed`, `StyleFailed` or `FetchFailed` at once; the renderer sends what the page asks, and the kernel bounds it |
+| `fetch()` and XHR requests a page has in flight (`clazel-web`'s `fetch::MAX_IN_FLIGHT`) | 1,024 | a network error at once: `fetch()` rejects with a `TypeError`, an XHR fires `error` |
 
 **Why the stack limits are these.** The renderer can make no thread once it is
 sandboxed (its seccomp list has no `clone`, phase-7.md 7.0(e)), so the engine parses and
