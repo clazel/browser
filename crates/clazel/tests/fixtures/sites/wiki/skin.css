@@ -1,0 +1,21 @@
+body { font-family: sans-serif; margin: 0; background: #f6f6f6; }
+#content { margin-left: 11em; padding: 1em 1.5em; background: #fff; border: 1px solid #a7d7f9; }
+.firstHeading { font-family: serif; font-weight: normal; border-bottom: 1px solid #a2a9b1; }
+#siteSub { display: none; }
+.client-js #siteSub { display: block; font-size: 88%; color: #54595d; }
+.infobox { float: right; clear: right; width: 22em; margin: 0 0 1em 1em; border: 1px solid #a2a9b1; background: #f8f9fa; font-size: 88%; }
+.infobox-above { font-size: 125%; text-align: center; }
+.toc { display: table; border: 1px solid #a2a9b1; background: #f8f9fa; padding: 7px; font-size: 95%; }
+.toc ul { list-style: none; margin: 0.3em 0; padding-left: 0; }
+.toc ul ul { margin-left: 2em; }
+.toctitle { text-align: center; }
+.toctitle h2 { display: inline; font-size: 100%; }
+.toctogglelabel { color: #0645ad; cursor: pointer; }
+.toctogglelabel::before { content: ' [hide]'; }
+.tochidden .toctogglelabel::before { content: ' [show]'; }
+.tochidden ul { display: none; }
+.client-js .toctogglecheckbox { display: inline !important; width: 1em; }
+.mw-editsection { font-size: small; margin-left: 1em; }
+.catlinks { border: 1px solid #a2a9b1; background: #f8f9fa; padding: 5px; margin-top: 1em; }
+.catlinks ul { display: inline; padding: 0; }
+.catlinks li { display: inline-block; margin: 0.125em 0; padding: 0 0.5em; }
