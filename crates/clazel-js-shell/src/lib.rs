@@ -13,7 +13,7 @@
 //! - [`test262`], the Test262 runner: the native harness (`assert`,
 //!   `print`) and `$262` (`global`, `gc`, `createRealm`, `evalScript`,
 //!   `detachArrayBuffer`) made with [`Scope::function`](clazel_js::Scope::function),
-//!   a [`Runtime`](clazel_js::Runtime) per run, and a watchdog per run that
+//!   a [`Runtime`] per run, and a watchdog per run that
 //!   stops it with the runtime's [`Terminator`](clazel_js::Terminator).
 //!   It runs the vendored suite of `clazel-js-lexer`'s generated table and
 //!   classifies each test as the browser's runner
